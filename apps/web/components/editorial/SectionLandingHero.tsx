@@ -48,24 +48,64 @@ export const SectionLandingHero: React.FC<SectionLandingHeroProps> = ({
 }) => {
   const hasBackground = Boolean(backgroundImageUrl && backgroundImageUrl.trim());
   return (
-    <div className={`relative w-full bg-[#0F1115] text-white py-12 md:py-16 border-b border-white/10 ${className}`}>
+    <div className={`relative w-full bg-[#0F1115] text-white border-b border-white/10 overflow-hidden ${className}`}>
       {hasBackground && (
         <>
+          {/*
+            THE HERO PHOTOGRAPH IS SHOWN WHOLE, AT ITS AUTHORED RATIO.
+
+            It used to be `absolute inset-0 w-full h-full object-cover`: a
+            full-bleed backdrop stretched across the whole viewport, while the
+            band's HEIGHT came from the text inside it (~500px). That made the
+            box 2.6:1 at 1280px and about 3.7:1 at 1920px, so a 16:9 hero lost
+            31% of its height on a laptop and over half of it on a wide
+            monitor — and the loss GREW with the screen, which is why riders'
+            heads were sliced off at the top. No object-position fixes that;
+            the geometry simply has no room for the picture.
+
+            Two frames now, neither of which crops:
+
+              - lg and up: the image keeps its own ratio (`h-full w-auto`),
+                anchored to the RIGHT edge, so it bleeds in from the right
+                behind the scrim exactly as the design intends. `max-w-[72%]`
+                with `object-contain` is the safety net — on a short, wide
+                band the picture would otherwise be wider than the band and be
+                clipped on its left, so instead it scales down and the band's
+                own #0F1115 shows through. That is invisible, being the colour
+                the scrim paints over it anyway.
+              - below lg: the band is too narrow to seat a 16:9 picture beside
+                the headline at all, so the image becomes a full-width strip
+                above the text at its natural ratio. Still nothing cropped.
+
+            `overflow-hidden` on the band is what makes the bound enforceable.
+            The vertical padding moved to the content wrapper so that strip
+            sits flush at the top on small screens.
+          */}
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={backgroundImageUrl}
             alt={backgroundImageAlt ?? ''}
             aria-hidden={backgroundImageAlt ? undefined : true}
-            className="absolute inset-0 w-full h-full object-cover"
+            /*
+              The mask dissolves the picture's LEFT edge into the band. Without
+              it the frame begins on a hard vertical line: the scrim is ~0.9
+              opaque there, so the seam is faint rather than loud, but it reads
+              as a panel boundary and the full-bleed illusion breaks. Masking
+              only the leftmost fifth costs nothing — that strip is nearly
+              black under the scrim already — and it is a no-op below lg, where
+              the image is a strip of its own and has no edge to hide.
+            */
+            className="block w-full h-auto lg:absolute lg:inset-y-0 lg:right-0 lg:h-full lg:w-auto lg:max-w-[72%] lg:object-contain lg:object-right lg:[-webkit-mask-image:linear-gradient(to_right,transparent_0%,#000_20%)] lg:[mask-image:linear-gradient(to_right,transparent_0%,#000_20%)]"
           />
-          {/* Keeps headline contrast on top of an arbitrary editor-chosen image. */}
+          {/* Keeps headline contrast on top of an arbitrary editor-chosen image.
+              Only needed where the text sits ON the picture, which is lg and up. */}
           <div
             aria-hidden="true"
-            className="absolute inset-0 bg-[linear-gradient(90deg,#0f1115eb_0%,#0f1115c7_55%,#0f1115ba_100%)] xl:bg-[linear-gradient(90deg,#0f1115_0%,#0f1115dc_54%,#0f111570_73%,#0f11151a_100%)]"
+            className="hidden lg:block absolute inset-0 bg-[linear-gradient(90deg,#0f1115eb_0%,#0f1115c7_55%,#0f1115ba_100%)] xl:bg-[linear-gradient(90deg,#0f1115_0%,#0f1115dc_54%,#0f111570_73%,#0f11151a_100%)]"
           />
         </>
       )}
-      <div className="relative max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8">
+      <div className="relative max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 py-12 md:py-16">
         {breadcrumbs && (
           <div className="mb-4">
             <Breadcrumbs items={breadcrumbs} tone="dark" />

@@ -24,8 +24,38 @@ export function SubcategoryArchiveView({ sub }: { sub: PublicSubcategory }) {
 
   return (
     <>
-      <header className="bg-[#0F1115] text-white">
-        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
+      <header className="relative bg-[#0F1115] text-white overflow-hidden">
+        {/*
+          THE HERO PHOTOGRAPH, WHICH THIS PAGE NEVER DREW.
+
+          `image` has been stored, carried through `subcategoryContent` and
+          handed to `generateMetadata` as the OpenGraph image all along — so an
+          editor who picked one saw it on a shared link and nowhere else. The
+          header even printed its CREDIT, under an "Image" label, beside a
+          picture that was not on the page.
+
+          The frame matches `SectionLandingHero`, because these two headers are
+          the same thing one level apart: at lg and up the picture keeps its own
+          ratio and is anchored right behind the scrim, with the left edge
+          masked so it dissolves into the band; below lg it is a full-width
+          strip above the text. Nothing is cropped at any width.
+        */}
+        {sub.image && (
+          <>
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src={sub.image}
+              alt=""
+              aria-hidden="true"
+              className="block w-full h-auto lg:absolute lg:inset-y-0 lg:right-0 lg:h-full lg:w-auto lg:max-w-[72%] lg:object-contain lg:object-right lg:[-webkit-mask-image:linear-gradient(to_right,transparent_0%,#000_20%)] lg:[mask-image:linear-gradient(to_right,transparent_0%,#000_20%)]"
+            />
+            <div
+              aria-hidden="true"
+              className="hidden lg:block absolute inset-0 bg-[linear-gradient(90deg,#0f1115eb_0%,#0f1115c7_55%,#0f1115ba_100%)] xl:bg-[linear-gradient(90deg,#0f1115_0%,#0f1115dc_54%,#0f111570_73%,#0f11151a_100%)]"
+            />
+          </>
+        )}
+        <div className="relative max-w-6xl mx-auto px-4 sm:px-6 py-10 sm:py-14">
           <Breadcrumbs
             items={[
               { label: sub.section.name, path: sub.section.path },

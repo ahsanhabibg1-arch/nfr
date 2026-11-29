@@ -64,8 +64,8 @@ export const AccountMenu: React.FC<{ variant?: 'desktop' | 'mobile' }> = ({ vari
         <div className="text-[10px] font-mono uppercase tracking-widest text-stone-500 mb-2">Account</div>
         {!user ? (
           <>
-            <Link href="/login/" className="block w-full py-2.5 px-3 text-sm text-stone-200 hover:bg-white/5 rounded">Sign in</Link>
-            <Link href="/register/" className="block w-full py-2.5 px-3 text-sm text-[#D4A757] hover:bg-white/5 rounded">Create account</Link>
+            <Link href="/login/" className="block w-full py-2.5 px-3 text-sm text-stone-200 hover:bg-white/5 rounded">Log In</Link>
+            <Link href="/register/" className="block w-full py-2.5 px-3 text-sm text-[#D4A757] hover:bg-white/5 rounded">Sign Up</Link>
           </>
         ) : (
           <>
@@ -82,9 +82,13 @@ export const AccountMenu: React.FC<{ variant?: 'desktop' | 'mobile' }> = ({ vari
   // ---- Desktop (compact dropdown) ----
   if (!user) {
     return (
-      <div className="hidden xl:flex items-center gap-2" data-testid="account-signedout">
-        <Link href="/login/" className="px-3 py-1.5 text-[11px] uppercase tracking-wider font-semibold text-stone-300 hover:text-white rounded-sm transition-colors">Sign in</Link>
-        <Link href="/register/" className="px-3 py-1.5 text-[11px] uppercase tracking-wider font-semibold text-black bg-[#D4A757] hover:bg-[#C59642] rounded-sm transition-colors">Create account</Link>
+      /* `whitespace-nowrap shrink-0`: the header lets its actions zone give
+         ground so the search field never pushes the bar off-screen, and
+         without these two a squeezed header breaks "Log In" and "Sign Up"
+         across two lines instead. The field is what should narrow. */
+      <div className="hidden xl:flex items-center gap-2 shrink-0" data-testid="account-signedout">
+        <Link href="/login/" className="shrink-0 whitespace-nowrap px-3 py-1.5 text-[11px] uppercase tracking-wider font-semibold text-stone-300 hover:text-white rounded-sm transition-colors">Log In</Link>
+        <Link href="/register/" className="shrink-0 whitespace-nowrap px-3 py-1.5 text-[11px] uppercase tracking-wider font-semibold text-black bg-[#D4A757] hover:bg-[#C59642] rounded-sm transition-colors">Sign Up</Link>
       </div>
     );
   }

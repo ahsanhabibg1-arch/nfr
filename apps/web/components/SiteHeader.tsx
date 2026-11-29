@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef } from 'react';
 import { SiteLogo } from './SiteLogo';
 import type { Branding } from '../lib/cms/brandingShared';
 import Link from 'next/link';
@@ -26,11 +26,26 @@ const NAV_FALLBACK: NavLink[] = [
   { name: 'More Rodeo', path: ROUTES.MORE_RODEO },
 ].map((r) => ({ label: r.name, url: r.path, isExternal: false }));
 
-const SEARCH_PLACEHOLDER = 'Search NFR events, rodeo, competitors...';
+/*
+  Short enough to READ in the field it sits in. The old copy — "Search NFR
+  events, rodeo, competitors..." — was written for an input that expanded to
+  its own width on demand; in the permanent header field it is clipped
+  mid-word at every breakpoint, which tells a reader less than nothing. The
+  full phrasing still greets anyone who opens the search modal.
+*/
+const SEARCH_PLACEHOLDER = 'Search NFRGuide';
 
 export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, navItems }) => {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
-  const [searchOpen, setSearchOpen] = useState(false);
+  /**
+   * Whether the search field HAS FOCUS — not whether it exists.
+   *
+   * It used to mean "expanded": the input was collapsed to zero width behind
+   * a trigger, so the only thing on the header was a word, and a reader
+   * looking for a search box could not see one. It is permanent now, and this
+   * flag only widens it and lifts its border while someone is typing.
+   */
+  const [searchFocused, setSearchFocused] = useState(false);
   const [query, setQuery] = useState('');
   const pathname = usePathname();
   const router = useRouter();
@@ -38,40 +53,21 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
 
   const searchFormRef = useRef<HTMLFormElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const searchTriggerRef = useRef<HTMLButtonElement>(null);
-
-  // Focus the input when the search expands (deferred so the width transition starts first).
-  useEffect(() => {
-    if (searchOpen) searchInputRef.current?.focus();
-  }, [searchOpen]);
-
-  const closeSearch = useCallback((returnFocus = false) => {
-    setSearchOpen(false);
-    if (returnFocus) searchTriggerRef.current?.focus();
-  }, []);
-
-  // Close the expanded search on an outside click. The listener is attached on the NEXT
-  // tick so the click that OPENED the search (its mousedown fires before our click handler
-  // in a real pointer sequence) can't immediately close it again.
-  useEffect(() => {
-    if (!searchOpen) return;
-    const onDocPointerDown = (e: MouseEvent) => {
-      if (searchFormRef.current && !searchFormRef.current.contains(e.target as Node)) closeSearch();
-    };
-    const id = window.setTimeout(() => document.addEventListener('mousedown', onDocPointerDown), 0);
-    return () => { window.clearTimeout(id); document.removeEventListener('mousedown', onDocPointerDown); };
-  }, [searchOpen, closeSearch]);
 
   const doSearch = () => {
     const q = query.trim();
     if (q) router.push(`/search/?q=${encodeURIComponent(q)}`); // existing route + query contract
-    setSearchOpen(false);
     setQuery('');
+    searchInputRef.current?.blur();
   };
   const submitSearch = (e: React.FormEvent) => { e.preventDefault(); doSearch(); };
 
+  // Escape clears a half-typed query first and only gives up focus when there
+  // is nothing left to clear, which is how a browser's own search field behaves.
   const onSearchKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'Escape') { e.preventDefault(); closeSearch(true); }
+    if (e.key !== 'Escape') return;
+    e.preventDefault();
+    if (query) setQuery(''); else searchInputRef.current?.blur();
   };
 
   return (
@@ -91,7 +87,10 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
 
           {/* Zone 2: Five Primary Navigation Links (centered) */}
           <nav
-            className="hidden xl:flex flex-1 items-center justify-center gap-6 2xl:gap-8 text-xs font-semibold tracking-wider uppercase font-sans text-stone-300"
+            /* No `min-w-0` here: every link is `whitespace-nowrap shrink-0`,
+               so a nav allowed to shrink below its content does not reflow —
+               its links simply overlap the wordmark and the search field. */
+            className="hidden xl:flex flex-1 items-center justify-center gap-3.5 2xl:gap-6 text-xs font-semibold tracking-wider uppercase font-sans text-stone-300"
             aria-label="Primary Navigation"
           >
             {navLinks.map((item) => {
@@ -116,20 +115,52 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
           </nav>
 
           {/* Zone 3: Actions (animated desktop search + mobile toggle) */}
-          <div className="flex items-center gap-2 shrink-0">
+          {/*
+            `min-w-0` instead of `shrink-0`: the search field made this zone
+            wide enough to push the bar past its own 1280px container, and at
+            ~1300px that spilled off-screen and produced a horizontal
+            scrollbar. Letting the zone give ground means a tight header
+            narrows the field rather than overflowing the page.
+          */}
+          <div className="flex items-center gap-2 min-w-0">
             {/* Animated expandable search (desktop/tablet-wide). Submits to the existing
                 /search/ route; ⌘K global modal (PublicChrome) still works for power users. */}
+            {/*
+              A SEARCH FIELD THE READER CAN SEE.
+
+              This was a word that opened an input: the field was held at zero
+              width and zero opacity until the trigger was clicked, so nothing
+              on the header looked like a place to type. It is now always
+              present from xl up, and focus
+              only widens it — the magnifier is the submit control, a clear
+              button appears once there is something to clear, and the whole
+              thing keeps the gold focus treatment the rest of the site uses.
+
+              Narrower than xl the header has no room for it; those widths
+              reach search through the drawer and the global modal instead.
+            */}
             <form
               ref={searchFormRef}
               role="search"
               onSubmit={submitSearch}
-              className="hidden xl:flex items-center"
+              className="hidden xl:flex items-center min-w-0"
             >
               <div
-                className={`overflow-hidden transition-[width,opacity] duration-[260ms] ease-out motion-reduce:transition-none ${
-                  searchOpen ? 'w-44 2xl:w-64 opacity-100' : 'w-0 opacity-0'
+                className={`relative flex items-center min-w-0 rounded-sm border transition-[width,background-color,border-color] duration-200 ease-out motion-reduce:transition-none ${
+                  searchFocused
+                    ? 'w-48 2xl:w-64 bg-white/10 border-[#D4A757]'
+                    : 'w-36 2xl:w-52 bg-white/5 border-white/15 hover:border-white/30'
                 }`}
               >
+                <button
+                  type="submit"
+                  aria-label="Search"
+                  className="absolute left-0 inset-y-0 flex items-center px-2 text-[#D4A757] hover:text-white transition-colors cursor-pointer"
+                >
+                  <svg className="w-4 h-4 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
+                  </svg>
+                </button>
                 <input
                   ref={searchInputRef}
                   type="search"
@@ -137,30 +168,32 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
                   value={query}
                   onChange={(e) => setQuery(e.target.value)}
                   onKeyDown={onSearchKeyDown}
+                  onFocus={() => setSearchFocused(true)}
+                  onBlur={() => setSearchFocused(false)}
                   placeholder={SEARCH_PLACEHOLDER}
                   aria-label="Search NFRGuide"
-                  aria-hidden={!searchOpen}
-                  tabIndex={searchOpen ? 0 : -1}
-                  className="w-44 2xl:w-64 bg-white/5 border border-white/10 rounded-sm pl-3 pr-2 py-1.5 text-xs text-white placeholder:text-stone-500 focus:outline-none focus:border-[#D4A757]"
+                  /*
+                    The right padding is only reserved when the clear button is
+                    actually there. Five long nav items leave this field about
+                    160px, and a permanent 32px gutter ate enough of that to
+                    clip the placeholder mid-word — the very thing the visible
+                    field was meant to fix.
+                  */
+                  className={`w-full bg-transparent pl-8 py-1.5 text-xs text-white placeholder:text-stone-400 focus:outline-none [&::-webkit-search-cancel-button]:appearance-none ${query ? 'pr-7' : 'pr-2'}`}
                 />
+                {query && (
+                  <button
+                    type="button"
+                    aria-label="Clear search"
+                    onClick={() => { setQuery(''); searchInputRef.current?.focus(); }}
+                    className="absolute right-0 inset-y-0 flex items-center px-2 text-stone-400 hover:text-white transition-colors cursor-pointer"
+                  >
+                    <svg className="w-3.5 h-3.5 shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
+                      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+                    </svg>
+                  </button>
+                )}
               </div>
-              <button
-                ref={searchTriggerRef}
-                // Always type="button" — a dynamic submit type would make the browser submit
-                // the form on the very click that opens it (reloading + resetting the state).
-                // Closed → open; open → run the search. Enter in the input also submits (form).
-                type="button"
-                onClick={() => { if (searchOpen) doSearch(); else setSearchOpen(true); }}
-                aria-expanded={searchOpen}
-                className="flex items-center gap-2 px-2.5 py-1.5 ml-1 text-[11px] uppercase tracking-wider font-semibold text-stone-300 hover:text-white rounded-sm transition-colors cursor-pointer"
-              >
-                {/* Icon-only button would need aria-label; the visible "Search" text is the
-                    accessible name (WCAG 2.5.3), and aria-expanded conveys open/closed state. */}
-                <svg className="w-4 h-4 text-[#D4A757] shrink-0" fill="none" viewBox="0 0 24 24" stroke="currentColor" aria-hidden="true">
-                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
-                </svg>
-                <span className="font-sans">Search</span>
-              </button>
             </form>
 
             {/* Reader/Staff account menu (desktop) */}

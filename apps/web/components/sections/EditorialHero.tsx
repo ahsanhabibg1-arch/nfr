@@ -194,7 +194,7 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
                 href={articleUrl(story)}
                 className="flex flex-col sm:flex-row gap-4 items-start p-5 bg-[#1E293B]/60 hover:bg-[#1E293B] border border-white/10 rounded-sm transition-all duration-200 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A757] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0F1115]"
               >
-              <div className="w-full sm:w-36 h-28 shrink-0 overflow-hidden rounded-sm bg-black/40">
+              <div className="w-full sm:w-36 aspect-[16/9] shrink-0 overflow-hidden rounded-sm bg-black/40">
                 {/* D-A3: see the hero stage above — the wrapper's `bg-black/40`
                     is the placeholder when a story has no hero image. */}
                 {story.heroImage?.trim() ? (

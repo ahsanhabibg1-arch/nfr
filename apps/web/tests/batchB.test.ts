@@ -48,15 +48,32 @@ describe('Batch B — accessibility regressions (static)', () => {
     expect(css).toMatch(/:focus-visible \{[^}]*outline: 2px solid var\(--color-gold\) !important;[^}]*box-shadow: 0 0 0 2px var\(--color-charcoal\) !important;/);
   });
 
-  it('the header animated search shows a visible Search label, is accessible, and drops removed controls', () => {
+  /*
+    WHAT THIS PINS CHANGED, AND WHY.
+
+    It used to require a visible "Search" word plus `aria-expanded={searchOpen}`,
+    because the header search WAS a trigger: the input sat at `w-0 opacity-0`
+    until that word was clicked. Both assertions described a control that no
+    longer exists — the field is permanent now, so there is nothing to expand,
+    and `aria-expanded` on it would lie to a screen reader.
+
+    What was worth keeping is kept: the input is labelled, it lives in a search
+    landmark, the width transition respects reduced motion, and the header
+    stays free of the badges and Phase-0 controls that were cleared out. The
+    new pin is the point of the change — the field must not be hidden again.
+  */
+  it('the header search field is visible, labelled, and drops removed controls', () => {
     const header = read('components/SiteHeader.tsx');
-    // Visible "Search" text is the trigger's accessible name (WCAG 2.5.3), state via aria-expanded.
-    expect(header).toMatch(/<span className="font-sans">Search<\/span>/);
-    expect(header).toContain('aria-expanded={searchOpen}');
+    // The field is on the header, not behind a toggle that collapses it away.
+    expect(header).not.toContain('w-0 opacity-0');
+    expect(header).not.toContain('aria-expanded={searchOpen}');
+    // Icon-only controls carry their own accessible names (WCAG 2.5.3).
+    expect(header).toContain('aria-label="Search"');
+    expect(header).toContain('aria-label="Clear search"');
     // The search input is labelled and lives in a search landmark.
     expect(header).toContain('aria-label="Search NFRGuide"');
     expect(header).toContain('role="search"');
-    // Reduced-motion respected on the expand transition; no kbd shortcut badge.
+    // Reduced-motion respected on the focus transition; no kbd shortcut badge.
     expect(header).toContain('motion-reduce:transition-none');
     expect(header).not.toContain('<kbd');
     // Removed Phase-0 / clutter controls.

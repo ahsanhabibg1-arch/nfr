@@ -91,7 +91,7 @@ export const HomeArticleFeed: React.FC<HomeArticleFeedProps> = ({
                   width={article.heroImageWidth}
                   height={article.heroImageHeight}
                   tone={dark ? 'dark' : 'light'}
-                  aspectRatioClass="aspect-[16/10]"
+                  aspectRatioClass="aspect-[16/9]"
                 />
               </Link>
               <div className="p-5">

@@ -6,6 +6,19 @@ import { FaqAccordionRows } from '../FaqAccordion';
 export function RichTextBlock({ slot }: BlockProps) {
   const p = (k: string, f = '') => slotStr(slot, k, f);
   const align = p('alignment', 'left');
+  /**
+   * AN UNFILLED BLOCK DRAWS NOTHING.
+   *
+   * Every slot inside is already conditional, so an empty one still rendered
+   * its `<section>` shell — `py-12` of blank page, with no way for a reader to
+   * tell it apart from a layout fault. The homepage and the section landing
+   * pages each carry this block unfilled, which is where the band of dead
+   * space above the footer came from.
+   *
+   * `StatsBanner` and `FaqBlock` in this file already bail out this way; the
+   * three blocks that did not were simply the ones nobody had left empty yet.
+   */
+  if (!p('title') && !p('body')) return null;
   return (
     <section className="w-full max-w-screen-xl mx-auto px-4 py-12">
       <div style={{ textAlign: align as 'left' | 'center' | 'right' }}>
@@ -19,12 +32,16 @@ export function RichTextBlock({ slot }: BlockProps) {
 export function ImageTextBlock({ slot }: BlockProps) {
   const p = (k: string, f = '') => slotStr(slot, k, f);
   const imgPos = p('imagePosition', 'left');
+  /* Nothing authored, nothing drawn — see `RichTextBlock`. */
+  if (!p('title') && !p('body') && !p('imageUrl') && !(p('ctaText') && p('ctaUrl'))) return null;
   return (
     <section className="w-full max-w-screen-xl mx-auto px-4 py-12">
       <div className={`flex flex-col md:flex-row gap-8 items-center ${imgPos === 'right' ? 'md:flex-row-reverse' : ''}`}>
         {p('imageUrl') && (
           /* eslint-disable-next-line @next/next/no-img-element */
-          <img src={p('imageUrl')} alt={p('imageAlt', '')} className="w-full md:w-1/2 rounded-lg object-cover max-h-80" />
+          <div className="w-full md:w-1/2 aspect-[16/9] rounded-lg overflow-hidden">
+            <img src={p('imageUrl')} alt={p('imageAlt', '')} className="w-full h-full object-cover" />
+          </div>
         )}
         <div className="flex-1">
           {p('title') && <h2 className="text-2xl font-bold text-[#0F1115] mb-3">{p('title')}</h2>}
@@ -64,6 +81,12 @@ export function CtaBanner({ slot }: BlockProps) {
   const bg = p('bgColor', 'dark');
   const bgClass = bg === 'gold' ? 'bg-[#D4A757]' : bg === 'light' ? 'bg-stone-100' : 'bg-[#0F1115]';
   const textClass = bg === 'light' ? 'text-[#0F1115]' : 'text-white';
+  /*
+    Nothing authored, nothing drawn — see `RichTextBlock`. This block was the
+    loud one: `bgClass` paints the shell, so an empty banner landed as a solid
+    dark bar across the page just above the footer.
+  */
+  if (!p('kicker') && !p('title') && !p('description') && !(p('ctaText') && p('ctaUrl'))) return null;
   return (
     <section className={`w-full ${bgClass} py-12`}>
       <div className="max-w-screen-xl mx-auto px-4 text-center">

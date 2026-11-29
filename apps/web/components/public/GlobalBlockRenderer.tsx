@@ -50,7 +50,9 @@ export const GlobalBlockRenderer: React.FC<Props> = ({ blocks }) => {
                 <div className="max-w-screen-xl mx-auto flex flex-col md:flex-row gap-6 items-center">
                   {b.mediaUrl && (
                     /* eslint-disable-next-line @next/next/no-img-element */
-                    <img src={b.mediaUrl} alt={b.mediaAlt ?? ''} className="w-full md:w-1/3 rounded-lg object-cover max-h-48" />
+                    <div className="w-full md:w-1/3 aspect-[16/9] rounded-lg overflow-hidden">
+                      <img src={b.mediaUrl} alt={b.mediaAlt ?? ''} className="w-full h-full object-cover" />
+                    </div>
                   )}
                   <div className="flex-1 text-center md:text-left">
                     <p className="text-stone-800 font-medium">{b.content}</p>

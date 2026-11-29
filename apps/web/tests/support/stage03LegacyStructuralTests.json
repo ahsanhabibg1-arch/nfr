@@ -51,5 +51,5 @@
   "batch33-unit.test.ts :: IntroBanner renders all 10 styles",
   "batch33-unit.test.ts :: IntroBanner supports focal points and overlay",
   "batch33-unit.test.ts :: supports footer and appearance keys",
-  "batchB.test.ts :: the header animated search shows a visible Search label, is accessible, and drops removed controls"
+  "batchB.test.ts :: the header search field is visible, labelled, and drops removed controls"
 ]

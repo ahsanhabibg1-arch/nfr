@@ -240,7 +240,7 @@ export const IntroBanner: React.FC<Props> = ({ config }) => {
               {darkTextBlock('max-w-xl')}
             </div>
             {img && (
-              <div className="relative w-full md:w-2/5 aspect-[4/3] rounded-lg overflow-hidden">
+              <div className="relative w-full md:w-2/5 aspect-[16/9] rounded-lg overflow-hidden">
                 <style>{focalCss}</style>
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img

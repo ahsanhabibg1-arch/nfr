@@ -49,7 +49,7 @@ export const RelatedArticles: React.FC<RelatedArticlesProps> = ({
                   sizes={IMAGE_SIZES.card}
                   width={art.heroImageWidth}
                   height={art.heroImageHeight}
-                  aspectRatioClass="aspect-[16/10]"
+                  aspectRatioClass="aspect-[16/9]"
                 />
               </Link>
 

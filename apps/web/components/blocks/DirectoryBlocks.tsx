@@ -120,7 +120,7 @@ export function DirectoryHeroBlock({ slot, data }: BlockProps) {
     <header className="mb-6">
       {imageUrl && (
         <div className="mb-5 overflow-hidden rounded-xs border border-stone-200">
-          <ImageWithCredit src={imageUrl} alt={title} aspectRatioClass="aspect-[21/9]" />
+          <ImageWithCredit src={imageUrl} alt={title} aspectRatioClass="aspect-[16/9]" />
         </div>
       )}
       {kicker && (

@@ -137,7 +137,7 @@ export const CompetitionSection: React.FC<CompetitionSectionProps> = ({
                     src={disc.image}
                     alt={disc.name}
                     credit={disc.imageCredit}
-                    aspectRatioClass={idx === 0 && filter === 'all' ? 'aspect-[21/9]' : 'aspect-[16/10]'}
+                    aspectRatioClass="aspect-[16/9]"
                   />
                 </div>
 

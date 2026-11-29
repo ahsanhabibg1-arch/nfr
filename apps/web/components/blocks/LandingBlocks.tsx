@@ -92,7 +92,7 @@ export function LandingFeaturedBlock({ slot, data }: BlockProps) {
               src={featuredStory.heroImage}
               alt={featuredStory.title}
               credit={featuredStory.imageCredit}
-              aspectRatioClass="aspect-[16/10]"
+              aspectRatioClass="aspect-[16/9]"
             />
           </Link>
         </div>

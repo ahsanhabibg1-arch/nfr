@@ -110,6 +110,7 @@ export const AdminEditorialOrgPage: React.FC<Props> = ({
    */
   const [catForm, setCatForm] = useState({ name: '', description: '', sortOrder: 99, heroMediaId: '', heroImageUrl: '', heroImageAlt: '' });
   const [catHeroPicker, setCatHeroPicker] = useState(false);
+  const [subHeroPicker, setSubHeroPicker] = useState(false);
   const openCat = (c?: CategoryRow) => {
     setCatId(c?.id ?? null);
     setCatForm({
@@ -764,7 +765,7 @@ export const AdminEditorialOrgPage: React.FC<Props> = ({
         }}
       />
 
-      {subModal && (
+      {subModal && !subHeroPicker && (
         <AdminModal isOpen onClose={() => setSubModal(false)} title={subId ? 'Edit Subcategory' : 'Add Subcategory'}
           footerActions={<div className="flex gap-2"><button onClick={() => setSubModal(false)} className="px-3 py-1.5 border border-stone-300 rounded-xs text-xs">Cancel</button><button onClick={saveSub} disabled={isPending || !subForm.categoryId || !subForm.name.trim()} className="px-3.5 py-1.5 bg-[#0F1115] text-[#D4A757] text-xs font-semibold rounded-xs disabled:opacity-50">Save</button></div>}>
           <div className="space-y-3 text-xs font-sans">
@@ -804,7 +805,38 @@ export const AdminEditorialOrgPage: React.FC<Props> = ({
               <label htmlFor="sub-summary" className="block text-[10px] font-mono uppercase text-stone-500 mb-1">Summary</label>
               <textarea id="sub-summary" rows={2} value={subForm.summary} onChange={(e) => setSubForm({ ...subForm, summary: e.target.value })} placeholder="One or two sentences under the headline, also used as the meta description." className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs" />
             </div>
-            <div><label htmlFor="sub-image" className="block text-[10px] font-mono uppercase text-stone-500 mb-1">Hero image URL</label><input id="sub-image" value={subForm.image} onChange={(e) => setSubForm({ ...subForm, image: e.target.value })} placeholder="/api/media/..." className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs font-mono" /></div>
+            {/*
+              The subcategory archive's hero photograph.
+
+              Unlike a Category hero, this column stores a URL STRING rather
+              than a foreign key to an asset, so a pasted path is still valid
+              and the text field stays. The picker is additive: it writes the
+              chosen asset's URL into the same field, which spares an editor
+              from knowing where an image is served from, and carries the
+              credit across when that field is still empty.
+            */}
+            <div>
+              <label htmlFor="sub-image" className="block text-[10px] font-mono uppercase text-stone-500 mb-1">Hero image URL</label>
+              <div className="flex gap-2">
+                <input id="sub-image" value={subForm.image} onChange={(e) => setSubForm({ ...subForm, image: e.target.value })} placeholder="/api/media/..." className="flex-1 min-w-0 p-2 bg-stone-50 border border-stone-200 rounded-xs font-mono" />
+                <button type="button" onClick={() => setSubHeroPicker(true)} className="shrink-0 px-3 py-2 border border-stone-300 rounded-xs text-[11px] font-semibold whitespace-nowrap hover:bg-stone-50">
+                  {subForm.image ? 'Change image' : 'Choose image'}
+                </button>
+              </div>
+              {subForm.image && (
+                <div className="flex items-start gap-3 mt-2">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img src={subForm.image} alt="" className="w-32 aspect-[16/9] object-cover rounded-xs border border-stone-200 bg-stone-100" />
+                  <button
+                    type="button"
+                    onClick={() => setSubForm({ ...subForm, image: '' })}
+                    className="px-2.5 py-1 border border-stone-300 rounded-xs text-[11px] text-rose-600"
+                  >
+                    Remove
+                  </button>
+                </div>
+              )}
+            </div>
             <div><label htmlFor="sub-credit" className="block text-[10px] font-mono uppercase text-stone-500 mb-1">Image credit</label><input id="sub-credit" value={subForm.imageCredit} onChange={(e) => setSubForm({ ...subForm, imageCredit: e.target.value })} className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs" /></div>
             <div>
               <label htmlFor="sub-guide" className="block text-[10px] font-mono uppercase text-stone-500 mb-1">Guide</label>
@@ -815,6 +847,15 @@ export const AdminEditorialOrgPage: React.FC<Props> = ({
           </div>
         </AdminModal>
       )}
+
+      <MediaPickerModal
+        isOpen={subHeroPicker}
+        onClose={() => setSubHeroPicker(false)}
+        onSelect={(media) => {
+          setSubForm((f) => ({ ...f, image: media.url, imageCredit: f.imageCredit.trim() || media.credit || '' }));
+          setSubHeroPicker(false);
+        }}
+      />
 
       {atModal && (
         <AdminModal isOpen onClose={() => setAtModal(null)} title={atModal === 'edit' ? 'Edit Article Type' : 'Add Article Type'}
