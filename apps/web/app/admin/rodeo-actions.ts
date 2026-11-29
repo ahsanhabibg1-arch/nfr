@@ -5,6 +5,7 @@ import { requireActor, toActionError, type ActionResult } from '@/lib/cms/guard'
 import * as rodeo from '@/lib/cms/rodeoService';
 import * as deps from '@/lib/cms/rodeoDependencies';
 import * as slugSvc from '@/lib/cms/rodeoSlugs';
+import { geocodeVenue, type AddressParts, type GeocodeHit } from '@/lib/geo/geocode';
 import type { DependencySnapshot } from '@/lib/cms/rodeoDependencies';
 import type { HubInput, EventInput, EditionInput, VenueInput, DisciplineInput, DisciplineCreateInput, RodeoEntityKind } from '@/lib/cms/rodeoService';
 
@@ -33,6 +34,30 @@ export async function deleteEditionAction(id: string) { try { const a = await re
 export async function createVenueAction(input: VenueInput) { try { const a = await requireActor('rodeo.manage'); return withId(rodeo.createVenue(a, input)); } catch (e) { return toActionError(e) as ActionResult<{ id: string }>; } }
 export async function updateVenueAction(id: string, input: VenueInput) { try { const a = await requireActor('rodeo.manage'); return voidAct(rodeo.updateVenue(a, id, input)); } catch (e) { return toActionError(e); } }
 export async function deleteVenueAction(id: string) { try { const a = await requireActor('rodeo.manage'); return voidAct(rodeo.deleteVenue(a, id)); } catch (e) { return toActionError(e); } }
+
+/**
+ * Look up a venue's coordinates from the address the editor has typed.
+ *
+ * Behind the same `rodeo.manage` gate as the rest of this file, because it
+ * makes an outbound request on the site's behalf and only staff who can edit
+ * a venue have any reason to. It WRITES NOTHING — the result is handed back
+ * for the editor to look at and accept, so a wrong match is a glance rather
+ * than a bad record. See `lib/geo/geocode.ts` for why it runs server-side.
+ */
+export async function geocodeVenueAction(parts: AddressParts): Promise<ActionResult<GeocodeHit>> {
+  try {
+    await requireActor('rodeo.manage');
+    const outcome = await geocodeVenue(parts);
+    if (outcome.ok) return { ok: true, ...outcome.hit };
+    const message =
+      outcome.reason === 'empty-query' ? 'Enter at least a venue name or a city first.'
+      : outcome.reason === 'not-found' ? 'No match for that address. Try adding the city, or set the coordinates by hand.'
+      : 'The lookup service did not respond. Try again, or set the coordinates by hand.';
+    return { ok: false, code: `geocode.${outcome.reason}`, error: message };
+  } catch (e) {
+    return toActionError(e) as ActionResult<GeocodeHit>;
+  }
+}
 
 // Disciplines (Batch 11: editable description/tagline/summary; deep guide JSON preserved)
 export async function updateDisciplineAction(id: string, input: DisciplineInput) { try { const a = await requireActor('rodeo.manage'); return voidAct(rodeo.updateDiscipline(a, id, input)); } catch (e) { return toActionError(e); } }

@@ -7,6 +7,7 @@ import { ROUTES, articleUrl } from '@/config/routes';
 import { getEntitySeo, mergeSeoMeta } from '@/lib/cms/entitySeoService';
 import { listPublicFaqs } from '@/lib/cms/faqService';
 import { EntityIntro } from '@/components/editorial/EntityIntro';
+import { VenueMap } from '@/components/VenueMap';
 import { FaqAccordion } from '@/components/FaqAccordion';
 import { isStaffDraftPreview } from '@/lib/cms/previewGuard';
 import { resolveVenueTemplateSlots } from '@/lib/cms/detailTemplateData';
@@ -83,6 +84,22 @@ export default async function VenuePage({ params }: Params) {
             {v.websiteUrl && (<div><dt className="text-[11px] font-mono uppercase text-stone-500">Official site</dt><dd><a href={v.websiteUrl} target="_blank" rel="noreferrer nofollow" className="text-[#8B5E3C] underline break-all">Website ↗</a></dd></div>)}
           </dl>
         )}
+
+        {/*
+          WHERE THE PLACE IS.
+
+          `latitude`/`longitude` were already stored and already emitted in
+          this page's `venueJsonLd`, so search engines knew where the venue was
+          while readers did not. The map renders only when both are set, so a
+          venue with no coordinates looks exactly as it did.
+        */}
+        <VenueMap
+          latitude={v.latitude}
+          longitude={v.longitude}
+          name={v.name}
+          place={place}
+          className="mb-8"
+        />
 
         {v.description && <div className="prose prose-stone max-w-none mb-8 whitespace-pre-line">{v.description}</div>}
 
