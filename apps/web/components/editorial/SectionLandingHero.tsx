@@ -95,13 +95,13 @@ export const SectionLandingHero: React.FC<SectionLandingHeroProps> = ({
               black under the scrim already — and it is a no-op below lg, where
               the image is a strip of its own and has no edge to hide.
             */
-            className="block w-full h-auto lg:absolute lg:inset-y-0 lg:right-0 lg:h-full lg:w-auto lg:max-w-[72%] lg:object-contain lg:object-right lg:[-webkit-mask-image:linear-gradient(to_right,transparent_0%,#000_20%)] lg:[mask-image:linear-gradient(to_right,transparent_0%,#000_20%)]"
+            className="absolute inset-x-0 top-0 w-full h-auto opacity-75 [-webkit-mask-image:linear-gradient(to_bottom,#000_60%,transparent_100%)] [mask-image:linear-gradient(to_bottom,#000_60%,transparent_100%)] lg:inset-x-auto lg:inset-y-0 lg:right-0 lg:left-auto lg:h-full lg:w-auto lg:max-w-[72%] lg:object-contain lg:object-right lg:opacity-100 lg:[-webkit-mask-image:linear-gradient(to_right,transparent_0%,#000_20%)] lg:[mask-image:linear-gradient(to_right,transparent_0%,#000_20%)]"
           />
           {/* Keeps headline contrast on top of an arbitrary editor-chosen image.
               Only needed where the text sits ON the picture, which is lg and up. */}
           <div
             aria-hidden="true"
-            className="hidden lg:block absolute inset-0 bg-[linear-gradient(90deg,#0f1115eb_0%,#0f1115c7_55%,#0f1115ba_100%)] xl:bg-[linear-gradient(90deg,#0f1115_0%,#0f1115dc_54%,#0f111570_73%,#0f11151a_100%)]"
+            className="absolute inset-0 bg-[linear-gradient(180deg,#0f111566_0%,#0f1115b3_42%,#0f1115_80%)] lg:bg-[linear-gradient(90deg,#0f1115eb_0%,#0f1115c7_55%,#0f1115ba_100%)] xl:bg-[linear-gradient(90deg,#0f1115_0%,#0f1115dc_54%,#0f111570_73%,#0f11151a_100%)]"
           />
         </>
       )}
