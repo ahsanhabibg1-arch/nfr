@@ -431,6 +431,18 @@ describe('Phase G — Cache revalidation for /info/ route', () => {
 
 describe('Phase G — Admin UI extensibility', () => {
   const src = read('views/admin/AdminInfoPagesPage.tsx');
+  /*
+    The create form moved to `components/admin/InfoPageCreateForm.tsx`.
+
+    It is the same form, doing the same thing; the navigation editor needed
+    it too — an editor adding a menu item for a page that does not exist yet
+    should not have to leave, create it, and start the link again — and two
+    copies of a form that writes the same record would drift. So the
+    assertions below follow it to its new file rather than being deleted:
+    what they pin (a slug field, the slug normalisation, the completeness
+    guard on the button) is still worth pinning, just not in this file.
+  */
+  const createSrc = read('components/admin/InfoPageCreateForm.tsx');
 
   it('has isLegacy field in InfoPageRow', () => {
     expect(src).toContain('isLegacy: boolean');
@@ -441,12 +453,12 @@ describe('Phase G — Admin UI extensibility', () => {
   });
 
   it('has create form with slug input', () => {
-    expect(src).toContain('form.slug');
-    expect(src).toContain("placeholder=\"e.g. faq\"");
+    expect(createSrc).toContain('form.slug');
+    expect(createSrc).toContain("placeholder=\"e.g. faq\"");
   });
 
   it('normalizes slug input to lowercase with valid chars only', () => {
-    expect(src).toContain(".toLowerCase().replace(/[^a-z0-9-]/g, '')");
+    expect(createSrc).toContain(".toLowerCase().replace(/[^a-z0-9-]/g, '')");
   });
 
   it('shows Legacy badge for hardcoded pages', () => {
@@ -464,7 +476,15 @@ describe('Phase G — Admin UI extensibility', () => {
   });
 
   it('disables create button when form is incomplete', () => {
-    expect(src).toContain('!form.slug || !form.title || !form.body');
+    // Same three required fields, now behind a named flag because the form
+    // also refuses a slug that is already taken.
+    expect(createSrc).toContain('Boolean(form.slug && form.title && form.body)');
+    expect(createSrc).toContain('disabled={isPending || !canSave}');
+  });
+
+  it('the create form is still reachable from this screen', () => {
+    // Moving it must not have quietly removed it from Info & Legal Pages.
+    expect(src).toContain('InfoPageCreateForm');
   });
 });
 

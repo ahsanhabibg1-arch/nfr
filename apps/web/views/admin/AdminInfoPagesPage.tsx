@@ -4,6 +4,7 @@ import React, { useId, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
 import { InfoPageBodyEditor } from '../../components/admin/editor/InfoPageBodyEditor';
+import { InfoPageCreateForm } from '../../components/admin/InfoPageCreateForm';
 import { MediaPickerModal } from '../../components/admin/editor/MediaPickerModal';
 import {
   applyDirectory, filterCounts, PAGE_FILTERS, FILTER_LABELS, PAGE_SORTS, SORT_LABELS,
@@ -178,8 +179,16 @@ export const AdminInfoPagesPage: React.FC<Props> = ({ pages }) => {
     setForm({ slug: '', title: '', body: '', seoTitle: '', metaDescription: '', heroMediaId: '', heroUrl: '', allowSearchIndexing: true });
   };
 
+  /**
+   * Save the page being EDITED.
+   *
+   * Creation moved to `InfoPageCreateForm`, which owns its own state and
+   * calls the action itself, so the `creating` branches this used to carry
+   * are gone: there is exactly one slug it can mean, and there is always a
+   * prior version to quote.
+   */
   const saveDraft = () => {
-    const slug = creating ? form.slug : editing;
+    const slug = editing;
     if (!slug) return;
     const previousStatus = pages.find((p) => p.slug === slug)?.dbStatus ?? null;
     run(
@@ -190,10 +199,9 @@ export const AdminInfoPagesPage: React.FC<Props> = ({ pages }) => {
           heroMediaId: form.heroMediaId || null,
           noindex: !form.allowSearchIndexing,
         },
-        // Omitted when creating: there is no prior version to quote.
-        creating ? undefined : (editingVersion ?? undefined),
+        editingVersion ?? undefined,
       ),
-      saveDraftMessage(previousStatus, creating),
+      saveDraftMessage(previousStatus, false),
     );
     setEditing(null);
     setCreating(false);
@@ -414,27 +422,18 @@ export const AdminInfoPagesPage: React.FC<Props> = ({ pages }) => {
       {creating && (
         <div className="bg-white border border-stone-200 rounded-sm p-4 space-y-4">
           <h3 className="text-sm font-bold text-stone-900">Create New Info Page</h3>
-          <div><label htmlFor={`${fid}-c-slug`} className={lbl}>Slug (URL path)</label><input id={`${fid}-c-slug`} value={form.slug} onChange={(e) => setForm({ ...form, slug: e.target.value.toLowerCase().replace(/[^a-z0-9-]/g, '') })} placeholder="e.g. faq" className={inp} /></div>
-          <div><label htmlFor={`${fid}-c-title`} className={lbl}>Title</label><input id={`${fid}-c-title`} value={form.title} onChange={(e) => setForm({ ...form, title: e.target.value })} className={inp} /></div>
-          <div>
-            <span className={lbl}>Body</span>
-            <InfoPageBodyEditor
-              documentKey="create"
-              value={form.body}
-              onChange={(html) => setForm((f) => ({ ...f, body: html }))}
-            />
-          </div>
-          <div><label htmlFor={`${fid}-c-seotitle`} className={lbl}>SEO Title (optional override)</label><input id={`${fid}-c-seotitle`} value={form.seoTitle} onChange={(e) => setForm({ ...form, seoTitle: e.target.value })} className={inp} /></div>
-          <div><label htmlFor={`${fid}-c-desc`} className={lbl}>Meta Description</label><textarea id={`${fid}-c-desc`} rows={2} value={form.metaDescription} onChange={(e) => setForm({ ...form, metaDescription: e.target.value })} className={inp} /></div>
-          <div className="flex gap-2">
-            <label className="flex items-center gap-2 mr-auto text-xs text-stone-700">
-              <input type="checkbox" checked={form.allowSearchIndexing} onChange={(e) => setForm({ ...form, allowSearchIndexing: e.target.checked })} />
-              Allow Search Engine Indexing
-            </label>
-            <button onClick={saveDraft} disabled={isPending || !form.slug || !form.title || !form.body} className={`${btn} bg-[#0F1115] text-[#D4A757]`}>Create Draft</button>
-            <button onClick={() => setCreating(false)} className={`${btn} border border-stone-300 text-stone-700`}>Cancel</button>
-          </div>
-          <p className="text-[10px] text-stone-500">Checked: eligible published pages may be indexed. Unchecked: published pages use <code>noindex, follow</code>.</p>
+          {/*
+            The same component the navigation editor opens in a modal. It was
+            written out here; it moved to `components/admin/InfoPageCreateForm`
+            so an editor adding a menu item for a page that does not exist yet
+            can create it without leaving the link form — and so the two
+            cannot drift apart afterwards.
+          */}
+          <InfoPageCreateForm
+            takenSlugs={pages.map((p) => p.slug)}
+            onCancel={() => setCreating(false)}
+            onCreated={() => { setCreating(false); setNotice({ text: 'Page created as draft.', ok: true }); router.refresh(); }}
+          />
         </div>
       )}
 

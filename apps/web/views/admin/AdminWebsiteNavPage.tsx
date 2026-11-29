@@ -5,6 +5,8 @@ import { useRouter } from 'next/navigation';
 import { AdminModal } from '../../components/admin/AdminModal';
 import type { NavItemRow } from '../../lib/cms/navigationService';
 import type { NavLocation } from '../../lib/cms/navTypes';
+import type { LinkTargetGroup } from '../../lib/cms/linkTargets';
+import { InfoPageCreateForm } from '../../components/admin/InfoPageCreateForm';
 import {
   createNavItemAction, updateNavItemAction, deleteNavItemAction,
   setNavVisibleAction, restoreCanonicalNavAction,
@@ -20,9 +22,16 @@ const LOCATIONS: NavLocation[] = ['header', 'footer-sections', 'footer-academy',
 const inp = 'w-full p-2 bg-stone-50 border border-stone-200 rounded-xs';
 const lbl = 'block text-[10px] font-mono uppercase text-stone-500 mb-1';
 
-interface Props { items: NavItemRow[]; canManage: boolean; }
+interface Props {
+  items: NavItemRow[];
+  canManage: boolean;
+  /** Every page a link can point at, grouped — see `lib/cms/linkTargets.ts`. */
+  linkTargets?: LinkTargetGroup[];
+  /** Whether this user may create an Info & Legal page from inside the picker. */
+  canCreatePage?: boolean;
+}
 
-export const AdminWebsiteNavPage: React.FC<Props> = ({ items, canManage }) => {
+export const AdminWebsiteNavPage: React.FC<Props> = ({ items, canManage, linkTargets = [], canCreatePage = false }) => {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [notice, setNotice] = useState<string | null>(null);
@@ -31,6 +40,21 @@ export const AdminWebsiteNavPage: React.FC<Props> = ({ items, canManage }) => {
     startTransition(async () => { const r = await p; flash(r.ok ? okMsg : r.error || 'Error'); if (r.ok) router.refresh(); });
 
   const [modal, setModal] = useState(false);
+  /**
+   * The nested "create a page" step.
+   *
+   * It is a SEPARATE modal rather than a panel inside the link form, because
+   * the body editor needs the room and because the two have different save
+   * buttons — one writes a page, the other writes a menu row, and putting
+   * them in one dialog invites saving the wrong thing.
+   */
+  const [creatingPage, setCreatingPage] = useState(false);
+  /** Slugs already taken, so the create form can refuse a clash up front. */
+  const infoPageSlugs = linkTargets
+    .find((g) => g.group === 'Info & Legal pages')?.targets
+    .map((t) => t.url.replace(/^\/|\/$/g, '')) ?? [];
+  /** Flat set of known paths — what makes "this URL exists" answerable. */
+  const knownUrls = new Set(linkTargets.flatMap((g) => g.targets.map((t) => t.url)));
   const [editId, setEditId] = useState<string | null>(null);
   const [isSystem, setIsSystem] = useState(false);
   const [form, setForm] = useState<{ location: NavLocation; label: string; url: string; description: string; sortOrder: number; isExternal: boolean; visible: boolean }>({
@@ -108,7 +132,60 @@ export const AdminWebsiteNavPage: React.FC<Props> = ({ items, canManage }) => {
               </select>
             </div>
             <div><label className={lbl}>Label</label><input value={form.label} onChange={(e) => setForm({ ...form, label: e.target.value })} className={inp} /></div>
-            <div><label className={lbl}>URL (internal path like /plan-watch/ or full https:// link)</label><input value={form.url} disabled={isSystem} onChange={(e) => setForm({ ...form, url: e.target.value })} className={`${inp} disabled:opacity-60`} /></div>
+            {/*
+              PICK THE PAGE, DON'T TYPE IT.
+
+              This was free text with the format explained in its own label,
+              which put the burden of knowing every route on the editor —
+              including the flat `/subcategory/` URLs, the ones easiest to get
+              a character wrong. A mistyped path is a live menu item that
+              404s, and nothing here could tell the two apart.
+
+              The field stays, because external links and anything unlisted
+              still need it; the picker just fills it in correctly, and the
+              note underneath says whether what is in the box is a page this
+              site actually serves.
+            */}
+            {!isSystem && linkTargets.length > 0 && (
+              <div>
+                <div className="flex items-end justify-between gap-2 mb-1">
+                  <label htmlFor="nav-page-picker" className={`${lbl} mb-0`}>Choose a page</label>
+                  {canCreatePage && (
+                    <button
+                      type="button"
+                      onClick={() => setCreatingPage(true)}
+                      className="px-2 py-1 border border-stone-300 rounded-xs text-[11px] font-semibold hover:bg-stone-50"
+                    >
+                      + Create page
+                    </button>
+                  )}
+                </div>
+                <select
+                  id="nav-page-picker"
+                  value={knownUrls.has(form.url) ? form.url : ''}
+                  onChange={(e) => { if (e.target.value) setForm({ ...form, url: e.target.value, isExternal: false }); }}
+                  className={inp}
+                >
+                  <option value="">Pick a page…</option>
+                  {linkTargets.map((g) => (
+                    <optgroup key={g.group} label={g.group}>
+                      {g.targets.map((t) => (
+                        <option key={t.url} value={t.url}>{t.label} — {t.url}</option>
+                      ))}
+                    </optgroup>
+                  ))}
+                </select>
+              </div>
+            )}
+            <div>
+              <label htmlFor="nav-url" className={lbl}>URL (internal path like /plan-watch/ or full https:// link)</label>
+              <input id="nav-url" value={form.url} disabled={isSystem} onChange={(e) => setForm({ ...form, url: e.target.value })} className={`${inp} disabled:opacity-60`} />
+              {form.url !== '' && !form.isExternal && !isSystem && (
+                knownUrls.has(form.url)
+                  ? <p className="mt-1 text-[11px] text-emerald-700">Links to a page on this site.</p>
+                  : <p className="mt-1 text-[11px] text-amber-700">Not one of this site&rsquo;s known pages. Fine for an external link or a path added later — otherwise pick one above.</p>
+              )}
+            </div>
             {form.location === 'quick-access' && <div><label className={lbl}>Description (shown on the homepage card)</label><input value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className={inp} /></div>}
             <div className="flex items-center gap-4">
               <label className="flex items-center gap-2"><input type="checkbox" disabled={isSystem} checked={form.isExternal} onChange={(e) => setForm({ ...form, isExternal: e.target.checked })} /> External link</label>
@@ -116,6 +193,30 @@ export const AdminWebsiteNavPage: React.FC<Props> = ({ items, canManage }) => {
             </div>
             <div><label className={lbl}>Sort order</label><input type="number" value={form.sortOrder} onChange={(e) => setForm({ ...form, sortOrder: Number(e.target.value) })} className="w-24 p-2 bg-stone-50 border border-stone-200 rounded-xs" /></div>
           </div>
+        </AdminModal>
+      )}
+
+      {creatingPage && (
+        <AdminModal
+          isOpen
+          onClose={() => setCreatingPage(false)}
+          title="Create Info & Legal Page"
+          maxWidth="3xl"
+        >
+          <InfoPageCreateForm
+            takenSlugs={infoPageSlugs}
+            onCancel={() => setCreatingPage(false)}
+            onCreated={(slug) => {
+              // Put the new page straight into the link being edited: the
+              // whole point of creating it from here is not to have to come
+              // back and find it. `router.refresh()` reloads the picker so
+              // the page is also listed for the next link.
+              setForm((prev) => ({ ...prev, url: `/${slug}/`, isExternal: false }));
+              setCreatingPage(false);
+              flash(`Draft page /${slug}/ created and linked. Publish it from Info & Legal Pages.`);
+              router.refresh();
+            }}
+          />
         </AdminModal>
       )}
     </div>

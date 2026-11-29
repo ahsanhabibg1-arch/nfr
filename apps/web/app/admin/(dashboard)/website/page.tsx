@@ -9,6 +9,7 @@ import {
 import { listAnnouncements } from '@/lib/cms/announcementService';
 import { listGlobalBlocks } from '@/lib/cms/globalBlockService';
 import { listSiteConfigs } from '@/lib/cms/siteConfigService';
+import { listLinkTargets } from '@/lib/cms/linkTargets';
 import { AdminWebsitePage } from '@/views/admin/AdminWebsitePage';
 
 const toReg = (defs: typeof HOMEPAGE_SECTIONS) =>
@@ -60,12 +61,14 @@ const toReg = (defs: typeof HOMEPAGE_SECTIONS) =>
 
 export default async function Page() {
   const user = await requireUser();
-  const [items, layouts, announcements, globalBlocks, siteConfigs] = await Promise.all([
+  const [items, layouts, announcements, globalBlocks, siteConfigs, linkTargets] = await Promise.all([
     listNavItems(),
     listPageLayouts(),
     listAnnouncements(),
     listGlobalBlocks(),
     listSiteConfigs(),
+    // What the nav link picker offers instead of a free-text path.
+    listLinkTargets(),
   ]);
   const canNav = roleHasPermission(user.roles, 'navigation.manage');
   const canLayout = roleHasPermission(user.roles, 'system.config');
@@ -106,6 +109,7 @@ export default async function Page() {
       announcements={announcements}
       globalBlocks={globalBlocks}
       siteConfigs={siteConfigs}
+      linkTargets={linkTargets}
     />
   );
 }

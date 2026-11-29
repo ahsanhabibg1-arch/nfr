@@ -3,6 +3,7 @@
 import React, { useState } from 'react';
 import { AdminPageHeader } from '@/components/admin/AdminPageHeader';
 import { AdminWebsiteNavPage } from './AdminWebsiteNavPage';
+import type { LinkTargetGroup } from '../../lib/cms/linkTargets';
 import { AdminPageLayoutEditor } from './AdminPageLayoutEditor';
 import { AdminAnnouncementsEditor } from './AdminAnnouncementsEditor';
 import { AdminGlobalBlocksEditor } from './AdminGlobalBlocksEditor';
@@ -47,6 +48,8 @@ interface Props {
   announcements: AnnouncementRow[];
   globalBlocks: GlobalBlockRow[];
   siteConfigs: SiteConfigRow[];
+  /** Pages a nav link can point at — see `lib/cms/linkTargets.ts`. */
+  linkTargets?: LinkTargetGroup[];
 }
 
 const TABS = [
@@ -64,7 +67,7 @@ type TabId = (typeof TABS)[number]['id'];
 
 export const AdminWebsitePage: React.FC<Props> = ({
   items, canNav, layouts, registries, canLayout, knownPageKeys,
-  announcements, globalBlocks, siteConfigs,
+  announcements, globalBlocks, siteConfigs, linkTargets = [],
 }) => {
   const [tab, setTab] = useState<TabId>('overview');
   const canManage = canLayout;
@@ -132,7 +135,18 @@ export const AdminWebsitePage: React.FC<Props> = ({
       )}
 
       {tab === 'layout' && <AdminPageLayoutEditor layouts={layouts} registries={registries} canManage={canLayout} knownPageKeys={knownPageKeys} />}
-      {tab === 'nav' && <AdminWebsiteNavPage items={items} canManage={canNav} />}
+      {tab === 'nav' && (
+        <AdminWebsiteNavPage
+          items={items}
+          canManage={canNav}
+          linkTargets={linkTargets}
+          /* Creating a page writes an InfoPage, which is `system.config` —
+             the same permission the Info & Legal screen itself requires.
+             Someone who may only reorder menus must not gain page creation
+             by way of a button on the link form. */
+          canCreatePage={canLayout}
+        />
+      )}
       {tab === 'footer' && <AdminFooterEditor config={footerConfig} canManage={canManage} />}
       {tab === 'identity' && <AdminIdentityEditor config={identityConfig} canManage={canManage} />}
       {tab === 'announcements' && <AdminAnnouncementsEditor announcements={announcements} canManage={canManage} />}
