@@ -70,24 +70,81 @@ export async function deleteHub(a: Actor, id: string): Promise<void> {
 }
 
 // ---- Recurring Events ----
-export interface EventRow { id: string; slug: string; name: string; location: string | null; status: string | null; isFlagship: boolean; editionCount: number; articleCount: number; archivedAt: Date | null; }
+export interface EventRow { id: string; slug: string; name: string; location: string | null; status: string | null; isFlagship: boolean; editionCount: number; articleCount: number; archivedAt: Date | null; hubIds: string[]; }
 export async function listEvents(): Promise<EventRow[]> {
-  const rows = await prisma.rodeoEvent.findMany({ orderBy: { name: 'asc' }, include: { _count: { select: { editions: true, articles: true } } } });
-  return rows.map((e) => ({ id: e.id, slug: e.slug, name: e.name, location: e.location, status: e.status, isFlagship: e.isFlagship, editionCount: e._count.editions, articleCount: e._count.articles, archivedAt: e.archivedAt }));
+  const rows = await prisma.rodeoEvent.findMany({
+    orderBy: { name: 'asc' },
+    // `hubLinks` so an editor can see and change which hubs an event belongs
+    // to. That join is what prints the public "Part of:" line, and until now
+    // it could only be written by a seed — nothing in the admin created a row.
+    include: { _count: { select: { editions: true, articles: true } }, hubLinks: { select: { hubId: true } } },
+  });
+  return rows.map((e) => ({ id: e.id, slug: e.slug, name: e.name, location: e.location, status: e.status, isFlagship: e.isFlagship, editionCount: e._count.editions, articleCount: e._count.articles, archivedAt: e.archivedAt, hubIds: e.hubLinks.map((l) => l.hubId) }));
 }
-const EventInput = z.object({ name: z.string().min(1).max(200), location: z.string().max(160).optional(), status: z.string().max(80).optional(), description: z.string().max(1000).optional(), organizerName: z.string().max(200).optional(), isFlagship: z.boolean().optional() });
+
+/**
+ * Replace an event's hub associations with exactly `hubIds`.
+ *
+ * SEPARATE FROM THE EVENT ROW ON PURPOSE. `RodeoHubEvent` is a curated M:N
+ * join, not a column: an event can sit in several hubs, and — per the Master
+ * Requirements — hub membership never changes the event's URL. So this writes
+ * the join and touches nothing else about the event.
+ *
+ * Idempotent and order-independent: it computes the difference and issues only
+ * the creates and deletes actually needed, so re-saving an unchanged form
+ * writes nothing and existing `sortOrder` values survive.
+ */
+async function syncEventHubs(eventId: string, hubIds: string[]): Promise<void> {
+  const wanted = [...new Set(hubIds.filter((h) => typeof h === 'string' && h.trim() !== ''))];
+
+  if (wanted.length > 0) {
+    // An id that does not exist would otherwise surface as a raw foreign-key
+    // error; naming it is the difference between a fixable message and a
+    // stack trace.
+    const found = await prisma.rodeoHub.findMany({ where: { id: { in: wanted } }, select: { id: true } });
+    if (found.length !== wanted.length) {
+      const missing = wanted.filter((w) => !found.some((hub) => hub.id === w));
+      throw new ServiceError('not_found', 'Unknown hub: ' + missing.join(', '));
+    }
+  }
+
+  const current = await prisma.rodeoHubEvent.findMany({ where: { eventId }, select: { hubId: true } });
+  const have = current.map((c) => c.hubId);
+  const toAdd = wanted.filter((w) => !have.includes(w));
+  const toRemove = have.filter((h) => !wanted.includes(h));
+  if (toAdd.length === 0 && toRemove.length === 0) return;
+
+  await prisma.$transaction([
+    ...(toRemove.length > 0
+      ? [prisma.rodeoHubEvent.deleteMany({ where: { eventId, hubId: { in: toRemove } } })]
+      : []),
+    ...toAdd.map((hubId) => prisma.rodeoHubEvent.create({ data: { hubId, eventId } })),
+  ]);
+}
+const EventInput = z.object({ name: z.string().min(1).max(200), location: z.string().max(160).optional(), status: z.string().max(80).optional(), description: z.string().max(1000).optional(), organizerName: z.string().max(200).optional(), isFlagship: z.boolean().optional(),
+  /**
+   * Hub associations, as a WHOLE SET — what is passed becomes the event's hubs.
+   *
+   * `undefined` means "leave them alone", which is what keeps every existing
+   * caller working; an empty array means "belongs to no hub" and really does
+   * clear them. Those two must stay distinguishable, so this is optional
+   * rather than defaulted.
+   */
+  hubIds: z.array(z.string()).optional() });
 export type EventInput = z.input<typeof EventInput>;
 export async function createEvent(a: Actor, raw: EventInput): Promise<{ id: string }> {
   req(a); const v = EventInput.parse(raw); const id = `event-${slugify(v.name)}`;
   if (await prisma.rodeoEvent.findUnique({ where: { id } })) throw new ServiceError('conflict', 'An event with that name exists.');
   await assertRodeoSlugFree(slugify(v.name));
   await prisma.rodeoEvent.create({ data: { id, slug: slugify(v.name), name: v.name, location: v.location ?? null, status: v.status ?? null, description: v.description ?? null, organizerName: v.organizerName ?? null, isFlagship: v.isFlagship ?? false } });
+  if (v.hubIds) await syncEventHubs(id, v.hubIds);
   await audit(a.id, 'rodeo.event.create', 'rodeo_event', id, v.name); return { id };
 }
 export async function updateEvent(a: Actor, id: string, raw: EventInput): Promise<void> {
   req(a); const v = EventInput.parse(raw);
   if (!(await prisma.rodeoEvent.findUnique({ where: { id } }))) throw new ServiceError('not_found', 'Event not found');
   await prisma.rodeoEvent.update({ where: { id }, data: { name: v.name, location: v.location ?? null, status: v.status ?? null, description: v.description ?? null, organizerName: v.organizerName ?? null, isFlagship: v.isFlagship ?? false } });
+  if (v.hubIds) await syncEventHubs(id, v.hubIds);
   await audit(a.id, 'rodeo.event.update', 'rodeo_event', id, v.name);
 }
 export async function deleteEvent(a: Actor, id: string): Promise<void> {

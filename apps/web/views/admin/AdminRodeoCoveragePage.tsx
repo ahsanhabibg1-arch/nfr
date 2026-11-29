@@ -66,8 +66,23 @@ const btn = 'px-3 py-1.5 bg-[#0F1115] text-[#D4A757] text-xs font-semibold round
 const inp = 'w-full p-2 bg-stone-50 border border-stone-200 rounded-xs';
 const lbl = 'block text-[10px] font-mono uppercase text-stone-500 mb-1';
 const th = 'py-2.5 px-4';
+/**
+ * A labelled form control.
+ *
+ * The `<label>` WRAPS the control rather than sitting beside it. It used to
+ * be `<div><label/>{children}</div>` with no `htmlFor` and no `id`, so not a
+ * single field on this screen had an accessible name — a screen reader
+ * announced "edit text" for all of them, and clicking a caption did not focus
+ * its input. Wrapping gives implicit association without inventing an id per
+ * field, and the styling moves to the inner span so nothing looks different.
+ *
+ * One constraint comes with it: a `Field` must contain exactly ONE labelable
+ * control, because an implicit label binds to the first one. Anything else
+ * that belongs with a field — the hub chips below, for instance — goes
+ * outside it.
+ */
 const Field: React.FC<{ label: string; children: React.ReactNode }> = ({ label, children }) => (
-  <div><label className={lbl}>{label}</label>{children}</div>
+  <label className="block"><span className={lbl}>{label}</span>{children}</label>
 );
 
 export const AdminRodeoCoveragePage: React.FC<Props> = ({
@@ -86,7 +101,7 @@ export const AdminRodeoCoveragePage: React.FC<Props> = ({
   const [modal, setModal] = useState<null | Tab>(null);
   const [editId, setEditId] = useState<string | null>(null);
   const [hub, setHub] = useState({ title: '', region: '', circuitType: '', description: '' });
-  const [ev, setEv] = useState({ name: '', location: '', status: '', organizerName: '', description: '', isFlagship: false });
+  const [ev, setEv] = useState<{ name: string; location: string; status: string; organizerName: string; description: string; isFlagship: boolean; hubIds: string[] }>({ name: '', location: '', status: '', organizerName: '', description: '', isFlagship: false, hubIds: [] });
   const [ed, setEd] = useState({ eventId: '', editionSlug: '', label: '', year: '', purseBenchmark: '', venueId: '' });
   const [ven, setVen] = useState({ name: '', city: '', state: '', country: '' });
   const [disc, setDisc] = useState({ name: '', summary: '', shortName: '', category: '', classificationId: '', tagline: '' });
@@ -248,7 +263,7 @@ export const AdminRodeoCoveragePage: React.FC<Props> = ({
   };
 
   const openHub = (h?: HubRow) => { setEditId(h?.id ?? null); setHub({ title: h?.title ?? '', region: h?.region ?? '', circuitType: h?.circuitType ?? '', description: '' }); setModal('hubs'); };
-  const openEvent = (e?: EventRow) => { setEditId(e?.id ?? null); setEv({ name: e?.name ?? '', location: e?.location ?? '', status: e?.status ?? '', organizerName: '', description: '', isFlagship: e?.isFlagship ?? false }); setModal('events'); };
+  const openEvent = (e?: EventRow) => { setEditId(e?.id ?? null); setEv({ name: e?.name ?? '', location: e?.location ?? '', status: e?.status ?? '', organizerName: '', description: '', isFlagship: e?.isFlagship ?? false, hubIds: e?.hubIds ?? [] }); setModal('events'); };
   const openEdition = (e?: EditionRow) => { setEditId(e?.id ?? null); setEd({ eventId: e?.eventId ?? (eventOptions[0]?.id ?? ''), editionSlug: e?.editionSlug ?? '', label: e?.label ?? '', year: e?.year ? String(e.year) : '', purseBenchmark: e?.purseBenchmark ?? '', venueId: '' }); setModal('editions'); };
   const openVenue = (v?: VenueRow) => { setEditId(v?.id ?? null); setVen({ name: v?.name ?? '', city: v?.city ?? '', state: v?.state ?? '', country: '' }); setModal('venues'); };
   /**
@@ -635,6 +650,56 @@ export const AdminRodeoCoveragePage: React.FC<Props> = ({
             <Field label="Status"><input value={ev.status} onChange={(e) => setEv({ ...ev, status: e.target.value })} placeholder="e.g. Active, Historical" className={inp} /></Field>
             <Field label="Organizer"><input value={ev.organizerName} onChange={(e) => setEv({ ...ev, organizerName: e.target.value })} className={inp} /></Field>
             <Field label="Description"><textarea rows={2} value={ev.description} onChange={(e) => setEv({ ...ev, description: e.target.value })} className={inp} /></Field>
+            {/*
+              HUB MEMBERSHIP — the relation that prints "Part of:" on the
+              public event page.
+
+              It had no control anywhere in the admin. `RodeoHubEvent` rows
+              were read for dependency counts and rewritten by the merge tool,
+              but nothing could CREATE one, so the associations the public
+              pages show could only ever have come from a seed.
+
+              A dropdown that ADDS, with the current hubs listed as removable
+              chips beneath it, rather than a single-value select: the join is
+              many-to-many and an event genuinely can sit in more than one hub
+              — "Part of:" is written to print a list.
+            */}
+            <Field label="Part of (hubs)">
+              <select
+                value=""
+                onChange={(e) => { const id = e.target.value; if (id && !ev.hubIds.includes(id)) setEv({ ...ev, hubIds: [...ev.hubIds, id] }); }}
+                className={inp}
+                disabled={hubs.length === 0}
+              >
+                <option value="">{hubs.length === 0 ? 'No hubs exist yet — create one first' : 'Add a hub…'}</option>
+                {hubs.filter((h) => !ev.hubIds.includes(h.id)).map((h) => (
+                  <option key={h.id} value={h.id}>{h.title}</option>
+                ))}
+              </select>
+            </Field>
+            {ev.hubIds.length > 0 ? (
+                <div className="mt-2 flex flex-wrap gap-1.5">
+                  {ev.hubIds.map((id) => {
+                    const hub = hubs.find((h) => h.id === id);
+                    return (
+                      <span key={id} className="inline-flex items-center gap-1.5 rounded-xs border border-stone-300 bg-stone-50 px-2 py-1 text-[11px]">
+                        {/* A hub deleted underneath a stale form still shows, by id, rather than vanishing silently. */}
+                        {hub?.title ?? id}
+                        <button
+                          type="button"
+                          aria-label={`Remove ${hub?.title ?? id}`}
+                          onClick={() => setEv({ ...ev, hubIds: ev.hubIds.filter((x) => x !== id) })}
+                          className="text-stone-400 hover:text-rose-600"
+                        >
+                          ×
+                        </button>
+                      </span>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="mt-1.5 text-[11px] text-stone-500">Not in any hub. The event page will show no “Part of” line.</p>
+              )}
             <label className="flex items-center gap-2"><input type="checkbox" checked={ev.isFlagship} onChange={(e) => setEv({ ...ev, isFlagship: e.target.checked })} /> <span className="text-stone-700">Flagship event</span></label>
           </div>
         </AdminModal>
