@@ -184,3 +184,56 @@ export const PRIMARY_SECTIONS: Record<string, SectionMeta> = {
     description: 'Rodeo beyond the NFR: hubs by region and theme, recurring rodeo events, their annual editions and related articles.',
   },
 };
+
+/**
+ * SEO-01 — the ONE slug a category archive is addressed by.
+ *
+ * `Category.name` is an editor-facing display string; the public archive is
+ * addressed by its slugified form. This is the single definition of that
+ * transform. Before SEO-01 three copies existed — `sectionCategorySlug`
+ * (lib/content.ts), `slugifyCategory` (lib/seo/sitemapEntries.ts) and an inline
+ * expression inside `getSectionMetaByCategorySlug` — and they could drift.
+ * They now all delegate here.
+ *
+ * It lives in `config/routes.ts` rather than `lib/` deliberately: `lib/content.ts`
+ * is `server-only`, and the components that render category links are not.
+ */
+export function categoryArchiveSlug(categoryKey: string): string {
+  return categoryKey.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+}
+
+/**
+ * SEO-01 — collapse a primary section's category-archive ALIASES onto one URL.
+ *
+ * THE DEFECT THIS FIXES. A section archive answered on two slugs, because
+ * resolution accepts either of two tokens for the same section:
+ *
+ *   /categories/competition/      <- the section's `id`
+ *   /categories/nfr-competition/  <- its slugified `categoryKey`
+ *
+ * Both rendered HTTP 200 with byte-identical content, `index, follow`, and a
+ * SELF-referencing canonical built from whichever slug was requested — so
+ * nothing told a crawler which of the two to keep. The sitemap lists only the
+ * `categoryKey` form, which makes that form authoritative; this returns it.
+ *
+ * Resolution itself stays permissive ON PURPOSE. `getSectionMetaByCategorySlug`
+ * is also how stored layouts and detail templates resolve a section by its id
+ * (`lib/cms/detailTemplateData.ts` passes `'competition'`), so narrowing it
+ * would empty those rails — the Stage 06 defect over again. The alias keeps
+ * resolving; it just no longer gets to be a second indexable URL.
+ *
+ * A slug that names no primary section is returned unchanged: a managed
+ * `Category` row owns its own slug, and CMS slug editing must keep working.
+ */
+export function canonicalCategorySlug(slug: string): string {
+  const clean = slug.toLowerCase();
+  const section = Object.values(PRIMARY_SECTIONS).find(
+    (s) => s.id === clean || categoryArchiveSlug(s.categoryKey) === clean,
+  );
+  return section ? categoryArchiveSlug(section.categoryKey) : clean;
+}
+
+/** Build the one public archive URL, collapsing legacy primary-section aliases. */
+export function categoryArchiveUrl(slug: string): string {
+  return ROUTES.CATEGORY(canonicalCategorySlug(slug));
+}

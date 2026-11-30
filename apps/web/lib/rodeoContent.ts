@@ -23,6 +23,15 @@ export interface PublicArticleRef {
   deck: string | null;
   category: string;
   publishedAt: string | null;
+  /**
+   * SEO-01 — the managed subcategory's slug, when assigned. It is the FIRST
+   * SEGMENT of the article's canonical URL, so omitting it made `articleUrl`
+   * fall back to `/articles/<slug>/`, which 308s to the real page: every
+   * "Related Coverage" link on a rodeo hub, event and edition pointed at a
+   * redirect. `lib/batch12Content.ts` already carried this field; this module
+   * did not. Optional, to match that one.
+   */
+  subcategoryRef?: { slug: string } | null;
 }
 export interface PublicVenue { name: string; city: string | null; state: string | null; country: string | null }
 
@@ -98,10 +107,10 @@ export interface PublicEdition {
 }
 
 const articleRef = {
-  select: { slug: true, title: true, deck: true, publishedAt: true, category: { select: { name: true } } },
+  select: { slug: true, title: true, deck: true, publishedAt: true, category: { select: { name: true } }, subcategoryTaxon: { select: { slug: true } } },
 } as const;
-function mapArticle(a: { slug: string; title: string; deck: string | null; publishedAt: Date | null; category: { name: string } }): PublicArticleRef {
-  return { slug: a.slug, title: a.title, deck: a.deck, category: a.category.name, publishedAt: a.publishedAt?.toISOString() ?? null };
+function mapArticle(a: { slug: string; title: string; deck: string | null; publishedAt: Date | null; category: { name: string }; subcategoryTaxon: { slug: string } | null }): PublicArticleRef {
+  return { slug: a.slug, title: a.title, deck: a.deck, category: a.category.name, publishedAt: a.publishedAt?.toISOString() ?? null, subcategoryRef: a.subcategoryTaxon };
 }
 function mapVenue(v: { name: string; city: string | null; state: string | null; country: string | null } | null): PublicVenue | null {
   return v ? { name: v.name, city: v.city, state: v.state, country: v.country } : null;

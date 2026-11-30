@@ -17,6 +17,7 @@
 import { sameSiteHosts, normalizePathname } from './canonical';
 import type { SitemapEvaluation } from './sitemapEntries';
 import type { SitemapExclusionReason } from './policy';
+import { ROUTES, categoryArchiveUrl } from '../../config/routes';
 
 export type RouteStatus =
   | 'indexable'       // renders, index (may still be absent from the sitemap by type)
@@ -112,7 +113,15 @@ export function buildRouteIndex(input: RouteIndexInput): RouteIndex {
   }
   for (const s of input.venueSlugs) fill(index, `/venues/${s}/`, { status: 'noindex', family: 'venue', detail: 'thin venue page (renders noindex)' });
   for (const s of input.competitorSlugs) fill(index, `/competitors/${s}/`, { status: 'noindex', family: 'competitor', detail: 'thin competitor page (renders noindex)' });
-  for (const s of input.categorySlugs) fill(index, `/categories/${s}/`, { status: 'indexable', family: 'category', detail: 'category archive (not a sitemap type)' });
+  for (const s of input.categorySlugs) {
+    const aliasPath = ROUTES.CATEGORY(s);
+    const canonicalPath = categoryArchiveUrl(s);
+    if (aliasPath !== canonicalPath) {
+      index.set(aliasPath, { status: 'redirect', family: 'category', redirectTo: canonicalPath });
+    } else {
+      fill(index, canonicalPath, { status: 'indexable', family: 'category', detail: 'category archive (not a sitemap type)' });
+    }
+  }
   for (const e of input.editions) {
     for (const sub of ['schedule', 'results', 'standings']) {
       fill(index, `/rodeo-events/${e.eventSlug}/${e.editionSlug}/${sub}/`, { status: 'noindex', family: 'coverage', detail: 'no published coverage rows (renders noindex)' });

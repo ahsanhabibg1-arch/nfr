@@ -5,6 +5,7 @@ import { roleHasPermission } from '@/lib/auth/rbac';
 import { prisma } from '@/lib/db';
 import { ADMIN_VISIBLE_PAGE_KEYS } from '@/lib/cms/sectionRegistry';
 import { publicArticleWhere } from '@/lib/fixturePolicy';
+import { categoryArchiveUrl } from '@/config/routes';
 
 /**
  * BLD-01 — redirect to a RELATIVE Location, never an absolute one.
@@ -210,7 +211,7 @@ async function pageKeyToUrl(pageKey: string): Promise<string | null> {
   }
   if (pageKey === 'template:category') {
     const cat = await prisma.category.findFirst({ orderBy: { name: 'asc' }, select: { slug: true } });
-    return cat ? `/categories/${cat.slug}/` : null;
+    return cat ? categoryArchiveUrl(cat.slug) : null;
   }
   if (pageKey === 'template:competitor') {
     const comp = await prisma.competitor.findFirst({ orderBy: { fullName: 'asc' }, select: { slug: true } });

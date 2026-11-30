@@ -106,6 +106,12 @@ describe('S3 — mergeSeoMeta (EntitySeo) robots', () => {
   it('content-based derivedNoindex keeps the existing route policy: noindex, nofollow', () => {
     expect(mergeSeoMeta(null, { ...BASE, derivedNoindex: true }).robots).toEqual({ index: false, follow: false });
   });
+  it('public editorial archives can keep following links while derived-noindex', () => {
+    expect(mergeSeoMeta(null, { ...BASE, derivedNoindex: true, derivedNoindexKeepsFollow: true }).robots)
+      .toEqual({ index: false, follow: true });
+    expect(mergeSeoMeta(entitySeo({ noindex: true }), { ...BASE, derivedNoindex: true, derivedNoindexKeepsFollow: true }).robots)
+      .toEqual({ index: false, follow: true });
+  });
   it('editor can never force-index a derived-noindex page (most restrictive wins)', () => {
     expect(mergeSeoMeta(entitySeo({ noindex: false }), { ...BASE, derivedNoindex: true }).robots).toEqual({ index: false, follow: false });
     expect(mergeSeoMeta(entitySeo({ noindex: true }), { ...BASE, derivedNoindex: true }).robots).toEqual({ index: false, follow: false });
@@ -158,8 +164,10 @@ describe('S3 — route-level policies that must not change', () => {
    */
   describe('staging middleware (X-Robots-Tag)', () => {
     afterEach(() => { vi.unstubAllEnvs(); vi.resetModules(); });
-    const req = (host = 'nfrguide.com') => ({
-      nextUrl: new URL(`https://${host}/`),
+    const req = (host = 'nfrguide.com', pathname = '/') => ({
+      nextUrl: new URL(`https://${host}${pathname}`),
+      url: `https://${host}${pathname}`,
+      method: 'GET',
       headers: new Headers({ host }),
     }) as unknown as import('next/server').NextRequest;
 
@@ -175,6 +183,15 @@ describe('S3 — route-level policies that must not change', () => {
       vi.resetModules();
       const { proxy: middleware } = await import('../proxy');
       expect((await middleware(req())).headers.get('X-Robots-Tag')).toBeNull();
+    });
+
+    it('redirects legacy category aliases before rendering, directly to the sitemap URL', async () => {
+      vi.stubEnv('STAGING_NOINDEX', '');
+      vi.resetModules();
+      const { proxy: middleware } = await import('../proxy');
+      const response = await middleware(req('nfrguide.com', '/categories/competition/'));
+      expect(response.status).toBe(308);
+      expect(response.headers.get('location')).toBe('https://nfrguide.com/categories/nfr-competition/');
     });
   });
 });

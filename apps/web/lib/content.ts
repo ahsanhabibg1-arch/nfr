@@ -4,7 +4,7 @@ import { prisma } from './db';
 import { publicArticleWhere } from './fixturePolicy';
 import { articleInclude, toArticle, toDiscipline } from './mappers';
 import { Article, Discipline, SearchIndexItem } from '../types';
-import { PRIMARY_SECTIONS, SectionMeta } from '../config/routes';
+import { PRIMARY_SECTIONS, SectionMeta, categoryArchiveSlug } from '../config/routes';
 import { ACTIVE_ONLY } from './cms/lifecycle';
 import { EVERGREEN_ARTICLE_TYPE_VALUES } from './content/articleTypes';
 import { getEvergreenArticleTypeValues } from './cms/articleTypeRegistry';
@@ -46,9 +46,12 @@ export async function getPublishedArticleBySlug(slug: string): Promise<Article |
   return row ? toArticle(row) : null;
 }
 
-/** `Category.name` -> the slug the public archive is addressed by. */
+/**
+ * `Category.name` -> the slug the public archive is addressed by.
+ * SEO-01: delegates to the single definition in `config/routes.ts`.
+ */
 export function sectionCategorySlug(categoryKey: string): string {
-  return categoryKey.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+  return categoryArchiveSlug(categoryKey);
 }
 
 /**
@@ -753,7 +756,7 @@ export function getAllSectionKeys(): string[] {
 export function getSectionMetaByCategorySlug(slug: string): SectionMeta | undefined {
   const clean = slug.toLowerCase();
   return Object.values(PRIMARY_SECTIONS).find(
-    (s) => s.id === clean || s.categoryKey.toLowerCase().replace(/[^a-z0-9]+/g, '-') === clean,
+    (s) => s.id === clean || categoryArchiveSlug(s.categoryKey) === clean,
   );
 }
 

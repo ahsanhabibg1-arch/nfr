@@ -49,6 +49,11 @@ describe('Stage 03 — R-3: the article category crumb', () => {
     expect(crumb.resolved).toBe(true);
   });
 
+  it('a managed slug matching a legacy section alias still links to the canonical archive', () => {
+    const crumb = articleCategoryCrumb(article({ category: 'Other Category', categorySlug: 'competition' }));
+    expect(crumb.path).toBe('/categories/nfr-competition/');
+  });
+
   it('REGRESSION: an unrelated category is NEVER sent to /competition/', () => {
     for (const name of ['Western Lifestyle', 'Gear Reviews', 'Youth Rodeo', 'Anything At All']) {
       const crumb = articleCategoryCrumb(article({ category: name, categorySlug: 'x-slug' }));

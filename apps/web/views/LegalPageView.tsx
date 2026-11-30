@@ -1,7 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
-import { LEGAL_PAGES, getLegalPage } from '../config/legalPages';
+import { LEGAL_PAGES, getLegalPage, isLegalPageIndexable } from '../config/legalPages';
 import { resolvePublicInfoPage } from '../lib/cms/infoPageService';
 import { sanitizeLegalHtml } from '../lib/cms/sanitizeHtml';
 import { buildMetadata, breadcrumbJsonLd, faqPageJsonLd, JsonLd } from '../lib/seo';
@@ -55,7 +55,7 @@ export async function legalPageMetadata(slug: string): Promise<Metadata> {
     ...(seo?.ogImage ? { image: seo.ogImage } : {}),
     // An operator may noindex a live page; an unapproved built-in page is
     // noindex regardless, as before.
-    noindex: seo?.noindex === true || (!live && (!config || config.review !== 'approved')),
+    noindex: seo?.noindex === true || (!live && (!config || !isLegalPageIndexable(config))),
   });
 }
 

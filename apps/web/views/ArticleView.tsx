@@ -7,7 +7,7 @@ import { TableOfContents, TOCItem } from '../components/editorial/TableOfContent
 import { AuthorBio } from '../components/editorial/AuthorBio';
 import { SourceList } from '../components/editorial/SourceList';
 import { DisclosureBanner } from '../components/editorial/DisclosureBanner';
-import { ROUTES } from '../config/routes';
+import { categoryArchiveSlug, categoryArchiveUrl } from '../config/routes';
 import { getActiveBlocksForPlacement } from '../lib/cms/globalBlockService';
 import { GlobalBlockRenderer } from '../components/public/GlobalBlockRenderer';
 import { resolveArticleTemplateSlots } from '../lib/cms/detailTemplateData';
@@ -115,7 +115,7 @@ export async function ArticleView({ article, draft }: { article: Article; draft?
                 Explore complete championship analysis and reporting for this category.
               </p>
               <Link
-                href={ROUTES.CATEGORY(article.category.toLowerCase().replace(/[^a-z0-9]+/g, '-'))}
+                href={categoryArchiveUrl(article.categorySlug?.trim() || categoryArchiveSlug(article.category))}
                 className="text-xs font-semibold text-[#8B5E3C] hover:text-stone-950 transition-colors inline-flex items-center gap-1"
               >
                 View Category Archive &rarr;

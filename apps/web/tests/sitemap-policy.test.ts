@@ -32,6 +32,8 @@ suite('S4 — sitemap eligibility per content type (isolated test DB)', () => {
   let sectionSeoBackup: EntitySeo[] = [];
   let infoBackup: InfoPage | null = null;
   let createdPlanCategory = false;
+  let createdLegacySectionCategory = false;
+  let legacySectionCategoryId = '';
   let result: Awaited<ReturnType<typeof run>>;
 
   async function run() {
@@ -97,6 +99,31 @@ suite('S4 — sitemap eligibility per content type (isolated test DB)', () => {
       { entityType: 'SECTION', entityId: 'plan-watch', seoTitle: 'Title only — still indexable' },
     ] });
 
+    let legacySectionCategory = await prisma.category.findUnique({
+      where: { slug: 'competition' },
+      select: { id: true },
+    });
+    if (!legacySectionCategory) {
+      legacySectionCategory = await prisma.category.create({
+        data: { slug: 'competition', name: `${P}Legacy Competition` },
+        select: { id: true },
+      });
+      createdLegacySectionCategory = true;
+    }
+    legacySectionCategoryId = legacySectionCategory.id;
+    await prisma.article.create({
+      data: {
+        slug: `${P}legacy-section-category`,
+        title: 'Legacy section category article',
+        excerpt: 'x',
+        articleType: 'Analysis',
+        authorId: ids.author,
+        categoryId: legacySectionCategory.id,
+        workflowStatus: 'PUBLISHED',
+        publishedAt: new Date('2026-10-01T00:00:00Z'),
+      },
+    });
+
     /*
       "Published" means a LIVE SNAPSHOT, not a draft status, since draft and
       live content were separated. A row whose draft says PUBLISHED but which
@@ -137,6 +164,7 @@ suite('S4 — sitemap eligibility per content type (isolated test DB)', () => {
     await prisma.author.deleteMany({ where: { slug: { startsWith: P } } });
     await prisma.category.deleteMany({ where: { slug: { startsWith: P } } });
     if (createdPlanCategory) await prisma.category.delete({ where: { id: ids.planCat } });
+    if (createdLegacySectionCategory) await prisma.category.delete({ where: { id: legacySectionCategoryId } });
     if (infoBackup) {
       /*
         Restored field by field rather than by spreading the whole row.
@@ -206,6 +234,7 @@ suite('S4 — sitemap eligibility per content type (isolated test DB)', () => {
     expect(inc('/rodeo-events/')).toBe(true);
     expect(why('/categories/nfr-plan-watch/')).toBe('editor-noindex');
     expect(inc('/categories/nfr-competition/')).toBe(true);
+    expect(inc('/categories/competition/')).toBe(false);
   });
 
   it('legal pages: published DB version → listed with its updatedAt; pending config without DB → excluded', async () => {

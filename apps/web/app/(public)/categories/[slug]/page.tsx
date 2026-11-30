@@ -1,4 +1,6 @@
 import type { Metadata } from 'next';
+import { permanentRedirect } from 'next/navigation';
+import { categoryArchiveUrl, canonicalCategorySlug } from '@/config/routes';
 import { CategoryArchiveView } from '@/views/CategoryArchiveView';
 import {
   resolveCategoryArchive,
@@ -48,10 +50,18 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
    * stored editor `noindex` still combines on top of it.
    */
   const unknownCategory = !identity.known;
+  /**
+   * SEO-01 — the canonical is built from the AUTHORITATIVE slug, not the one
+   * requested. The page below 308s an alias to its canonical URL, so this is
+   * belt-and-braces: should a cached or prefetched metadata response ever be
+   * produced for an alias, it still points at the one indexable URL instead of
+   * declaring the alias self-canonical. Idempotent for a canonical slug.
+   */
+  const canonicalSlug = canonicalCategorySlug(slug);
   return buildMetadata(mergeSeoMeta(seo, {
     title: `${identity.name} Archive — Editorial Dispatches`,
     description: identity.description || `Explore comprehensive articles, analysis, and spectator intelligence for ${identity.name}.`,
-    path: `/categories/${slug}/`,
+    path: categoryArchiveUrl(canonicalSlug),
     derivedNoindex: unknownCategory,
   }));
 }
@@ -59,6 +69,25 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
 export default async function CategoryPage({ params }: Params) {
   const { slug } = await params;
   const identity = await resolveCategoryArchive(slug);
+  /**
+   * SEO-01 — one archive, one URL.
+   *
+   * A primary section's archive used to answer on BOTH its section `id` and its
+   * slugified `categoryKey` (`/categories/competition/` and
+   * `/categories/nfr-competition/`), each self-canonical and `index, follow`:
+   * five duplicate pairs with nothing to resolve them. The sitemap lists the
+   * `categoryKey` form, so that form is authoritative and the alias 308s to it.
+   *
+   * A `Category` row may exist at the old section-id alias, but that alias is
+   * not the public slug family emitted by the sitemap. The configured section
+   * category slug wins for these five reserved aliases; all other CMS slugs
+   * remain unchanged by `canonicalCategorySlug`.
+   *
+   * Cannot loop: `canonicalCategorySlug` is idempotent, and its result is a
+   * slug it maps to itself.
+   */
+  const canonicalSlug = canonicalCategorySlug(slug);
+  if (canonicalSlug !== slug) permanentRedirect(categoryArchiveUrl(canonicalSlug));
   /**
    * Stage 02 — article selection is unchanged in substance: a canonical section
    * still selects by its `categoryKey`, and everything else by the slug. The

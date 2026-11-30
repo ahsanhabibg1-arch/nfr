@@ -1,7 +1,7 @@
 import { requirePermissionPage } from '@/lib/auth/currentUser';
 import { listInfoPages } from '@/lib/cms/infoPageService';
 import { prisma } from '@/lib/db';
-import { LEGAL_PAGES } from '@/config/legalPages';
+import { LEGAL_PAGES, isLegalPageIndexable } from '@/config/legalPages';
 import { AdminInfoPagesPage } from '@/views/admin/AdminInfoPagesPage';
 
 export default async function Page() {
@@ -77,7 +77,7 @@ export default async function Page() {
       version: db?.version ?? 0,
       heroMediaId: db?.heroMediaId ?? null,
       heroUrl: db?.heroMediaId ? heroUrlById.get(db.heroMediaId) ?? null : null,
-      allowSearchIndexing: db ? draftIndexingAllowed(db) : lp.review === 'approved',
+      allowSearchIndexing: db ? draftIndexingAllowed(db) : isLegalPageIndexable(lp),
       faqs: db ? faqsByPageId.get(db.id) ?? [] : [],
     };
   });

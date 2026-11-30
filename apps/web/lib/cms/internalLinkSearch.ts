@@ -3,7 +3,7 @@ import { prisma } from '../db';
 import type { Actor } from './guard';
 import { roleHasPermission } from '../auth/rbac';
 import { ServiceError } from './articleService';
-import { ROUTES, PRIMARY_SECTIONS } from '../../config/routes';
+import { ROUTES, PRIMARY_SECTIONS, categoryArchiveUrl } from '../../config/routes';
 import { ACTIVE_ONLY } from './lifecycle';
 import { publicArticleWhere, publicSlugWhere } from '../fixturePolicy';
 
@@ -123,7 +123,7 @@ export async function searchInternalLinkTargets(
     });
     for (const r of rows) {
       out.push({
-        kind: 'category', id: r.id, label: r.name, url: ROUTES.CATEGORY(r.slug),
+        kind: 'category', id: r.id, label: r.name, url: categoryArchiveUrl(r.slug),
         detail: `${r._count.articles} published`,
         // The archive route exists either way, but an empty one is a thin page
         // to send a reader to, and the sitemap deliberately omits it.

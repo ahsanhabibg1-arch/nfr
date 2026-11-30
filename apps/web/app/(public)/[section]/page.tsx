@@ -74,6 +74,12 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
      * archive holding one or two articles is a liability rather than an asset.
      */
     derivedNoindex: !sub.indexable,
+    /**
+     * SEO-01 — a thin archive is withheld from the index but its links are
+     * real published articles, so crawlers may still follow them. The previous
+     * `noindex, nofollow` discarded that internal signal for no benefit.
+     */
+    derivedNoindexKeepsFollow: true,
   }));
 }
 

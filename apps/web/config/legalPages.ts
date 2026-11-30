@@ -3,10 +3,16 @@
  *
  * Copy is deliberately conservative and describes only behaviour the codebase actually
  * implements. Nothing here asserts a company entity, address, jurisdiction, contact channel,
- * certification or commercial relationship. Every page ships as `pending-owner-review`:
- * it renders with a visible review notice, is `noindex`, and is excluded from the XML
- * sitemap until the owner (and legal counsel where needed) approves the wording and flips
- * `review` to `approved`.
+ * certification or commercial relationship. `review` controls the visible wording-review
+ * notice; `indexable` separately records an explicit indexing decision for a built-in page.
+ *
+ * SEO-01 — `/about/` and `/editorial-policy/` may be indexed on explicit owner
+ * authorization. That decision does not imply their wording has completed its
+ * separate owner-review workflow, so their review notices and outstanding inputs remain.
+ *
+ * The LEGAL pages are deliberately NOT changed: `terms`, `privacy`,
+ * `corrections`, `affiliate-disclosure` and `contact` keep whatever review state
+ * they have, because approving those is a legal decision, not an SEO one.
  */
 
 export type LegalReviewStatus = 'pending-owner-review' | 'approved';
@@ -24,6 +30,8 @@ export interface LegalPage {
   label: string;
   description: string;
   review: LegalReviewStatus;
+  /** Explicit indexing policy for built-in copy; CMS-published snapshots retain their own SEO setting. */
+  indexable?: boolean;
   /** Items the owner must supply or confirm before approval. Shown in the review notice. */
   ownerInputs: string[];
   sections: LegalSection[];
@@ -37,6 +45,7 @@ export const LEGAL_PAGES: LegalPage[] = [
     label: 'About NFRGuide',
     description: 'What NFRGuide is, and what it is not.',
     review: 'pending-owner-review',
+    indexable: true,
     ownerInputs: ['Publisher / owning entity name', 'Editorial team and roles (if they will be listed)'],
     sections: [
       {
@@ -63,6 +72,7 @@ export const LEGAL_PAGES: LegalPage[] = [
     label: 'Editorial Policy',
     description: 'How NFRGuide articles are prepared, sourced and reviewed.',
     review: 'pending-owner-review',
+    indexable: true,
     ownerInputs: ['Source verification thresholds (Requirements v2.0 §14.3)', 'Who approves publication', 'Use of AI-assisted drafting, if any'],
     sections: [
       {
@@ -219,7 +229,12 @@ export function getLegalPage(slug: string): LegalPage | undefined {
   return LEGAL_PAGES.find((p) => p.slug === slug);
 }
 
-/** Pages approved for indexing (central indexability policy: drafts stay out of the sitemap). */
+/** Whether built-in copy is indexable by default; published CMS SEO remains independently authoritative. */
+export function isLegalPageIndexable(page: LegalPage): boolean {
+  return page.indexable ?? page.review === 'approved';
+}
+
+/** Pages eligible for indexing when their built-in copy is the public version. */
 export function getIndexableLegalPages(): LegalPage[] {
-  return LEGAL_PAGES.filter((p) => p.review === 'approved');
+  return LEGAL_PAGES.filter(isLegalPageIndexable);
 }

@@ -49,6 +49,8 @@ suite('Batch 10 — public rodeo entity pages', () => {
   const extraHubIds: string[] = [];
   const extraEventIds: string[] = [];
   const articleIds: string[] = [];
+  let subcategoryId = '';
+  let subcategorySlug = '';
 
   beforeAll(async () => {
     const role = await prisma.role.findUniqueOrThrow({ where: { key: 'administrator' as RoleKey } });
@@ -64,7 +66,12 @@ suite('Batch 10 — public rodeo entity pages', () => {
 
     const cat = await prisma.category.findFirstOrThrow({ select: { id: true } });
     const author = await prisma.author.findFirstOrThrow({ select: { id: true } });
-    const pub = await prisma.article.create({ data: { slug: `b10pub-${tag}`, title: 'Published rodeo dispatch', excerpt: 'x', articleType: 'news', workflowStatus: 'PUBLISHED', publishedAt: new Date(), authorId: author.id, categoryId: cat.id } });
+    subcategorySlug = `b10-${tag}-subcategory`;
+    const subcategory = await prisma.subcategory.create({
+      data: { categoryId: cat.id, name: `B10 ${tag} Subcategory`, slug: subcategorySlug },
+    });
+    subcategoryId = subcategory.id;
+    const pub = await prisma.article.create({ data: { slug: `b10pub-${tag}`, title: 'Published rodeo dispatch', excerpt: 'x', articleType: 'news', workflowStatus: 'PUBLISHED', publishedAt: new Date(), authorId: author.id, categoryId: cat.id, subcategoryId } });
     const draft = await prisma.article.create({ data: { slug: `b10draft-${tag}`, title: 'Draft rodeo dispatch', excerpt: 'x', articleType: 'news', workflowStatus: 'DRAFT', authorId: author.id, categoryId: cat.id } });
     articleIds.push(pub.id, draft.id);
     await prisma.articleEvent.createMany({ data: [{ articleId: pub.id, eventId }, { articleId: draft.id, eventId }] });
@@ -78,6 +85,7 @@ suite('Batch 10 — public rodeo entity pages', () => {
     await prisma.articleEdition.deleteMany({ where: { editionId } }).catch(() => {});
     await prisma.articleEvent.deleteMany({ where: { eventId } }).catch(() => {});
     for (const id of articleIds) await prisma.article.delete({ where: { id } }).catch(() => {});
+    if (subcategoryId) await prisma.subcategory.delete({ where: { id: subcategoryId } }).catch(() => {});
     await prisma.rodeoEventEdition.delete({ where: { id: editionId } }).catch(() => {});
     await prisma.rodeoHubEvent.deleteMany({ where: { eventId } }).catch(() => {});
     await prisma.rodeoEvent.delete({ where: { id: eventId } }).catch(() => {});
@@ -93,6 +101,10 @@ suite('Batch 10 — public rodeo entity pages', () => {
     expect(e!.hubs.map((h) => h.slug)).toContain(hubSlug);
     expect(e!.articles.map((a) => a.title)).toContain('Published rodeo dispatch');
     expect(e!.articles.map((a) => a.title)).not.toContain('Draft rodeo dispatch'); // published only
+    const { articleUrl } = await import('../config/routes');
+    const related = e!.articles.find((a) => a.slug === `b10pub-${tag}`)!;
+    expect(related.subcategoryRef?.slug).toBe(subcategorySlug);
+    expect(articleUrl(related)).toBe(`/${subcategorySlug}/b10pub-${tag}/`);
     expect(e!.indexable).toBe(true);
   });
 

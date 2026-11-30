@@ -2,7 +2,7 @@ import 'server-only';
 import { prisma } from '../db';
 import { publicArticleWhere, publicSlugWhere } from '../fixturePolicy';
 import { LEGAL_PAGES } from '../../config/legalPages';
-import { PRIMARY_SECTIONS, ROUTES, articleUrl } from '../../config/routes';
+import { PRIMARY_SECTIONS, ROUTES, articleUrl, categoryArchiveUrl } from '../../config/routes';
 import { resolvePublicInfoPage } from '../cms/infoPageService';
 import {
   normalizeRedirectPath,
@@ -162,7 +162,7 @@ export async function resolveLiveCanonical(path: string): Promise<string | null>
 
   if ((m = RE_CATEGORY.exec(p))) {
     const row = await prisma.category.findFirst({ where: { slug: m[1] }, select: { slug: true } });
-    return row ? ROUTES.CATEGORY(row.slug) : null;
+    return row ? categoryArchiveUrl(row.slug) : null;
   }
 
   // Edition sub-tab, before the bare edition rule (it is strictly longer).

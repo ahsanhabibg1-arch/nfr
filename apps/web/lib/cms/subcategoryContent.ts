@@ -15,8 +15,52 @@ import { PRIMARY_SECTIONS } from '../../config/routes';
  * that decides what such a page contains and whether it may be indexed.
  */
 
-/** The minimum number of published articles an archive needs to be indexable. */
+/** The number of published articles that makes an archive indexable on its own. */
 export const SUBCATEGORY_INDEX_THRESHOLD = 3;
+
+/**
+ * SEO-01 — the ONE rule deciding whether a subcategory archive may be indexed.
+ *
+ * WHAT THIS REPLACES. Indexability was `articles.length >= 3` and nothing else,
+ * so a landing page an editor had written real original copy for was withheld
+ * from search purely because it listed one or two articles. Article count is a
+ * good proxy for a LIST's value and a poor one for a LANDING PAGE's.
+ *
+ * The rule now has three parts, in order:
+ *
+ *   1. An ARCHIVED subcategory is never indexable, whatever else is true.
+ *   2. An archive listing NOTHING is never indexable. This is what keeps the
+ *      "genuinely empty" protection intact: an intro cannot rescue a page that
+ *      has no content to land on.
+ *   3. Otherwise it is indexable when it either clears the article threshold OR
+ *      carries an editor-written intro.
+ *
+ * WHY THE INTRO IS THE SECOND SIGNAL, and why it is not a length threshold.
+ * `EntitySeo.intro` is an EXISTING per-page control (it already renders through
+ * `EntityIntro` on this very route), and it is only ever non-empty because a
+ * person deliberately wrote copy for this archive. So the signal is an
+ * editorial ACT, not a measurement — which is why no character count appears
+ * here. Inventing one would be arbitrary; asking "did an editor write an intro"
+ * is not.
+ *
+ * This deliberately does NOT index every thin archive: one with one or two
+ * articles and no intro stays `noindex`, exactly as before.
+ *
+ * An editor's explicit `EntitySeo.noindex` is NOT consulted here and must not
+ * be: it is applied on top, most-restrictively, by `mergeSeoMeta` for the page
+ * and by `effectiveRobots` for the sitemap, so it still wins in both places.
+ */
+export function isSubcategoryArchiveIndexable(input: {
+  archived: boolean;
+  publishedArticleCount: number;
+  /** `EntitySeo.intro` for this subcategory, when an editor has written one. */
+  intro?: string | null;
+}): boolean {
+  if (input.archived) return false;
+  if (input.publishedArticleCount < 1) return false;
+  if (input.publishedArticleCount >= SUBCATEGORY_INDEX_THRESHOLD) return true;
+  return (input.intro ?? '').trim().length > 0;
+}
 
 export interface PublicSubcategory {
   id: string;
@@ -66,6 +110,14 @@ export async function getSubcategoryBySlug(slug: string): Promise<PublicSubcateg
   });
   if (!row) return null;
 
+  // SEO-01 — the archive's own editor-written intro is part of the indexability
+  // decision, so it is read here rather than left to the caller. Same row the
+  // page already loads for `EntityIntro`.
+  const introRow = await prisma.entitySeo.findUnique({
+    where: { entityType_entityId: { entityType: 'SUBCATEGORY', entityId: row.id } },
+    select: { intro: true },
+  });
+
   const articles = (
     await prisma.article.findMany({
       where: { ...publicArticleWhere(), subcategoryId: row.id },
@@ -86,7 +138,11 @@ export async function getSubcategoryBySlug(slug: string): Promise<PublicSubcateg
     archivedAt: row.archivedAt,
     section: sectionForCategory(row.category.name),
     articles,
-    indexable: !row.archivedAt && articles.length >= SUBCATEGORY_INDEX_THRESHOLD,
+    indexable: isSubcategoryArchiveIndexable({
+      archived: !!row.archivedAt,
+      publishedArticleCount: articles.length,
+      intro: introRow?.intro,
+    }),
   };
 }
 

@@ -3,9 +3,9 @@ import type { MetadataRoute } from 'next';
 import { Prisma } from '@prisma/client';
 import { prisma } from '../db';
 import { SITE_URL } from '../seo';
-import { PRIMARY_SECTIONS } from '../../config/routes';
-import { LEGAL_PAGES } from '../../config/legalPages';
-import { SUBCATEGORY_INDEX_THRESHOLD } from '../cms/subcategoryContent';
+import { PRIMARY_SECTIONS, categoryArchiveSlug, categoryArchiveUrl, canonicalCategorySlug } from '../../config/routes';
+import { LEGAL_PAGES, isLegalPageIndexable } from '../../config/legalPages';
+import { isSubcategoryArchiveIndexable } from '../cms/subcategoryContent';
 import { publicArticleWhere, isHiddenFixtureSlug } from '../fixturePolicy';
 import { publicRodeoWhere, publicEditionWhere, ACTIVE_ONLY } from '../cms/lifecycle';
 import { resolveCanonical } from '../cms/entitySeoService';
@@ -75,21 +75,23 @@ export function evaluateSitemap(candidates: SitemapCandidate[], siteUrl: string 
   return out;
 }
 
-const slugifyCategory = (categoryKey: string) => categoryKey.toLowerCase().replace(/[^a-z0-9]+/g, '-');
+// SEO-01: one definition, shared with the route and the page (config/routes.ts).
+const slugifyCategory = categoryArchiveSlug;
 
 /** Load every sitemap candidate with its type's existing rules (server only). */
 export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
   const sectionKeys = Object.keys(PRIMARY_SECTIONS);
   const [
     articles, entitySeo, sectionConfigs, layouts, categories, disciplines, subcategories,
-    hubs, events, editions, venues, competitors, coverage, infoPages,
+    hubs, events, editions, venues, competitors, coverage, infoPages, managedLegalPages,
   ] = await Promise.all([
     prisma.article.findMany({
       where: publicArticleWhere(),
       select: { slug: true, updatedAt: true, category: { select: { name: true, slug: true } }, subcategoryTaxon: { select: { slug: true } }, seo: { select: { robots: true, canonicalUrl: true } } },
       orderBy: { publishedAt: 'desc' },
     }),
-    prisma.entitySeo.findMany({ select: { entityType: true, entityId: true, noindex: true, canonicalOverride: true } }),
+    // SEO-01: `intro` joins the select because subcategory indexability now reads it.
+    prisma.entitySeo.findMany({ select: { entityType: true, entityId: true, noindex: true, canonicalOverride: true, intro: true } }),
     prisma.sectionConfig.findMany({ where: { sectionKey: { in: sectionKeys } }, select: { sectionKey: true, updatedAt: true } }),
     prisma.pageLayout.findMany({ where: { pageKey: { in: ['homepage', ...sectionKeys.map((k) => `section:${k}`)] } }, select: { pageKey: true, publishedAt: true } }),
     prisma.category.findMany({ select: { id: true, slug: true } }),
@@ -119,6 +121,11 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
     prisma.infoPage.findMany({
       where: { archivedAt: null, publishedSnapshot: { not: Prisma.DbNull } },
       select: { slug: true, updatedAt: true, publishedSnapshot: true },
+    }),
+    // A withdrawn/unpublished CMS page must not fall through to the built-in copy in the sitemap.
+    prisma.infoPage.findMany({
+      where: { slug: { in: LEGAL_PAGES.map((p) => p.slug) } },
+      select: { slug: true },
     }),
   ]);
 
@@ -170,7 +177,7 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
     });
     const catSlug = slugifyCategory(meta.categoryKey);
     out.push({
-      family: 'category', subject: { path: `/categories/${catSlug}/`, published: true, ...entity('CATEGORY', categoryIdBySlug.get(catSlug)) },
+      family: 'category', subject: { path: categoryArchiveUrl(catSlug), published: true, ...entity('CATEGORY', categoryIdBySlug.get(catSlug)) },
       lastModified: newestArticle((a) => a.category.slug === catSlug),
       changeFrequency: 'weekly', priority: 0.5,
     });
@@ -208,11 +215,11 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
     publishedCountBySlug.set(a.category.slug, (publishedCountBySlug.get(a.category.slug) ?? 0) + 1);
   }
   for (const cat of categories) {
-    if (canonicalCategorySlugs.has(cat.slug)) continue;
+    if (canonicalCategorySlugs.has(cat.slug) || canonicalCategorySlug(cat.slug) !== cat.slug) continue;
     if ((publishedCountBySlug.get(cat.slug) ?? 0) === 0) continue;
     out.push({
       family: 'category',
-      subject: { path: `/categories/${cat.slug}/`, published: true, ...entity('CATEGORY', cat.id) },
+      subject: { path: categoryArchiveUrl(cat.slug), published: true, ...entity('CATEGORY', cat.id) },
       lastModified: newestArticle((a) => a.category.slug === cat.slug),
       changeFrequency: 'weekly', priority: 0.5,
     });
@@ -226,10 +233,10 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
   /**
    * Subcategory archives — only the ones that earn a place.
    *
-   * An archive is listed when it is active AND holds at least
-   * SUBCATEGORY_INDEX_THRESHOLD published articles, the same rule the page
-   * itself uses to decide its robots directive. The two must agree: a sitemap
-   * entry for a `noindex` page is a contradiction search engines report back.
+   * An archive is listed when `isSubcategoryArchiveIndexable` says so — the
+   * same function the page itself calls to decide its robots directive. The two
+   * must agree: a sitemap entry for a `noindex` page is a contradiction search
+   * engines report back.
    */
   const publishedBySubcategorySlug = new Map<string, number>();
   for (const a of articles) {
@@ -238,7 +245,17 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
   }
   for (const sub of subcategories) {
     const count = publishedBySubcategorySlug.get(sub.slug) ?? 0;
-    if (sub.archivedAt || count < SUBCATEGORY_INDEX_THRESHOLD) continue;
+    /*
+      SEO-01 — the SAME function the page calls, so the two cannot disagree.
+      This loop previously re-stated the rule as `count < THRESHOLD`; once the
+      page also accepted an editor-written intro, a re-statement would have
+      silently dropped newly indexable archives from the sitemap.
+    */
+    if (!isSubcategoryArchiveIndexable({
+      archived: !!sub.archivedAt,
+      publishedArticleCount: count,
+      intro: seoBy.get(`SUBCATEGORY:${sub.id}`)?.intro,
+    })) continue;
     out.push({
       family: 'category',
       subject: { path: `/${sub.slug}/`, published: true, ...entity('SUBCATEGORY', sub.id) },
@@ -324,6 +341,7 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
   // Legal/info pages — same rule as LegalPageView: indexable when a published DB version
   // exists OR the config copy is owner-approved; otherwise rendered noindex.
   const infoAt = new Map(infoPages.map((p) => [p.slug, p.updatedAt]));
+  const managedLegalSlugs = new Set(managedLegalPages.map((p) => p.slug));
   /**
    * An operator can mark a LIVE page noindex through Landing SEO, and that
    * setting is captured in the published snapshot. A sitemap entry for a page
@@ -345,7 +363,7 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
       subject: {
         path: p.path,
         published: true,
-        contentEligible: infoAt.has(p.slug) || p.review === 'approved',
+        contentEligible: infoAt.has(p.slug) || (!managedLegalSlugs.has(p.slug) && isLegalPageIndexable(p)),
         ...(infoNoindex.has(p.slug) ? { storedRobots: 'noindex' } : {}),
       },
       lastModified: infoAt.get(p.slug),

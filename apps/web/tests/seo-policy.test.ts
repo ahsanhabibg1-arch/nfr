@@ -4,6 +4,7 @@ import {
   sitemapExclusionReason, canonicalKey, newestDate, type SeoSubject,
 } from '../lib/seo/policy';
 import { evaluateSitemap, type SitemapCandidate } from '../lib/seo/sitemapEntries';
+import { isSubcategoryArchiveIndexable } from '../lib/cms/subcategoryContent';
 
 /** Batch S / S4 — shared indexing & sitemap policy. Pure: no DB. */
 
@@ -17,6 +18,23 @@ describe('S4 — published vs unpublished', () => {
     expect(isPublished(s({ published: false }))).toBe(false);
     expect(isIndexable(s({ published: false }))).toBe(false);
     expect(sitemapExclusionReason(s({ published: false }), SITE)).toBe('unpublished');
+  });
+
+  describe('SEO-01 — subcategory archive content eligibility', () => {
+    it('keeps empty and archived archives out, even with an editorial intro', () => {
+      expect(isSubcategoryArchiveIndexable({ archived: false, publishedArticleCount: 0, intro: 'Original guide.' })).toBe(false);
+      expect(isSubcategoryArchiveIndexable({ archived: true, publishedArticleCount: 4, intro: 'Original guide.' })).toBe(false);
+    });
+
+    it('allows an editor-written intro to supplement a thin but populated archive', () => {
+      expect(isSubcategoryArchiveIndexable({ archived: false, publishedArticleCount: 1, intro: 'Original guide.' })).toBe(true);
+      expect(isSubcategoryArchiveIndexable({ archived: false, publishedArticleCount: 2, intro: '  ' })).toBe(false);
+    });
+
+    it('retains the existing article-count rule for archives without an intro', () => {
+      expect(isSubcategoryArchiveIndexable({ archived: false, publishedArticleCount: 3 })).toBe(true);
+      expect(isSubcategoryArchiveIndexable({ archived: false, publishedArticleCount: 2 })).toBe(false);
+    });
   });
   it('a published subject with no SEO records is indexable and listed (no EntitySeo ≠ excluded)', () => {
     expect(isIndexable(s())).toBe(true);

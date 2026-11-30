@@ -8,14 +8,62 @@ import {
 import { evaluateSitemap, type SitemapCandidate } from '../lib/seo/sitemapEntries';
 import type { SeoSubject } from '../lib/seo/policy';
 import { analyzeInternalLinks, analyzeTechnical, type Inventory, type ArticleInv } from '../lib/seo-intel/analyzers';
-import { PRIMARY_SECTIONS } from '../config/routes';
-import { LEGAL_PAGES } from '../config/legalPages';
+import { PRIMARY_SECTIONS, ROUTES, categoryArchiveSlug, categoryArchiveUrl } from '../config/routes';
+import { getIndexableLegalPages, isLegalPageIndexable, LEGAL_PAGES } from '../config/legalPages';
 
 /** Batch S / S6 — route validation, sitemap audit and link checks. Pure; no DB, no network. */
 
 const SITE = 'http://localhost:3000';
 const cand = (subject: Partial<SeoSubject> & { path: string }, family: string): SitemapCandidate =>
   ({ subject: { published: true, ...subject }, family, changeFrequency: 'weekly', priority: 0.5 });
+
+describe('SEO-01 — category archive URL resolution', () => {
+  it('collapses every primary-section id to its sitemap-listed category slug', () => {
+    for (const section of Object.values(PRIMARY_SECTIONS)) {
+      const canonicalSlug = categoryArchiveSlug(section.categoryKey);
+      expect(categoryArchiveUrl(section.id)).toBe(`/categories/${canonicalSlug}/`);
+      expect(categoryArchiveUrl(canonicalSlug)).toBe(`/categories/${canonicalSlug}/`);
+    }
+  });
+
+  it('preserves CMS-managed category slugs', () => {
+    expect(categoryArchiveUrl('operator-edited-category')).toBe('/categories/operator-edited-category/');
+  });
+
+  it('models every legacy category alias as a one-hop redirect in the audit route index', () => {
+    const aliases = Object.values(PRIMARY_SECTIONS).map((section) => section.id);
+    const input: RouteIndexInput = {
+      sitemap: evaluateSitemap([], SITE),
+      articles: [],
+      venueSlugs: [],
+      competitorSlugs: [],
+      categorySlugs: aliases,
+      editions: [],
+      redirects: new Map(),
+    };
+    const index = buildRouteIndex(input);
+    for (const alias of aliases) {
+      expect(resolveRoute(index, ROUTES.CATEGORY(alias))).toMatchObject({
+        status: 'redirect',
+        redirectTo: categoryArchiveUrl(alias),
+      });
+    }
+  });
+});
+
+describe('SEO-01 — legal page review and indexability are separate', () => {
+  it('indexes only the two explicitly authorized trust pages without approving their wording', () => {
+    expect(getIndexableLegalPages().map((page) => page.slug)).toEqual(['about', 'editorial-policy']);
+    for (const slug of ['about', 'editorial-policy']) {
+      const page = LEGAL_PAGES.find((item) => item.slug === slug)!;
+      expect(page.review).toBe('pending-owner-review');
+      expect(isLegalPageIndexable(page)).toBe(true);
+    }
+    for (const page of LEGAL_PAGES.filter((item) => !['about', 'editorial-policy'].includes(item.slug))) {
+      expect(isLegalPageIndexable(page), page.slug).toBe(false);
+    }
+  });
+});
 
 /** A small site: one of every route family, with real S4 outcomes. */
 function site() {

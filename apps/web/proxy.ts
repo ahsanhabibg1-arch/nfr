@@ -3,6 +3,7 @@ import type { NextRequest } from 'next/server';
 import { isIndexableHost } from '@/lib/seo/productionHosts';
 import { resolveManagedRedirectAtBoundary } from '@/lib/redirects/snapshot';
 import { redirectLocation } from '@/lib/redirects/query';
+import { categoryArchiveUrl, ROUTES } from '@/config/routes';
 
 /**
  * SEO protection for non-production hostnames (Batch 29, reworked for IDX-02).
@@ -70,6 +71,18 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
         redirectLocation(request.url, managed.targetPath),
         { status: managed.statusCode },
       );
+    }
+
+    const category = /^\/categories\/([^/]+)\/?$/.exec(request.nextUrl.pathname);
+    if (category) {
+      const sourcePath = ROUTES.CATEGORY(category[1]);
+      const canonicalPath = categoryArchiveUrl(category[1]);
+      if (sourcePath !== canonicalPath) {
+        return NextResponse.redirect(
+          redirectLocation(request.url, canonicalPath),
+          { status: 308 },
+        );
+      }
     }
   }
   const response = NextResponse.next();

@@ -1,4 +1,4 @@
-import { PRIMARY_SECTIONS } from '../../config/routes';
+import { PRIMARY_SECTIONS, categoryArchiveUrl } from '../../config/routes';
 import type { Article } from '../../types';
 
 /**
@@ -60,7 +60,7 @@ export function articleCategoryCrumb(
   const slug = article.categorySlug?.trim() || slugifyCategoryName(name);
   return {
     name,
-    path: `/categories/${slug}/`,
+    path: categoryArchiveUrl(slug),
     resolved: !!article.categorySlug?.trim(),
   };
 }

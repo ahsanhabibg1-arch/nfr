@@ -7,7 +7,7 @@ import { ServiceError } from './articleService';
 import { assertEntityExists, requireEntityPerm } from './landingEntities';
 import { getEntitySeo } from './entitySeoService';
 import { listFaqsAdmin } from './faqService';
-import { PRIMARY_SECTIONS, ROUTES } from '../../config/routes';
+import { PRIMARY_SECTIONS, ROUTES, categoryArchiveUrl } from '../../config/routes';
 import { LEGACY_SLUGS } from './infoPageService';
 import { listAssignableClassifications, type PublicClassification } from './disciplineClassificationService';
 
@@ -78,7 +78,7 @@ export async function listLandingEntities(actor: Actor): Promise<LandingEntityGr
     { type: 'RODEO_EVENT', label: GROUP_LABEL.RODEO_EVENT, items: events.map((e) => row('RODEO_EVENT', e.id, e.name, `/rodeo-events/${e.slug}/`)) },
     { type: 'RODEO_EDITION', label: GROUP_LABEL.RODEO_EDITION, items: editions.map((e) => row('RODEO_EDITION', e.id, e.label, `/rodeo-events/${e.event.slug}/${e.editionSlug}/`)) },
     { type: 'DISCIPLINE', label: GROUP_LABEL.DISCIPLINE, items: disciplines.map((d) => row('DISCIPLINE', d.id, d.name, `/disciplines/${d.slug}/`)) },
-    { type: 'CATEGORY', label: GROUP_LABEL.CATEGORY, items: categories.map((c) => row('CATEGORY', c.id, c.name, `/categories/${c.slug}/`)) },
+    { type: 'CATEGORY', label: GROUP_LABEL.CATEGORY, items: categories.map((c) => row('CATEGORY', c.id, c.name, categoryArchiveUrl(c.slug))) },
     /**
      * The parent section is in the LABEL but not the URL. The flat route drops
      * it, and two sections can no longer share a slug, so the label is the only
@@ -185,7 +185,7 @@ export async function getLandingDetail(actor: Actor, entityType: LandingEntityTy
       classificationOptions: await listAssignableClassifications(d.classificationId).catch(() => []),
     };
   }
-  else if (entityType === 'CATEGORY') { const c = await prisma.category.findUniqueOrThrow({ where: { id: entityId }, select: { name: true, slug: true } }); label = c.name; publicUrl = `/categories/${c.slug}/`; }
+  else if (entityType === 'CATEGORY') { const c = await prisma.category.findUniqueOrThrow({ where: { id: entityId }, select: { name: true, slug: true } }); label = c.name; publicUrl = categoryArchiveUrl(c.slug); }
   else if (entityType === 'VENUE') { const v = await prisma.venue.findUniqueOrThrow({ where: { id: entityId }, select: { name: true, slug: true } }); label = v.name; publicUrl = `/venues/${v.slug}/`; }
   else if (entityType === 'COMPETITOR') { const c = await prisma.competitor.findUniqueOrThrow({ where: { id: entityId }, select: { fullName: true, slug: true } }); label = c.fullName; publicUrl = `/competitors/${c.slug}/`; }
   else if (entityType === 'SECTION') { const s = PRIMARY_SECTIONS[entityId]; if (s) { label = s.name; publicUrl = s.path; } }

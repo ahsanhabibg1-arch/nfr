@@ -1,6 +1,6 @@
 import React from 'react';
 import Link from 'next/link';
-import { ROUTES, articleUrl } from '@/config/routes';
+import { ROUTES, articleUrl, categoryArchiveUrl } from '@/config/routes';
 import { SectionLandingHero } from '@/components/editorial/SectionLandingHero';
 import { EditorialArticleGrid } from '@/components/editorial/EditorialArticleGrid';
 import { ContentEmptyState } from '@/components/editorial/ContentEmptyState';
@@ -159,7 +159,7 @@ export function LandingGridBlock({ slot, data }: BlockProps) {
           More {sectionName} Stories &amp; Dispatches
         </h3>
         <Link
-          href={ROUTES.CATEGORY(sectionKey)}
+          href={categoryArchiveUrl(sectionKey)}
           className="text-xs font-semibold uppercase tracking-wider text-[#8B5E3C] hover:text-stone-950 font-sans"
         >
           {gridCtaText} &rarr;

@@ -6,7 +6,7 @@ import { Actor, audit } from './guard';
 import { ServiceError } from './articleService';
 import { requireEntityPerm, assertEntityExists } from './landingEntities';
 import { SITE_URL, buildMetadata } from '../seo';
-import { combineRobots, EDITOR_NOINDEX, INDEX_FOLLOW, LEGACY_NOINDEX } from '../seo/robots';
+import { combineRobots, EDITOR_NOINDEX, INDEX_FOLLOW, LEGACY_NOINDEX, NOINDEX_FOLLOW } from '../seo/robots';
 import { normalizeSameSiteCanonical } from '../seo/canonical';
 
 /**
@@ -96,6 +96,14 @@ export async function setEntitySeoNoindex(
  *   - editor `EntitySeo.noindex`  → noindex, FOLLOW (EDITOR_NOINDEX — must not block links)
  *   - content `derivedNoindex`    → noindex, nofollow (LEGACY_NOINDEX — unchanged route policy)
  *   - neither                     → index, follow
+ *
+ * SEO-01 adds `derivedNoindexKeepsFollow`. A route that sets it gets
+ * noindex, FOLLOW for its content-based noindex instead of noindex, nofollow.
+ * It exists because the two cases are genuinely different: a SOFT-404 (a slug
+ * naming nothing) has no links worth following, while a real editorial archive
+ * withheld from the index for being thin still carries legitimate links to
+ * published articles — and `nofollow` there throws away internal signal for no
+ * benefit. The default is unchanged, so every existing caller keeps its policy.
  */
 export interface DerivedMeta {
   title: string;
@@ -104,6 +112,11 @@ export interface DerivedMeta {
   image?: string;
   type?: 'website' | 'article';
   derivedNoindex?: boolean;
+  /**
+   * SEO-01 — when `derivedNoindex` applies, keep `follow`. For public editorial
+   * archives, whose outbound links are real. Ignored unless `derivedNoindex`.
+   */
+  derivedNoindexKeepsFollow?: boolean;
 }
 export function mergeSeoMeta(seo: EntitySeo | null, d: DerivedMeta): Parameters<typeof buildMetadata>[0] {
   const canonical = resolveCanonical(seo?.canonicalOverride) ?? undefined;
@@ -114,7 +127,9 @@ export function mergeSeoMeta(seo: EntitySeo | null, d: DerivedMeta): Parameters<
     image: seo?.ogImage?.trim() || d.image,
     type: d.type,
     robots: combineRobots(
-      d.derivedNoindex ? LEGACY_NOINDEX : INDEX_FOLLOW,
+      d.derivedNoindex
+        ? (d.derivedNoindexKeepsFollow ? NOINDEX_FOLLOW : LEGACY_NOINDEX)
+        : INDEX_FOLLOW,
       seo?.noindex ? EDITOR_NOINDEX : INDEX_FOLLOW,
     ),
     canonical,
