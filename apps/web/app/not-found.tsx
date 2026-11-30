@@ -30,7 +30,8 @@ export const metadata: Metadata = {
  */
 export default async function NotFound() {
   let branding = null;
-  try { branding = await resolveBranding('light'); } catch { branding = null; }
+  // Same PublicChrome, same two dark bands — see `app/(public)/layout.tsx`.
+  try { branding = await resolveBranding('dark'); } catch { branding = null; }
   return (
     <PublicChrome branding={branding}>
       <NotFoundPage />

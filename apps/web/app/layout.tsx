@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import './globals.css';
 import { SITE_URL } from '@/lib/seo';
 import { getPublishedIdentity, isSafeLogoUrl } from '@/lib/cms/branding';
+import { ThemeProvider } from '@/components/ThemeProvider';
+import { THEME_BOOT_SCRIPT } from '@/lib/theme/themeShared';
 
 const baseMetadata: Metadata = {
   metadataBase: new URL(SITE_URL),
@@ -24,8 +26,13 @@ export async function generateMetadata(): Promise<Metadata> {
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
-    <html lang="en" className="scroll-smooth">
+    /* `suppressHydrationWarning`: the boot script below sets the theme
+       attribute on <html> before React hydrates, so the client markup
+       legitimately differs from the server's. Scoped to this one element. */
+    <html lang="en" className="scroll-smooth" suppressHydrationWarning>
       <head>
+        {/* Before any paint, so the first frame is already in the right theme. */}
+        <script dangerouslySetInnerHTML={{ __html: THEME_BOOT_SCRIPT }} />
         <link rel="preconnect" href="https://fonts.googleapis.com" />
         <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="" />
         <link
@@ -33,8 +40,8 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           rel="stylesheet"
         />
       </head>
-      <body className="bg-[#0F1115] text-[#1E293B] antialiased selection:bg-[#D4A757]/30 selection:text-[#0F1115]">
-        {children}
+      <body className="bg-surface text-content antialiased selection:bg-[#D4A757]/30 selection:text-[#0F1115]">
+        <ThemeProvider>{children}</ThemeProvider>
       </body>
     </html>
   );

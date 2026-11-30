@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
 import { InfoPageBodyEditor } from '../../components/admin/editor/InfoPageBodyEditor';
 import { InfoPageCreateForm } from '../../components/admin/InfoPageCreateForm';
+import { InfoPageFaqEditor, type InfoPageFaqRow } from '../../components/admin/InfoPageFaqEditor';
 import { MediaPickerModal } from '../../components/admin/editor/MediaPickerModal';
 import {
   applyDirectory, filterCounts, PAGE_FILTERS, FILTER_LABELS, PAGE_SORTS, SORT_LABELS,
@@ -47,6 +48,7 @@ export interface InfoPageRow {
   heroMediaId: string | null;
   heroUrl: string | null;
   allowSearchIndexing: boolean;
+  faqs?: InfoPageFaqRow[];
 }
 
 interface Props { pages: InfoPageRow[]; }
@@ -482,6 +484,10 @@ export const AdminInfoPagesPage: React.FC<Props> = ({ pages }) => {
           </div>
           <div><label htmlFor={`${fid}-e-seotitle`} className={lbl}>SEO Title (optional override)</label><input id={`${fid}-e-seotitle`} value={form.seoTitle} onChange={(e) => setForm({ ...form, seoTitle: e.target.value })} className={inp} /></div>
           <div><label htmlFor={`${fid}-e-desc`} className={lbl}>Meta Description</label><textarea id={`${fid}-e-desc`} rows={2} value={form.metaDescription} onChange={(e) => setForm({ ...form, metaDescription: e.target.value })} className={inp} /></div>
+          {(() => {
+            const page = pages.find((candidate) => candidate.slug === editing);
+            return page?.dbId ? <InfoPageFaqEditor entityId={page.dbId} faqs={page.faqs ?? []} /> : null;
+          })()}
           <div className="flex gap-2">
             <label className="flex items-center gap-2 mr-auto text-xs text-stone-700">
               <input type="checkbox" checked={form.allowSearchIndexing} onChange={(e) => setForm({ ...form, allowSearchIndexing: e.target.checked })} />

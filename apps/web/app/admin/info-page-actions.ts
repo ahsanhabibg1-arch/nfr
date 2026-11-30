@@ -33,15 +33,15 @@ const SITEMAP_PATH = '/sitemap.xml';
  * omitting it is the one case where a concurrent write cannot be detected — so
  * the admin passes it whenever it has one.
  */
-export async function saveInfoPageDraftAction(input: InfoPageInput, expectedVersion?: number): Promise<ActionResult> {
+export async function saveInfoPageDraftAction(input: InfoPageInput, expectedVersion?: number): Promise<ActionResult<{ id: string }>> {
   try {
-    await saveInfoPageDraft(await actor(), input, expectedVersion);
+    const page = await saveInfoPageDraft(await actor(), input, expectedVersion);
     revalidatePath('/admin/info-pages/');
     revalidatePath(`/${input.slug}/`);
     revalidatePath(`/info/${input.slug}/`);
-    return { ok: true };
+    return { ok: true, id: page.id };
   } catch (e) {
-    return toActionError(e);
+    return toActionError(e) as ActionResult<{ id: string }>;
   }
 }
 

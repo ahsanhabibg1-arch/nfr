@@ -48,7 +48,8 @@ export const SectionLandingHero: React.FC<SectionLandingHeroProps> = ({
 }) => {
   const hasBackground = Boolean(backgroundImageUrl && backgroundImageUrl.trim());
   return (
-    <div className={`relative w-full bg-[#0F1115] text-white border-b border-white/10 overflow-hidden ${className}`}>
+    /* Cinematic band: dark in both themes, and its photograph must never invert. */
+    <div data-nfr-fixed-surface className={`relative w-full bg-[#0F1115] text-white border-b border-white/10 overflow-hidden ${className}`}>
       {hasBackground && (
         <>
           {/*

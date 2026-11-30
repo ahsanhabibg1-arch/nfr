@@ -1,5 +1,5 @@
 import React from 'react';
-import { resolveBranding } from '@/lib/cms/branding';
+import { resolvePublisherLogo } from '@/lib/cms/branding';
 import { ArticleView } from '@/views/ArticleView';
 import { articleJsonLd, breadcrumbJsonLd, faqPageJsonLd, JsonLd } from '@/lib/seo';
 import { collectArticleFaqs } from '@/lib/content/articleFaq';
@@ -38,9 +38,13 @@ export async function ArticlePageBody({ article }: { article: Article }) {
   // Stage 03 (H-06): resolved here because `lib/seo` is synchronous.
   const publisherName = await getPublicSiteName();
   // FC-03: the PUBLISHED primary logo for the publisher Organization node.
-  // `resolveBranding` is request-memoised and never throws, so structured
-  // data cannot be what breaks an article page.
-  const publisherLogo = (await resolveBranding('light')).logoUrl ?? undefined;
+  //
+  // `resolvePublisherLogo`, not `resolveBranding(theme)`: a publisher logo in
+  // structured data has no surface to match, so it must not change with
+  // whichever theme override an editor happens to have filled in (TH-01 §7).
+  // Request-memoised and never throws, so structured data cannot be what
+  // breaks an article page.
+  const publisherLogo = (await resolvePublisherLogo()) ?? undefined;
   const path = articleUrl(article);
 
   /**

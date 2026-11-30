@@ -4,7 +4,9 @@ import { notFound } from 'next/navigation';
 import { LEGAL_PAGES, getLegalPage } from '../config/legalPages';
 import { resolvePublicInfoPage } from '../lib/cms/infoPageService';
 import { sanitizeLegalHtml } from '../lib/cms/sanitizeHtml';
-import { buildMetadata, breadcrumbJsonLd, JsonLd } from '../lib/seo';
+import { buildMetadata, breadcrumbJsonLd, faqPageJsonLd, JsonLd } from '../lib/seo';
+import { listPublicFaqs } from '../lib/cms/faqService';
+import { FaqAccordion } from '../components/FaqAccordion';
 import { resolveInfoPageTemplateSlots } from '../lib/cms/detailTemplateData';
 import { ArticleAppendageSlots } from './ArticleAppendageSlots';
 import { isStaffDraftPreview } from '../lib/cms/previewGuard';
@@ -71,10 +73,13 @@ export async function LegalPageView({ slug }: { slug: string }) {
   const showDraftNotice = !db && page != null && page.review !== 'approved';
   // Staff in draft preview see the draft layout; everyone else the published one.
   const appendageSlots = await resolveInfoPageTemplateSlots(slug, { draft: await isStaffDraftPreview() });
+  const faqs = cms.kind === 'live' ? await listPublicFaqs('INFO_PAGE', cms.entityId) : [];
+  const faqLd = faqPageJsonLd(faqs);
 
   return (
     <div className="max-w-3xl mx-auto px-4 sm:px-6 py-10">
       <JsonLd data={breadcrumbJsonLd([{ name: 'Home', path: '/' }, { name: title, path: pagePath }])} />
+      {faqLd && <JsonLd data={faqLd} />}
       <header className="mb-6">
         <p className="text-[11px] font-mono uppercase tracking-wider text-ink-muted">Publication policy</p>
         <h1 className="font-serif text-3xl sm:text-4xl font-bold text-stone-900 mt-1">{title}</h1>
@@ -145,6 +150,8 @@ export async function LegalPageView({ slug }: { slug: string }) {
         arranged around it, and the two never write to each other's storage.
       */}
       <ArticleAppendageSlots slots={appendageSlots} />
+
+      <FaqAccordion faqs={faqs} />
 
       <nav aria-label="Publication policies" className="mt-12 pt-6 border-t border-stone-200">
         <ul className="flex flex-wrap gap-x-5 gap-y-2 text-sm">

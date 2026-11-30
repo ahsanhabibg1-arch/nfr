@@ -4,6 +4,7 @@ import React, { useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ROUTES } from '../../config/routes';
+import { AdminThemeSelector } from './AdminThemeSelector';
 import { AdminBreadcrumbs, AdminBreadcrumbItem } from './AdminBreadcrumbs';
 import type { AdminUserInfo } from './AdminLayout';
 import { logoutAction } from '../../app/admin/auth-actions';
@@ -69,6 +70,8 @@ export const AdminTopbar: React.FC<AdminTopbarProps> = ({
 
       {/* Right: Actions, Notifications, User Profile */}
       <div className="flex items-center gap-3 shrink-0">
+        {/* CMS theme, stored separately from the public site's. */}
+        <AdminThemeSelector className="hidden sm:inline-flex" />
         {/* Quick New Article Button */}
         <Link
           href={ROUTES.ADMIN_ARTICLE_NEW}

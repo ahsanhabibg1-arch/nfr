@@ -20,6 +20,19 @@ export default async function Page() {
       })
     : [];
   const noindexByPageId = new Map(seoRows.map((row) => [row.entityId, row.noindex]));
+  const faqRows = pages.length
+    ? await prisma.entityFaq.findMany({
+        where: { entityType: 'INFO_PAGE', entityId: { in: pages.map((p) => p.id) } },
+        orderBy: [{ sortOrder: 'asc' }, { createdAt: 'asc' }],
+        select: { id: true, entityId: true, question: true, answer: true, enabled: true },
+      })
+    : [];
+  const faqsByPageId = new Map<string, typeof faqRows>();
+  for (const faq of faqRows) {
+    const rows = faqsByPageId.get(faq.entityId) ?? [];
+    rows.push(faq);
+    faqsByPageId.set(faq.entityId, rows);
+  }
   const draftIndexingAllowed = (page: typeof pages[number]) => {
     const explicit = noindexByPageId.get(page.id);
     if (typeof explicit === 'boolean') return !explicit;
@@ -65,6 +78,7 @@ export default async function Page() {
       heroMediaId: db?.heroMediaId ?? null,
       heroUrl: db?.heroMediaId ? heroUrlById.get(db.heroMediaId) ?? null : null,
       allowSearchIndexing: db ? draftIndexingAllowed(db) : lp.review === 'approved',
+      faqs: db ? faqsByPageId.get(db.id) ?? [] : [],
     };
   });
 
@@ -92,6 +106,7 @@ export default async function Page() {
       heroMediaId: p.heroMediaId,
       heroUrl: p.heroMediaId ? heroUrlById.get(p.heroMediaId) ?? null : null,
       allowSearchIndexing: draftIndexingAllowed(p),
+      faqs: faqsByPageId.get(p.id) ?? [],
     }));
 
   return <AdminInfoPagesPage pages={[...legacyRows, ...cmsRows]} />;

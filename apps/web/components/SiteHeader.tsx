@@ -7,6 +7,8 @@ import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
 import { ROUTES } from '../config/routes';
 import type { NavLink } from '../lib/cms/navTypes';
+import { ThemeSwitcher } from './ThemeSwitcher';
+import { BullThemeControl } from './BullThemeControl';
 import { AccountMenu } from './account/AccountMenu';
 
 interface SiteHeaderProps {
@@ -73,7 +75,9 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
   return (
     <>
       {/* Sticky Editorial Header */}
-      <header className="sticky top-0 z-40 w-full bg-[#0F1115]/95 backdrop-blur-md border-b border-white/10 transition-colors">
+      {/* `data-nfr-fixed-surface`: the masthead is charcoal in BOTH themes — it
+          is part of the identity, not a light surface waiting to be inverted. */}
+      <header data-nfr-fixed-surface className="sticky top-0 z-40 w-full bg-[#0F1115]/95 backdrop-blur-md border-b border-white/10 transition-colors">
         <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-18 flex items-center justify-between gap-4">
           {/* Zone 1: Brand Wordmark */}
           <Link
@@ -90,7 +94,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
             /* No `min-w-0` here: every link is `whitespace-nowrap shrink-0`,
                so a nav allowed to shrink below its content does not reflow —
                its links simply overlap the wordmark and the search field. */
-            className="hidden xl:flex flex-1 items-center justify-center gap-3.5 2xl:gap-6 text-xs font-semibold tracking-wider uppercase font-sans text-stone-300"
+            className="hidden xl:flex flex-1 items-center justify-center gap-3 2xl:gap-5 text-xs font-semibold tracking-wider uppercase font-sans text-stone-300"
             aria-label="Primary Navigation"
           >
             {navLinks.map((item) => {
@@ -146,7 +150,10 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
               className="hidden xl:flex items-center min-w-0"
             >
               <div
-                className={`relative flex items-center min-w-0 rounded-sm border transition-[width,background-color,border-color] duration-200 ease-out motion-reduce:transition-none ${
+                /* `min-w-[118px]`: the actions row may give ground, but not to
+                   the point where the field is a 40px stub with no visible
+                   placeholder — which is what adding the bull to this row did. */
+                className={`relative flex items-center min-w-[118px] rounded-sm border transition-[width,background-color,border-color] duration-200 ease-out motion-reduce:transition-none ${
                   searchFocused
                     ? 'w-48 2xl:w-64 bg-white/10 border-[#D4A757]'
                     : 'w-36 2xl:w-52 bg-white/5 border-white/15 hover:border-white/30'
@@ -196,7 +203,27 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
               </div>
             </form>
 
-            {/* Reader/Staff account menu (desktop) */}
+            {/*
+              THE LIVING NAVBAR (TH-02).
+
+              `self-stretch` is what makes this work: the actions row is
+              `items-center`, so a `h-full` child would measure against the
+              row's content height and leave the animal floating mid-bar.
+              Stretching it to the masthead's own height puts the grass on the
+              bar's bottom edge — which is the ground — and lets the tail hang
+              past it into the page.
+
+              The sun/moon button that used to sit here is gone: two controls
+              for one setting in the same bar is one too many, and the bull is
+              the one the design is built around. System stays reachable from
+              the mobile drawer's Appearance section.
+            */}
+            <BullThemeControl className="hidden lg:flex self-stretch" />
+
+            {/* Phones get a recognisable, tappable bull of its own. */}
+            <BullThemeControl size="compact" className="lg:hidden self-stretch" />
+
+            {/* Profile last, so it reads first from the right. */}
             <AccountMenu variant="desktop" />
 
             {/* Mobile Menu Hamburger */}
@@ -289,6 +316,13 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
             </div>
 
             {/* Reader/Staff account menu (mobile) */}
+            {/* The drawer is where a phone reaches the switcher: the masthead
+                has no room for it below xl. */}
+            <div className="mt-6 pt-6 border-t border-white/10">
+              <div className="text-[10px] font-mono uppercase tracking-widest text-stone-500 mb-2">Appearance</div>
+              <ThemeSwitcher className="!px-3 !h-9 border border-white/15" />
+            </div>
+
             <AccountMenu variant="mobile" />
 
             {/* Spectator Hubs — quick internal links inside the mobile drawer */}

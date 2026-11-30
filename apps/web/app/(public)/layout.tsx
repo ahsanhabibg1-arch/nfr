@@ -80,7 +80,13 @@ export default async function PublicLayout({ children }: { children: React.React
     getPublished<FooterConfig>('footer'),
     getActiveAnnouncements(2), // "two highest-priority announcements" — shown on every public page
     getActiveBlocksForPlacement('footer-top'),
-    resolveBranding('light'),
+    // The chrome this feeds is two DARK bands — the header is #0F1115/95 and
+    // the footer #0F1115 — so it takes the dark-surface override. It asked for
+    // 'light' before, which meant an editor who uploaded a genuine
+    // light-surface logo (dark ink, for pale backgrounds) got it rendered on
+    // near-black and invisible. The cream page between the two bands never
+    // shows the logo at all.
+    resolveBranding('dark'),
   ]);
 
   return (

@@ -99,7 +99,8 @@ export const SiteFooter: React.FC<SiteFooterProps> = ({ branding, sections, acad
       as dead air while the space below it reads as margin. Padding only — no
       negative margins, no content removed, no change to any configured column.
     */
-    <footer className="w-full bg-[#0F1115] text-stone-400 font-sans border-t border-white/10 pt-8 sm:pt-10 lg:pt-12 pb-12">
+    /* Charcoal in both themes — see the masthead. */
+    <footer data-nfr-fixed-surface className="w-full bg-[#0F1115] text-stone-400 font-sans border-t border-white/10 pt-8 sm:pt-10 lg:pt-12 pb-12">
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8">
         {/* Main Footer Grid */}
         <div className={`grid grid-cols-1 md:grid-cols-2 ${lgGrid} gap-10 pb-12 border-b border-white/10`}>

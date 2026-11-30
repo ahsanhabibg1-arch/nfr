@@ -269,7 +269,8 @@ export const AdminSidebar: React.FC<AdminSidebarProps> = ({
     .filter((g) => g.items.length > 0);
 
   const sidebarContent = (
-    <div className="h-full flex flex-col justify-between bg-[#0F1115] text-stone-300 border-r border-white/10 select-none">
+    /* The CMS rail is charcoal in both themes. */
+    <div data-nfr-fixed-surface className="h-full flex flex-col justify-between bg-[#0F1115] text-stone-300 border-r border-white/10 select-none">
       {/* Brand & Collapse Header */}
       <div>
         <div className="h-16 px-4 flex items-center justify-between border-b border-white/10">

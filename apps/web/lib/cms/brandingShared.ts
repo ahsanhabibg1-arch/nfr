@@ -63,6 +63,20 @@ export function isSafeLogoUrl(url: unknown): url is string {
  * Total: every malformed input lands on the wordmark rather than throwing,
  * because branding must never be able to break a page.
  */
+/**
+ * The PRIMARY logo, ignoring both theme overrides.
+ *
+ * For structured data — the `publisher.logo` of an Organization node — where
+ * there is no surface and therefore no light or dark to match. Those callers
+ * used to ask for the light theme and take whatever came back, which meant
+ * the logo a search engine was handed depended on which override happened to
+ * be filled in.
+ */
+export function selectPrimaryLogo(config: SiteIdentityLogoFields | null | undefined): string | null {
+  const url = (config ?? {}).logoUrl;
+  return isSafeLogoUrl(url) ? url : null;
+}
+
 export function selectLogo(
   config: SiteIdentityLogoFields | null | undefined,
   theme: BrandingTheme,

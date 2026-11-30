@@ -1,7 +1,7 @@
 import 'server-only';
 import { cache } from 'react';
 import { getPublished, type SiteIdentityConfig } from './siteConfigService';
-import { selectLogo, type Branding, type BrandingTheme } from './brandingShared';
+import { selectLogo, selectPrimaryLogo, type Branding, type BrandingTheme } from './brandingShared';
 
 /**
  * Site Identity & Branding resolver — the SERVER half (Stage 06-R, R-06).
@@ -22,7 +22,7 @@ import { selectLogo, type Branding, type BrandingTheme } from './brandingShared'
  */
 
 export type { Branding, BrandingTheme } from './brandingShared';
-export { selectLogo, isSafeLogoUrl, DEFAULT_LOGO_MAX_HEIGHT } from './brandingShared';
+export { selectLogo, selectPrimaryLogo, isSafeLogoUrl, DEFAULT_LOGO_MAX_HEIGHT } from './brandingShared';
 
 /** The published identity config, or `{}` if it cannot be read. Never throws. */
 export const getPublishedIdentity = cache(async (): Promise<SiteIdentityConfig> => {
@@ -34,7 +34,23 @@ export const getPublishedIdentity = cache(async (): Promise<SiteIdentityConfig> 
   }
 });
 
-/** Branding for a surface. Always resolves; falls back to the wordmark. */
+/**
+ * Branding for a SURFACE — `theme` is the colour of the band the logo will
+ * sit on, not the colour of the page around it. The public header and
+ * footer are both #0F1115, so they ask for `'dark'` even though the page
+ * between them is cream.
+ */
 export async function resolveBranding(theme: BrandingTheme = 'light'): Promise<Branding> {
   return selectLogo(await getPublishedIdentity(), theme);
+}
+
+/**
+ * The primary logo's URL for structured data, or null for none.
+ *
+ * Deliberately not `resolveBranding(...).logoUrl`: a publisher logo in
+ * JSON-LD has no surface to match, so it must not change depending on which
+ * theme override an editor has filled in.
+ */
+export async function resolvePublisherLogo(): Promise<string | null> {
+  return selectPrimaryLogo(await getPublishedIdentity());
 }

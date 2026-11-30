@@ -17,6 +17,7 @@ import type { FaqInput } from '@/lib/cms/faqService';
  */
 function rev(entityType?: string, entityId?: string) {
   revalidatePath('/admin/landing-seo/');
+  if (entityType === 'INFO_PAGE') revalidatePath('/admin/info-pages/');
   // Revalidate the affected public landing page so overrides/FAQs show immediately.
   revalidatePath('/', 'layout');
   // Stage 09 continuation: EntitySeo.noindex and canonicalOverride decide sitemap
@@ -45,7 +46,7 @@ export async function upsertEntitySeoAction(entityType: LandingEntityType, entit
 export async function createFaqAction(entityType: LandingEntityType, entityId: string, input: FaqInput): Promise<ActionResult<{ id: string }>> {
   try {
     const r = await faq.createFaq(await actor(), entityType, entityId, input);
-    rev();
+    rev(entityType, entityId);
     return { ok: true, id: r.id };
   } catch (e) {
     return toActionError(e) as ActionResult<{ id: string }>;
@@ -85,7 +86,7 @@ export async function setFaqEnabledAction(id: string, enabled: boolean): Promise
 export async function reorderFaqsAction(entityType: LandingEntityType, entityId: string, orderedIds: string[]): Promise<ActionResult> {
   try {
     await faq.reorderFaqs(await actor(), entityType, entityId, orderedIds);
-    rev();
+    rev(entityType, entityId);
     return { ok: true };
   } catch (e) {
     return toActionError(e);

@@ -442,3 +442,484 @@ body {
     50%      { opacity: 1; }
   }
 }
+
+/* ===========================================================================
+   TH-01 — Universal adaptive theme.
+
+   WHAT IS AND IS NOT THEMED. NFRGuide is a mixed light/dark editorial design,
+   not a light design with a dark mode bolted on. The charcoal masthead, the
+   charcoal footer, the cinematic heroes and the dark editorial bands are part
+   of the identity and stay dark in BOTH themes. They carry
+   `data-nfr-fixed-surface`, and nothing below reaches inside them.
+
+   What flips is the READING surface: the cream page, the white cards, the
+   stone text and borders, the form controls.
+
+   Two layers do that:
+     1. semantic tokens (`bg-surface`, `text-content`, `border-line`), for new
+        and converted code;
+     2. a bounded compatibility layer that remaps the LIGHT palette utilities
+        the existing components already use. Without it, theming every public
+        layout and shared component would mean editing a hundred files and
+        re-reviewing each one. Only light-surface values are remapped, so a
+        white-on-charcoal band is untouched by construction.
+
+   The tokens are declared with STATIC values here and overridden by variable
+   under the dark attribute. Declaring them as `var()` indirections instead
+   looks tidier and silently produces no utilities at all — Tailwind needs a
+   real value at build time to emit `.bg-surface`.
+   =========================================================================== */
+
+@theme {
+  --color-surface: #F7F3EA;
+  --color-surface-raised: #FFFFFF;
+  --color-surface-sunken: #EDE6D6;
+  --color-content: #1C1917;
+  --color-content-muted: #57534D;
+  --color-line: #E7E5E4;
+  --color-line-strong: #D6D3D1;
+  --color-field: #FAFAF9;
+}
+
+/* Dark values. Overriding the same custom properties re-points every utility
+   Tailwind already emitted, so no second set of classes is needed.
+
+   Not pure black: the identity's charcoal is #0F1115 and the fixed bands use
+   it, so the reading surface sits one step ABOVE that. A page background
+   identical to the masthead would erase the band structure the design relies on. */
+[data-nfr-theme='dark'] {
+  --color-surface: #16181D;
+  --color-surface-raised: #1E2127;
+  --color-surface-sunken: #101217;
+  --color-content: #ECEAE6;
+  --color-content-muted: #A8A29E;
+  --color-line: #2C2F36;
+  --color-line-strong: #3A3E46;
+  --color-field: #1A1D22;
+}
+
+/* The document surface. The base `body` rule sets charcoal for the overscroll
+   gutter behind a light page; under a theme the reading surface owns it. */
+[data-nfr-theme] body {
+  background-color: var(--color-surface);
+  color: var(--color-content);
+}
+
+/* ---------------------------------------------------------------------------
+   Compatibility layer — dark theme only.
+
+   `:where()` keeps every selector at ZERO specificity, so a component that
+   states a colour for a given element still wins, and a
+   `data-nfr-fixed-surface` subtree is excluded outright.
+   --------------------------------------------------------------------------- */
+/* `bg-white` AND the literal hex spelling of it. Four homepage bands are
+   written `bg-[#FFFFFF]`, which is the same colour and a different class, so
+   they stayed stark white while everything around them went dark. Matching
+   only the utility name is how a dark theme ends up with holes in it. */
+[data-nfr-theme='dark'] :where(.bg-white:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.bg-\[\#FFFFFF\]:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.bg-\[\#ffffff\]:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.bg-\[\#FFF\]:not([data-nfr-fixed-surface] *)) {
+  background-color: var(--color-surface-raised);
+}
+
+/* Translucent whites are overlays on a light surface — a 60%% white veil over
+   a dark card reads as fog. They become a faint LIGHT veil instead, which is
+   what they were doing on a pale background. */
+[data-nfr-theme='dark'] :where(.bg-white\/80:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.bg-white\/70:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.bg-white\/60:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.bg-white\/40:not([data-nfr-fixed-surface] *)) {
+  background-color: rgb(255 255 255 / 0.05);
+}
+/* Page backgrounds become the page. */
+[data-nfr-theme='dark'] :where(.bg-\[\#F7F3EA\]:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.bg-\[\#F4F6F8\]:not([data-nfr-fixed-surface] *)) {
+  background-color: var(--color-surface);
+}
+/* `stone-50/100` are SUBTLE FILLS — a chip, a toolbar, a hovered row — that
+   read as slightly off the page in light. Mapping them to the page colour
+   erased that distinction and left grey text on grey, so they sit one step
+   above the page instead. */
+[data-nfr-theme='dark'] :where(.bg-stone-50:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.bg-stone-100:not([data-nfr-fixed-surface] *)) {
+  background-color: var(--color-surface-raised);
+}
+[data-nfr-theme='dark'] :where(.bg-\[\#EDE6D6\]:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.bg-stone-200:not([data-nfr-fixed-surface] *)) {
+  background-color: var(--color-surface-sunken);
+}
+
+[data-nfr-theme='dark'] :where(.text-stone-900:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.text-stone-800:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.text-\[\#0F1115\]:not([data-nfr-fixed-surface] *)) {
+  color: var(--color-content);
+}
+[data-nfr-theme='dark'] :where(.text-stone-700:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.text-stone-600:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.text-stone-500:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.text-ink-muted:not([data-nfr-fixed-surface] *)) {
+  color: var(--color-content-muted);
+}
+
+[data-nfr-theme='dark'] :where(.border-stone-100:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.border-stone-200:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.divide-stone-200:not([data-nfr-fixed-surface] *) > *) {
+  border-color: var(--color-line);
+}
+[data-nfr-theme='dark'] :where(.border-stone-300:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(.border-stone-400:not([data-nfr-fixed-surface] *)) {
+  border-color: var(--color-line-strong);
+}
+
+/* Form controls: a white input on a dark card is the loudest possible miss. */
+[data-nfr-theme='dark'] :where(input:not([type='checkbox']):not([type='radio']):not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(textarea:not([data-nfr-fixed-surface] *)),
+[data-nfr-theme='dark'] :where(select:not([data-nfr-fixed-surface] *)) {
+  background-color: var(--color-field);
+  color: var(--color-content);
+  border-color: var(--color-line-strong);
+}
+[data-nfr-theme='dark'] :where(input::placeholder),
+[data-nfr-theme='dark'] :where(textarea::placeholder) {
+  color: var(--color-content-muted);
+}
+/* `option` is painted by the UA, which only reads color-scheme. */
+[data-nfr-theme='dark'] :where(option) {
+  background-color: var(--color-surface-raised);
+  color: var(--color-content);
+}
+
+/* The editorial drop cap is set in charcoal, which vanishes on a dark page. */
+[data-nfr-theme='dark'] .drop-cap::first-letter {
+  color: var(--color-content);
+}
+
+/* Reduced motion: the theme change itself must not animate (TH-01 §8). */
+@media (prefers-reduced-motion: reduce) {
+  [data-nfr-theme] * {
+    transition-duration: 0.01ms !important;
+    animation-duration: 0.01ms !important;
+  }
+}
+
+/* ===========================================================================
+   TH-02 — the living navbar.
+
+   ONE articulated figure, two states. Each limb is an upper and a lower
+   segment with its own pivot, so lying down is the joints CLOSING and the body
+   settling onto them — not the legs being hidden while the torso slides down,
+   which the brief rules out and which reads as a cheat the moment you watch it.
+
+   All idle motion is keyframes: breathing, blink, ear, tail, grass. The
+   behaviour cycle flips one attribute every few seconds and CSS does the rest.
+   =========================================================================== */
+
+.nfr-bull {
+  color: #4C7A3F;                    /* grass tint */
+  -webkit-tap-highlight-color: transparent;
+  touch-action: pan-y;
+}
+.nfr-bull[data-bull-state='night'] { color: #2F4F33; }
+
+/* Shared timing; only the delays differ, which is what staggers the fold. */
+.nfr-bull-head,
+.nfr-bull-body-group,
+.nfr-bull-tail-anchor,
+.nfr-limb .nfr-upper,
+.nfr-limb .nfr-lower,
+.nfr-bull-sun,
+.nfr-bull-night-sky,
+.nfr-bull-tether {
+  transition-property: transform, opacity;
+  transition-duration: 420ms;
+  transition-timing-function: cubic-bezier(0.34, 1.1, 0.5, 1);
+}
+
+/* ---- pivots. A joint only convinces if it turns at the joint. ---- */
+.nfr-bull-head       { transform-origin: 80px 33px; }
+.nfr-bull-body-group,
+.nfr-bull-tail-anchor { transform-origin: 96px 58px; }
+.nfr-bull-tail       { transform-origin: 124px 33px; }
+.nfr-bull-ear        { transform-origin: 73px 40px; }
+.nfr-bull-jaw        { transform-origin: 61px 57px; }
+.nfr-bull-eye        { transform-origin: 64.6px 44px; }
+
+.nfr-fore-far  .nfr-upper { transform-origin: 79px 40px; }
+.nfr-fore-near .nfr-upper { transform-origin: 85px 40px; }
+.nfr-hind-far  .nfr-upper { transform-origin: 113px 39px; }
+.nfr-hind-near .nfr-upper { transform-origin: 117px 38px; }
+/* the lower segment turns at the KNEE, not at the shoulder */
+.nfr-fore-far  .nfr-lower { transform-origin: 79px 50px; }
+.nfr-fore-near .nfr-lower { transform-origin: 85px 52px; }
+.nfr-hind-far  .nfr-lower { transform-origin: 112px 49px; }
+.nfr-hind-near .nfr-lower { transform-origin: 117px 51px; }
+
+/* ======================= DAY — behaviours ============================= */
+/* Default: squared up, weight on all four, head carried level. */
+.nfr-bull[data-bull-act='idle'] .nfr-bull-head  { transform: rotate(0deg); }
+/* Head down into the grass. */
+.nfr-bull[data-bull-act='graze'] .nfr-bull-head { transform: rotate(13deg) translate(1px, 3px); }
+/* Head up and back, ears forward — something caught its attention. */
+.nfr-bull[data-bull-act='alert'] .nfr-bull-head { transform: rotate(-11deg) translate(2px, -2px); }
+/* Rubbing the poll on the post: swing toward it, then work up and down. */
+.nfr-bull[data-bull-act='rub'] .nfr-bull-head {
+  animation: nfr-rub 1250ms ease-in-out infinite;
+}
+@keyframes nfr-rub {
+  0%, 100% { transform: rotate(6deg)  translate(-3px, 1px); }
+  50%      { transform: rotate(-2deg) translate(-5px, -2px); }
+}
+.nfr-bull[data-bull-act='alert'] .nfr-bull-ear { transform: rotate(-16deg); }
+
+.nfr-bull[data-bull-state='day'] .nfr-bull-sun       { opacity: 1; transform: none;             transition-delay: 60ms; }
+.nfr-bull[data-bull-state='day'] .nfr-bull-night-sky { opacity: 0; transform: translateY(-6px); transition-delay: 0ms; }
+
+/* ======================== NIGHT — bedding down ========================= */
+/* 1. the head comes up first: the animal reacts before it moves. */
+.nfr-bull[data-bull-state='night'] .nfr-bull-head {
+  animation: nfr-bed-head 980ms cubic-bezier(0.34, 1.1, 0.5, 1) forwards;
+}
+@keyframes nfr-bed-head {
+  0%   { transform: rotate(0deg) translate(0, 0); }
+  28%  { transform: rotate(-13deg) translate(2px, -3px); }
+  100% { transform: rotate(-7deg) translate(3px, 9px); }
+}
+
+/* 2. forelegs fold — the knee closes and the arm swings back under the chest. */
+.nfr-bull[data-bull-state='night'] .nfr-fore-near .nfr-upper,
+.nfr-bull[data-bull-state='night'] .nfr-fore-far  .nfr-upper {
+  /* The folded limb must tuck UNDER the barrel. Rotation alone swung it up
+     onto the flank, where the hooves read as holes punched in the animal. */
+  transform: rotate(48deg) translate(3px, 7px);
+  transition-delay: 230ms;
+}
+.nfr-bull[data-bull-state='night'] .nfr-fore-near .nfr-lower,
+.nfr-bull[data-bull-state='night'] .nfr-fore-far  .nfr-lower {
+  transform: rotate(-98deg) translate(-2px, 6px);
+  transition-delay: 260ms;
+}
+
+/* 3. the hind follows — the hock closing the other way, as a real one does. */
+.nfr-bull[data-bull-state='night'] .nfr-hind-near .nfr-upper,
+.nfr-bull[data-bull-state='night'] .nfr-hind-far  .nfr-upper {
+  transform: rotate(-44deg) translate(-3px, 7px);
+  transition-delay: 430ms;
+}
+.nfr-bull[data-bull-state='night'] .nfr-hind-near .nfr-lower,
+.nfr-bull[data-bull-state='night'] .nfr-hind-far  .nfr-lower {
+  transform: rotate(92deg) translate(3px, 6px);
+  transition-delay: 460ms;
+}
+
+.nfr-bull[data-bull-state='night'] .nfr-hoof { opacity: 0.55; transition: opacity 300ms 300ms; }
+
+/* 4. the barrel settles onto the folded legs, nose-up as it lands. */
+.nfr-bull[data-bull-state='night'] .nfr-bull-body-group {
+  transform: translateY(9px) rotate(-1.5deg);
+  transition-delay: 340ms;
+  transition-duration: 560ms;
+}
+/* the tail rides down with the barrel, exactly in step, so the dock never
+   detaches from the rump */
+.nfr-bull[data-bull-state='night'] .nfr-bull-tail-anchor {
+  transform: translateY(9px) rotate(-1.5deg);
+  transition-delay: 340ms;
+  transition-duration: 560ms;
+}
+
+/* The tether follows the head down while the RING stays on the post.
+   A plain translate would drag the knot off the ironwork, so this scales
+   about the ring instead: the factors are the exact ratio between the
+   halter end's old and new offsets from it, which lands the rope on the
+   halter rather than near it. */
+.nfr-bull-tether { transform-origin: 39.4px 30.6px; }
+.nfr-bull[data-bull-state='night'] .nfr-bull-tether {
+  transform: scale(1.185, 1.43);
+  opacity: 0.55;
+  transition-delay: 400ms;
+  transition-duration: 560ms;
+}
+
+/* 5. sun out, moon and stars in. */
+.nfr-bull[data-bull-state='night'] .nfr-bull-sun       { opacity: 0; transform: translateY(10px); transition-delay: 150ms; }
+.nfr-bull[data-bull-state='night'] .nfr-bull-night-sky { opacity: 1; transform: none;             transition-delay: 540ms; }
+
+/* ============================ idle motion ============================= */
+/* Breathing: the barrel, not the whole animal. Slower at rest. */
+.nfr-bull-torso { animation: nfr-breathe 4.2s ease-in-out infinite; transform-origin: 96px 46px; }
+.nfr-bull[data-bull-state='night'] .nfr-bull-torso { animation-duration: 5.6s; }
+@keyframes nfr-breathe {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.012, 1.02); }
+}
+
+/* Chewing — grass by day, cud at night. */
+.nfr-bull-jaw { animation: nfr-chew 900ms ease-in-out infinite; }
+.nfr-bull[data-bull-act='idle'] .nfr-bull-jaw,
+.nfr-bull[data-bull-act='alert'] .nfr-bull-jaw { animation-duration: 2.6s; }
+@keyframes nfr-chew {
+  0%, 100% { transform: rotate(0deg); }
+  50%      { transform: rotate(7deg); }
+}
+
+/* The tail. `--nfr-tail-pull` is written by the drag handler, so a pull adds
+   to the idle sway rather than fighting it, and releasing springs back. */
+.nfr-bull-tail {
+  --nfr-tail-pull: 0deg;
+  animation: nfr-tail 3.6s ease-in-out infinite;
+  cursor: grab;
+  transition: transform 520ms cubic-bezier(0.22, 1.4, 0.4, 1);
+}
+.nfr-bull[data-bull-drag='on'] .nfr-bull-tail {
+  animation: none;
+  cursor: grabbing;
+  transition: none;
+  transform: rotate(var(--nfr-tail-pull));
+}
+@keyframes nfr-tail {
+  0%, 100% { transform: rotate(calc(var(--nfr-tail-pull) + 0deg)); }
+  50%      { transform: rotate(calc(var(--nfr-tail-pull) + 7deg)); }
+}
+/* The hanging length bends a little more than the dock, as a rope would. */
+.nfr-bull[data-bull-drag='on'] .nfr-tail-tuft {
+  transform: rotate(calc(var(--nfr-tail-pull) * 0.35));
+  transform-origin: 131px 68px;
+}
+
+.nfr-bull-ear { animation: nfr-ear 5.4s ease-in-out infinite; }
+@keyframes nfr-ear {
+  0%, 86%, 100% { transform: rotate(0deg); }
+  90%           { transform: rotate(-18deg); }
+  94%           { transform: rotate(5deg); }
+}
+
+.nfr-bull-eye { animation: nfr-blink 6.4s ease-in-out infinite; }
+@keyframes nfr-blink {
+  0%, 94%, 100% { transform: scaleY(1); }
+  97%           { transform: scaleY(0.1); }
+}
+
+/* A tuft sways as one clump; the three classes stagger them so the edge
+   reads as a breeze rather than a metronome. */
+.nfr-tuft    { animation: nfr-blade 4.6s ease-in-out infinite; transform-origin: bottom; }
+.nfr-blade-b { animation-duration: 5.4s; animation-delay: -1.3s; }
+.nfr-blade-c { animation-duration: 6.1s; animation-delay: -2.6s; }
+@keyframes nfr-blade {
+  0%, 100% { transform: rotate(-3deg); }
+  50%      { transform: rotate(4deg); }
+}
+
+.nfr-star   { animation: nfr-twinkle 3.2s ease-in-out infinite; }
+.nfr-star-b { animation-duration: 4.1s; animation-delay: -1.1s; }
+.nfr-star-c { animation-duration: 2.7s; animation-delay: -2.2s; }
+@keyframes nfr-twinkle {
+  0%, 100% { opacity: 0.35; }
+  50%      { opacity: 1; }
+}
+
+/* Hover is the hint that this is a control, not decoration. */
+.nfr-bull:hover .nfr-bull-ear { animation-duration: 1.6s; }
+
+/* ========================= pause and restraint ======================== */
+.nfr-bull[data-nfr-anim='paused'] * { animation-play-state: paused !important; }
+
+@media (prefers-reduced-motion: reduce) {
+  /* The POSES remain — they carry the day/night meaning — but nothing loops
+     and nothing eases: the animal is simply already where it belongs. */
+  .nfr-bull * {
+    animation: none !important;
+    transition-duration: 1ms !important;
+    transition-delay: 0ms !important;
+  }
+}
+
+/* ---- the flock ------------------------------------------------------
+   Right to left across the sky, above the animal, in its own hide tones.
+
+   One long loop with the birds transparent for most of it, so a crossing is
+   an occasional event rather than a permanent animation in the corner of
+   every page. Each bird has its own duration and delay, so they drift apart
+   and regroup instead of moving as a rigid block. */
+.nfr-bull-birds { opacity: 0.9; }
+
+.nfr-bird {
+  /* parked off the right edge until its turn */
+  transform: translate(160px, 10px);
+  animation: nfr-bird-cross 19s linear infinite;
+}
+.nfr-bird-1 { animation-duration: 19s;   animation-delay: 0s;    }
+.nfr-bird-2 { animation-duration: 19s;   animation-delay: -0.5s; }
+.nfr-bird-3 { animation-duration: 19s;   animation-delay: -1.0s; }
+
+@keyframes nfr-bird-cross {
+  /*
+    FAST and nearly LEVEL. The first version rose and fell four units across
+    the span and took nine seconds to cross, which reads as something bobbing
+    rather than something flying — the eye takes slow vertical travel as
+    floating. A bird crosses this width in about three seconds and barely
+    deviates; what sells the flight is the wingbeat, not the path.
+  */
+  0%   { transform: translate(158px, 10px); opacity: 0; }
+  2%   { transform: translate(152px, 10px); opacity: 0.9; }
+  9%   { transform: translate(100px, 9px);  opacity: 0.9; }
+  15%  { transform: translate(44px, 10px);  opacity: 0.9; }
+  19%  { transform: translate(2px, 9px);    opacity: 0.6; }
+  21%  { transform: translate(-18px, 9px);  opacity: 0; }
+  100% { transform: translate(-18px, 9px);  opacity: 0; }
+}
+
+/* Wingbeat. Applied to the PATHS, not the group: the group already carries
+   the crossing transform, and two animations writing `transform` on one
+   element would simply overwrite each other. */
+.nfr-bird path { transform-origin: center bottom; }
+.nfr-bird path { animation: nfr-flap 240ms ease-in-out infinite; }
+.nfr-bird-2 path { animation-duration: 205ms; }
+.nfr-bird-3 path { animation-duration: 275ms; }
+@keyframes nfr-flap {
+  0%, 100% { transform: scaleY(1); }
+  50%      { transform: scaleY(0.2); }
+}
+
+/* Birds settle at night — nothing crossing a dark sky. */
+.nfr-bull[data-bull-state='night'] .nfr-bull-birds {
+  opacity: 0;
+  transition: opacity 400ms 300ms;
+}
+
+/* ---------------------------------------------------------------------------
+   Component stylesheets that set their own colour.
+
+   The compatibility layer above remaps Tailwind UTILITY classes. These three
+   surfaces are styled by hand in this file instead — `.nfr-faq-*` was written
+   as a native `details` accordion, and the legal and editor prose both set
+   heading and quote colours directly — so nothing above reaches them, and
+   they stayed near-black on a near-black page. The FAQ was the visible case:
+   every question was there, selectable, and unreadable.
+   --------------------------------------------------------------------------- */
+[data-nfr-theme='dark'] .nfr-faq-summary { color: var(--color-content); }
+[data-nfr-theme='dark'] .nfr-faq-answer  { color: var(--color-content-muted); }
+/* The +/- glyph is drawn in the question's colour, so it follows automatically;
+   the rules between rows come from the utility layer. */
+[data-nfr-theme='dark'] .nfr-faq-answer a { color: #D9B37A; }
+
+[data-nfr-theme='dark'] .legal-page-body,
+[data-nfr-theme='dark'] .legal-page-body h1,
+[data-nfr-theme='dark'] .legal-page-body h2,
+[data-nfr-theme='dark'] .legal-page-body h3,
+[data-nfr-theme='dark'] .legal-page-body h4,
+[data-nfr-theme='dark'] .legal-page-body h5,
+[data-nfr-theme='dark'] .legal-page-body h6 { color: var(--color-content); }
+[data-nfr-theme='dark'] .legal-page-body blockquote { color: var(--color-content-muted); }
+
+/* The admin writing surface sits inside a card that is now dark, so the text
+   it previews has to follow it. */
+[data-nfr-theme='dark'] .prose-editor,
+[data-nfr-theme='dark'] .prose-editor h1,
+[data-nfr-theme='dark'] .prose-editor h2,
+[data-nfr-theme='dark'] .prose-editor h3,
+[data-nfr-theme='dark'] .prose-editor h4 { color: var(--color-content); }
+[data-nfr-theme='dark'] .prose-editor blockquote { color: var(--color-content-muted); }
+
+/* The drop cap is set in charcoal for the same reason. */
+[data-nfr-theme='dark'] .drop-cap::first-letter { color: var(--color-content); }

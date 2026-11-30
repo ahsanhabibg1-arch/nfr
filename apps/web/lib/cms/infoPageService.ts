@@ -127,7 +127,7 @@ export interface PublishedSeo {
  *               so the compiled-in copy is still the only content there is.
  */
 export type InfoPageResolution =
-  | { kind: 'live'; page: PublicInfoPage }
+  | { kind: 'live'; entityId: string; page: PublicInfoPage }
   | { kind: 'withdrawn' }
   | { kind: 'unmanaged' };
 
@@ -166,12 +166,12 @@ function readSnapshot(raw: unknown): PublicInfoPage | null {
 export async function resolvePublicInfoPage(slug: string): Promise<InfoPageResolution> {
   const row = await prisma.infoPage.findUnique({
     where: { slug },
-    select: { publishedSnapshot: true, archivedAt: true },
+    select: { id: true, publishedSnapshot: true, archivedAt: true },
   });
   if (!row) return { kind: 'unmanaged' };
   if (row.archivedAt) return { kind: 'withdrawn' };
   const snap = readSnapshot(row.publishedSnapshot);
-  return snap ? { kind: 'live', page: snap } : { kind: 'withdrawn' };
+  return snap ? { kind: 'live', entityId: row.id, page: snap } : { kind: 'withdrawn' };
 }
 
 /**

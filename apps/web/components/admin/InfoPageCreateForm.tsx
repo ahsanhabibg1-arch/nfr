@@ -3,6 +3,8 @@
 import React, { useId, useState, useTransition } from 'react';
 import { InfoPageBodyEditor } from './editor/InfoPageBodyEditor';
 import { saveInfoPageDraftAction } from '../../app/admin/info-page-actions';
+import { createFaqAction } from '../../app/admin/landing-seo-actions';
+import { DraftInfoPageFaqFields, type DraftInfoPageFaq } from './InfoPageFaqEditor';
 
 const inp = 'w-full p-2 bg-stone-50 border border-stone-200 rounded-xs text-sm';
 const lbl = 'block text-[10px] font-mono uppercase text-stone-500 mb-1';
@@ -37,9 +39,11 @@ export const InfoPageCreateForm: React.FC<InfoPageCreateFormProps> = ({ onCreate
   const [form, setForm] = useState({
     slug: '', title: '', body: '', seoTitle: '', metaDescription: '', allowSearchIndexing: true,
   });
+  const [faqs, setFaqs] = useState<DraftInfoPageFaq[]>([]);
 
   const slugTaken = form.slug !== '' && takenSlugs.includes(form.slug);
-  const canSave = Boolean(form.slug && form.title && form.body) && !slugTaken;
+  const faqsValid = faqs.every((faq) => faq.question.trim().length >= 3 && faq.answer.trim().length >= 3);
+  const canSave = Boolean(form.slug && form.title && form.body) && !slugTaken && faqsValid;
 
   const create = () => {
     setError(null);
@@ -53,8 +57,21 @@ export const InfoPageCreateForm: React.FC<InfoPageCreateFormProps> = ({ onCreate
         heroMediaId: null,
         noindex: !form.allowSearchIndexing,
       });
-      if (r.ok) onCreated(form.slug);
-      else setError(r.error || 'Could not create the page.');
+      if (!r.ok) {
+        setError(r.error || 'Could not create the page.');
+        return;
+      }
+      for (const faq of faqs) {
+        const faqResult = await createFaqAction('INFO_PAGE', r.id, faq);
+        if (!faqResult.ok) {
+          // The page already exists at this point. Close the form so retrying
+          // cannot create a confusing slug conflict; its editor can finish any
+          // FAQ that failed to save.
+          onCreated(form.slug);
+          return;
+        }
+      }
+      onCreated(form.slug);
     });
   };
 
@@ -106,6 +123,8 @@ export const InfoPageCreateForm: React.FC<InfoPageCreateFormProps> = ({ onCreate
         <label htmlFor={`${fid}-desc`} className={lbl}>Meta Description</label>
         <textarea id={`${fid}-desc`} rows={2} value={form.metaDescription} onChange={(e) => setForm({ ...form, metaDescription: e.target.value })} className={inp} />
       </div>
+
+      <DraftInfoPageFaqFields faqs={faqs} onChange={setFaqs} />
 
       <div className="flex flex-wrap items-center gap-2">
         <label className="flex items-center gap-2 mr-auto text-xs text-stone-700">
