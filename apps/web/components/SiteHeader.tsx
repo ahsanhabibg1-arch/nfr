@@ -8,7 +8,6 @@ import { usePathname, useRouter } from 'next/navigation';
 import { ROUTES } from '../config/routes';
 import type { NavLink } from '../lib/cms/navTypes';
 import { ThemeSwitcher } from './ThemeSwitcher';
-import { BullThemeControl } from './BullThemeControl';
 import { AccountMenu } from './account/AccountMenu';
 
 interface SiteHeaderProps {
@@ -118,10 +117,9 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
             })}
           </nav>
 
-          {/* Zone 3: Actions (animated desktop search + mobile toggle) */}
+          {/* Zone 3: Actions (theme, desktop search + mobile toggle) */}
           {/* The row may yield space to the navigation, while each visible
-              control keeps an honest layout slot of its own. In particular,
-              the search form must not collapse underneath the bull. */}
+              control keeps an honest layout slot of its own. */}
           <div className="flex items-center gap-2 min-w-0">
             {/* Animated expandable search (desktop/tablet-wide). Submits to the existing
                 /search/ route; ⌘K global modal (PublicChrome) still works for power users. */}
@@ -148,9 +146,8 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
               className="hidden xl:flex items-center shrink-0"
             >
               <div
-                /* `min-w-[118px]`: the actions row may give ground, but not to
-                   the point where the field is a 40px stub with no visible
-                   placeholder — which is what adding the bull to this row did. */
+                /* Keep the field wide enough to show its placeholder beside
+                   the theme and account controls. */
                 className={`relative flex items-center min-w-[118px] rounded-sm border transition-[width,background-color,border-color] duration-200 ease-out motion-reduce:transition-none ${
                   searchFocused
                     ? 'w-48 2xl:w-64 bg-white/10 border-[#D4A757]'
@@ -201,25 +198,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
               </div>
             </form>
 
-            {/*
-              THE LIVING NAVBAR (TH-02).
-
-              `self-stretch` is what makes this work: the actions row is
-              `items-center`, so a `h-full` child would measure against the
-              row's content height and leave the animal floating mid-bar.
-              Stretching it to the masthead's own height puts the grass on the
-              bar's bottom edge — which is the ground — and lets the tail hang
-              past it into the page.
-
-              The sun/moon button that used to sit here is gone: two controls
-              for one setting in the same bar is one too many, and the bull is
-              the one the design is built around. System stays reachable from
-              the mobile drawer's Appearance section.
-            */}
-            <BullThemeControl className="hidden 2xl:flex self-stretch" />
-
-            {/* Phones get a recognisable, tappable bull of its own. */}
-            <BullThemeControl size="compact" className="2xl:hidden self-stretch" />
+            <ThemeSwitcher className="!h-9 !px-2 border border-white/15" />
 
             {/* Profile last, so it reads first from the right. */}
             <AccountMenu variant="desktop" />
@@ -314,13 +293,6 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
             </div>
 
             {/* Reader/Staff account menu (mobile) */}
-            {/* The drawer is where a phone reaches the switcher: the masthead
-                has no room for it below xl. */}
-            <div className="mt-6 pt-6 border-t border-white/10">
-              <div className="text-[10px] font-mono uppercase tracking-widest text-stone-500 mb-2">Appearance</div>
-              <ThemeSwitcher className="!px-3 !h-9 border border-white/15" />
-            </div>
-
             <AccountMenu variant="mobile" />
 
             {/* Spectator Hubs — quick internal links inside the mobile drawer */}

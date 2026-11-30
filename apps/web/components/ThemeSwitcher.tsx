@@ -10,15 +10,7 @@ const LABELS: Record<ThemePreference, string> = {
   system: 'System',
 };
 
-/**
- * TH-02 INTEGRATION POINT.
- *
- * The animated bull switcher replaces the BUTTON below and nothing else: it
- * reads `preference`/`resolved` and calls `setPreference`, exactly as this
- * does. Keeping the cycle, the accessible name and the persistence here means
- * TH-02 is a presentation change, not a behaviour change — and that the site
- * is never left without a working switcher while that work is in progress.
- */
+/** The public theme preference cycle. */
 const ORDER: ThemePreference[] = THEME_PREFERENCES;
 
 function nextPreference(current: ThemePreference): ThemePreference {
@@ -50,7 +42,7 @@ function Glyph({ theme }: { theme: ThemePreference }) {
 }
 
 /**
- * The public site's theme control — deliberately plain until TH-02.
+ * The public site's single-button theme control.
  *
  * One button that cycles Light → Dark → System. A cycle rather than a menu
  * because it has to sit in a masthead that is already tight at xl, and because
