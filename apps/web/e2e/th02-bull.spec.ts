@@ -60,7 +60,7 @@ test('the bull is keyboard operable and announces its state', async ({ page }) =
 });
 
 test('the navbar still fits, and the tail hangs past it without scrolling the page', async ({ page }) => {
-  for (const w of [1280, 1440, 1920]) {
+  for (const w of [1280, 1440, 1536, 1920]) {
     await page.setViewportSize({ width: w, height: 900 });
     await page.goto('/');
     await page.waitForTimeout(900);
@@ -70,11 +70,16 @@ test('the navbar still fits, and the tail hangs past it without scrolling the pa
       const btn = [...document.querySelectorAll('button.nfr-bull')]
         .find((el) => el.getBoundingClientRect().width > 10) as HTMLElement | undefined;
       const svg = btn?.querySelector('svg');
+      const searchRect = input?.getBoundingClientRect();
+      const bullRect = btn?.getBoundingClientRect();
       const header = document.querySelector('header')!;
       return {
         barOverflow: bar.scrollWidth > bar.clientWidth,
         pageOverflowX: document.documentElement.scrollWidth > document.documentElement.clientWidth,
         inputW: input ? Math.round(input.getBoundingClientRect().width) : 0,
+        searchBullOverlap: searchRect && bullRect
+          ? Math.max(0, Math.min(searchRect.right, bullRect.right) - Math.max(searchRect.left, bullRect.left))
+          : 0,
         tailBelowHeader: svg
           ? Math.round(svg.getBoundingClientRect().bottom - header.getBoundingClientRect().bottom)
           : 0,
@@ -83,6 +88,7 @@ test('the navbar still fits, and the tail hangs past it without scrolling the pa
     expect(m.barOverflow, `bar overflows at ${w}`).toBe(false);
     expect(m.pageOverflowX, `page scrolls sideways at ${w}`).toBe(false);
     expect(m.inputW, `search collapsed at ${w}`).toBeGreaterThan(90);
+    expect(m.searchBullOverlap, `bull overlaps search at ${w}`).toBe(0);
     expect(m.tailBelowHeader, `the tail must hang past the masthead at ${w}`).toBeGreaterThan(8);
   }
 });

@@ -78,7 +78,7 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
       {/* `data-nfr-fixed-surface`: the masthead is charcoal in BOTH themes — it
           is part of the identity, not a light surface waiting to be inverted. */}
       <header data-nfr-fixed-surface className="sticky top-0 z-40 w-full bg-[#0F1115]/95 backdrop-blur-md border-b border-white/10 transition-colors">
-        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-18 flex items-center justify-between gap-4">
+        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 h-18 flex items-center justify-between gap-4">
           {/* Zone 1: Brand Wordmark */}
           <Link
             href="/"
@@ -119,13 +119,9 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
           </nav>
 
           {/* Zone 3: Actions (animated desktop search + mobile toggle) */}
-          {/*
-            `min-w-0` instead of `shrink-0`: the search field made this zone
-            wide enough to push the bar past its own 1280px container, and at
-            ~1300px that spilled off-screen and produced a horizontal
-            scrollbar. Letting the zone give ground means a tight header
-            narrows the field rather than overflowing the page.
-          */}
+          {/* The row may yield space to the navigation, while each visible
+              control keeps an honest layout slot of its own. In particular,
+              the search form must not collapse underneath the bull. */}
           <div className="flex items-center gap-2 min-w-0">
             {/* Animated expandable search (desktop/tablet-wide). Submits to the existing
                 /search/ route; ⌘K global modal (PublicChrome) still works for power users. */}
@@ -147,7 +143,9 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
               ref={searchFormRef}
               role="search"
               onSubmit={submitSearch}
-              className="hidden xl:flex items-center min-w-0"
+              /* A shrinking wrapper with a non-shrinking field caused the
+                 painted search box to extend underneath the next flex item. */
+              className="hidden xl:flex items-center shrink-0"
             >
               <div
                 /* `min-w-[118px]`: the actions row may give ground, but not to
@@ -218,10 +216,10 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
               the one the design is built around. System stays reachable from
               the mobile drawer's Appearance section.
             */}
-            <BullThemeControl className="hidden lg:flex self-stretch" />
+            <BullThemeControl className="hidden 2xl:flex self-stretch" />
 
             {/* Phones get a recognisable, tappable bull of its own. */}
-            <BullThemeControl size="compact" className="lg:hidden self-stretch" />
+            <BullThemeControl size="compact" className="2xl:hidden self-stretch" />
 
             {/* Profile last, so it reads first from the right. */}
             <AccountMenu variant="desktop" />
