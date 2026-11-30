@@ -27,7 +27,7 @@ const ROOT = path.join(__dirname, '..');
 const read = (rel: string) => fs.readFileSync(path.join(ROOT, rel), 'utf8');
 
 const seo = await import('../lib/seo');
-const { LEGAL_PAGES, getLegalPage } = await import('../config/legalPages');
+const { LEGAL_PAGES, getLegalPage, isLegalPageIndexable } = await import('../config/legalPages');
 
 /* ── 1. SEO field ownership (Task A) ─────────────────────────────── */
 
@@ -502,7 +502,7 @@ describe('Stage 09 D-14 — the publisher identity already in the markup', () =>
 
 /* ── 4. Legal page indexing (Task D / D-13) ──────────────────────── */
 
-describe('Stage 09 Task D — unapproved legal pages are not indexable', () => {
+describe('Stage 09 Task D — approved indexability is separate from wording review', () => {
   it('all seven legal pages are still pending review', () => {
     expect(LEGAL_PAGES).toHaveLength(7);
     for (const p of LEGAL_PAGES) {
@@ -517,12 +517,12 @@ describe('Stage 09 Task D — unapproved legal pages are not indexable', () => {
     }
   });
 
-  it('a pending legal page renders noindex', async () => {
+  it('only explicitly authorized pages are indexable while review is pending', async () => {
     const { legalPageMetadata } = await import('../views/LegalPageView');
     for (const p of LEGAL_PAGES) {
       const meta = await legalPageMetadata(p.slug);
       const robots = meta.robots as { index?: boolean; follow?: boolean } | undefined;
-      expect(robots?.index, `${p.slug} must not be indexable while pending`).toBe(false);
+      expect(robots?.index, p.slug).toBe(isLegalPageIndexable(p));
     }
   });
 
@@ -668,14 +668,15 @@ describe.runIf(available)('Stage 09 Task D — the sitemap contains only indexab
     }
   });
 
-  it('contains no unapproved legal page', () => {
+  it('lists only legal pages whose explicit policy allows indexing', () => {
     /**
-     * All seven are `pending-owner-review` and render `noindex`. A noindexed
-     * page in a sitemap is a contradictory instruction to a crawler.
+     * The owner explicitly allowed the two trust pages to be indexed while
+     * keeping their wording review pending; other policy/legal pages remain
+     * excluded until separately approved.
      */
     for (const p of LEGAL_PAGES) {
       const hit = entries.filter((e) => e.url.endsWith(p.path));
-      expect(hit, `${p.slug} is noindex and must not be in the sitemap`).toEqual([]);
+      expect(hit.length, p.slug).toBe(isLegalPageIndexable(p) ? 1 : 0);
     }
   });
 

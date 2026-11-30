@@ -343,7 +343,7 @@ describe('Task 2 — Preview URL mapping', () => {
     expect(src).toContain("/rodeo-events/${hub.slug}/");
     expect(src).toContain("/rodeo-events/${ed.event.slug}/${ed.editionSlug}/");
     expect(src).toContain("/disciplines/${d.slug}/");
-    expect(src).toContain("/categories/${cat.slug}/");
+    expect(src).toContain('categoryArchiveUrl(cat.slug)');
   });
 
   it('preserves existing homepage preview', () => {

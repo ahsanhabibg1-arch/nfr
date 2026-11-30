@@ -2,7 +2,7 @@ import { describe, it, expect, afterAll } from 'vitest';
 import fs from 'node:fs';
 import path from 'node:path';
 import { PrismaClient, WorkflowStatus } from '@prisma/client';
-import { LEGAL_PAGES, getIndexableLegalPages, getLegalPage } from '../config/legalPages';
+import { LEGAL_PAGES, getIndexableLegalPages, getLegalPage, isLegalPageIndexable } from '../config/legalPages';
 import { QUICK_ACCESS_LINKS } from '../config/quickAccess';
 import { PRIMARY_SECTIONS } from '../config/routes';
 
@@ -79,12 +79,10 @@ describe('legal / policy pages', () => {
     }
   });
 
-  it('pages awaiting review are excluded from the sitemap and list what the owner must confirm', () => {
+  it('pending pages follow their explicit indexability decision and list what the owner must confirm', () => {
     for (const p of LEGAL_PAGES) {
-      if (p.review !== 'approved') {
-        expect(getIndexableLegalPages()).not.toContain(p);
-        expect(p.ownerInputs.length).toBeGreaterThan(0);
-      }
+      expect(getIndexableLegalPages().includes(p), p.slug).toBe(isLegalPageIndexable(p));
+      expect(p.ownerInputs.length, p.slug).toBeGreaterThan(0);
     }
   });
 

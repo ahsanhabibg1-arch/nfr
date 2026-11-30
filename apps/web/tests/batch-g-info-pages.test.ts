@@ -175,7 +175,7 @@ describe('Phase G — legalPageMetadata extensible SEO', () => {
   });
 
   it('sets noindex correctly for CMS-only pages without DB', () => {
-    expect(src).toContain('!live && (!config || config.review');
+    expect(src).toContain('seo?.noindex === true || (!live && (!config || !isLegalPageIndexable(config)))');
   });
 
   it('uses buildMetadata for generation', () => {
