@@ -46,7 +46,7 @@ const DAY_ACTS = [
 
 const rand = (min: number, max: number) => min + Math.random() * (max - min);
 
-export const BullThemeControl: React.FC<{ size?: 'full' | 'compact'; className?: string }> = ({
+export const BullThemeControl: React.FC<{ size?: 'full' | 'medium' | 'compact'; className?: string }> = ({
   size = 'full',
   className = '',
 }) => {
@@ -54,11 +54,9 @@ export const BullThemeControl: React.FC<{ size?: 'full' | 'compact'; className?:
   /**
    * Gradient ids must be unique PER INSTANCE.
    *
-   * Two of these render at once — one for desktop, one for phones, each hidden
-   * at the other's widths — and SVG ids are document-global. With both using
-   * `nfr-hide`, every `url(#nfr-hide)` resolved to the FIRST match, which
-   * belongs to the `display:none` copy; the visible one then painted with no
-   * fill at all. That is why the bull lost its colour below 1024px.
+   * SVG ids are document-global. A unique suffix keeps gradients safe if this
+   * control is ever rendered more than once on a page, including previews or
+   * future responsive variants.
    */
   const uid = useId().replace(/[^a-zA-Z0-9]/g, '');
   const rootRef = useRef<HTMLButtonElement>(null);
@@ -154,7 +152,11 @@ export const BullThemeControl: React.FC<{ size?: 'full' | 'compact'; className?:
    * the bar at a fraction of its size. `h-18` is the masthead's own height,
    * so the ground line lands exactly on its bottom edge.
    */
-  const wrapper = size === 'compact' ? 'h-18 w-[66px]' : 'h-18 w-[92px] 2xl:w-[112px]';
+  const wrapper = size === 'compact'
+    ? 'h-18 w-[66px]'
+    : size === 'medium'
+      ? 'h-18 w-[96px]'
+      : 'h-18 w-[92px] 2xl:w-[112px]';
 
   return (
     <button

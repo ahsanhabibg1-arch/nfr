@@ -77,11 +77,11 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
       {/* `data-nfr-fixed-surface`: the masthead is charcoal in BOTH themes — it
           is part of the identity, not a light surface waiting to be inverted. */}
       <header data-nfr-fixed-surface className="sticky top-0 z-40 w-full bg-[#0F1115]/95 backdrop-blur-md border-b border-white/10 transition-colors">
-        <div className="max-w-[1600px] mx-auto px-4 sm:px-6 lg:px-8 h-18 flex items-center justify-between gap-4">
+        <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8 h-18 flex items-center justify-between gap-4 xl:-translate-x-4">
           {/* Zone 1: Brand Wordmark */}
           <Link
             href="/"
-            className="max-w-[52%] shrink-0 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A757] rounded-sm py-1 xl:max-w-48"
+            className="max-w-[52%] shrink-0 group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A757] rounded-sm py-1 xl:max-w-44"
           >
             <span className="font-serif text-2xl sm:text-3xl font-extrabold tracking-tight text-white uppercase group-hover:text-[#D4A757] transition-colors">
               <SiteLogo branding={branding} wordmarkLead="NFR" wordmarkAccent="Guide" />
@@ -150,8 +150,8 @@ export const SiteHeader: React.FC<SiteHeaderProps> = ({ branding, onOpenSearch, 
                    the theme and account controls. */
                 className={`relative flex items-center min-w-[118px] rounded-sm border transition-[width,background-color,border-color] duration-200 ease-out motion-reduce:transition-none ${
                   searchFocused
-                    ? 'w-48 2xl:w-64 bg-white/10 border-[#D4A757]'
-                    : 'w-36 2xl:w-52 bg-white/5 border-white/15 hover:border-white/30'
+                    ? 'w-36 bg-white/10 border-[#D4A757]'
+                    : 'w-36 bg-white/5 border-white/15 hover:border-white/30'
                 }`}
               >
                 <button

@@ -24,7 +24,7 @@ export function SubcategoryArchiveView({ sub }: { sub: PublicSubcategory }) {
 
   return (
     <>
-      /* Cinematic band — see `SectionLandingHero`. */
+      {/* Cinematic band — see `SectionLandingHero`. */}
       <header data-nfr-fixed-surface className="relative bg-[#0F1115] text-white overflow-hidden">
         {/*
           THE HERO PHOTOGRAPH, WHICH THIS PAGE NEVER DREW.
