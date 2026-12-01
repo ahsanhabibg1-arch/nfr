@@ -35,7 +35,7 @@ describe('robots.txt site-wide block detection', () => {
   });
 
   it('does not fire on the real, permissive policy', () => {
-    const real = 'User-Agent: *\nAllow: /\nDisallow: /admin/\n\nHost: https://nfrguide.com\nSitemap: https://nfrguide.com/sitemap.xml\n';
+    const real = 'User-Agent: *\nAllow: /\nDisallow: /admin/\n\nSitemap: https://nfrguide.com/sitemap.xml\n';
     expect(blocksEntireSite(real)).toBe(false);
   });
 

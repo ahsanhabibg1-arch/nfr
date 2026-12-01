@@ -2,6 +2,7 @@ import { describe, it, expect } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { PrismaClient } from '@prisma/client';
+import { IMAGE_SIZES } from '../lib/media/imageMeta';
 
 /**
  * Discipline Classification — management audit and single-source-of-truth
@@ -200,7 +201,6 @@ describe('the public Competition filter', () => {
       renderToStaticMarkup(
         React.createElement(CompetitionSection, {
           disciplines: disciplines as never,
-          onSelectDiscipline: () => {},
         }),
       ),
     );
@@ -227,6 +227,21 @@ describe('the public Competition filter', () => {
     const html = await render([{ id: 'a', slug: 'a', name: 'A', category: null }]);
     expect(html).toContain('All 1 Events');
     expect(html).toContain(`${DISCIPLINE_CLASSIFICATION_PLURAL[DEFAULT_DISCIPLINE_CLASSIFICATION]} (1)`);
+  });
+
+  it('delivers discipline cards from responsive WebP candidates with intrinsic dimensions', async () => {
+    const html = await render([{
+      id: 'a', slug: 'bull-riding', name: 'Bull Riding', category: 'Roughstock',
+      image: '/api/media/2026/12/a.jpg', imageAlt: 'Bull rider leaving the chute',
+      imageSrcSet: '/api/media/2026/12/a__thumb.webp 320w, /api/media/2026/12/a__md.webp 768w',
+      imageWidth: 2400, imageHeight: 1350,
+    }]);
+    expect(html).toMatch(/srcset="\/api\/media\/2026\/12\/a__thumb\.webp 320w, \/api\/media\/2026\/12\/a__md\.webp 768w"/i);
+    expect(html).toContain(`sizes="${IMAGE_SIZES.card}"`);
+    expect(html).toContain('width="2400"');
+    expect(html).toContain('height="1350"');
+    expect(html).toContain('loading="lazy"');
+    expect(html).toContain('alt="Bull rider leaving the chute"');
   });
 });
 

@@ -74,12 +74,24 @@ export const RelatedArticles: React.FC<RelatedArticlesProps> = ({
 
             <div className="px-4 py-2.5 bg-stone-50 border-t border-stone-100 flex items-center justify-between text-[11px] font-sans text-stone-500">
               <span>{art.author.name}</span>
-              <Link
-                href={articleUrl(art)}
+              {/*
+              SPEED-03 (BUG-01 follow-up) — the duplicate "Read" affordance is now a
+              NON-INTERACTIVE indicator, not an anchor hidden from assistive tech.
+
+              SPEED-02 kept this as a hidden, unfocusable anchor to collapse the
+              card's two tab stops into one. That removed the duplicate but left a real
+              anchor in the DOM that no assistive technology could reach — a focusable,
+              announceable element deliberately silenced. A `<span>` is the honest
+              version: the chevron is decoration, and the headline link above is the
+              card's single accessible, keyboard-operable, canonical route to the
+              article. Appearance and hover animation are unchanged.
+              */}
+              <span
+                aria-hidden="true"
                 className="text-[#8B5E3C] font-semibold group-hover:translate-x-1 transition-transform inline-flex items-center gap-1"
               >
                 Read &rarr;
-              </Link>
+              </span>
             </div>
           </article>
         ))}

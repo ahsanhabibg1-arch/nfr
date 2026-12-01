@@ -22,6 +22,10 @@ export interface Branding {
   maxHeight: number;
   /** True when nothing valid was configured and the wordmark should render. */
   usesFallback: boolean;
+  /** Intrinsic metadata and stored variants when the logo is DAM-managed. */
+  width?: number;
+  height?: number;
+  srcSet?: string;
 }
 
 /** Shape of the stored `identity` config, duplicated structurally to stay pure. */

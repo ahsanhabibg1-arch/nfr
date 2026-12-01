@@ -3,6 +3,7 @@ import Link from 'next/link';
 import { Article } from '../../types';
 import { ROUTES, articleUrl } from '../../config/routes';
 import { IMAGE_SIZES } from '../../lib/media/imageMeta';
+import { mergeResponsive } from '../../lib/media/staticVariants';
 
 /**
  * STAGE 08 TASK H - accessibility and crawlability correction.
@@ -76,6 +77,18 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
   const imageAlt = usingOverride
     ? (heroImageAlt?.trim() || leadArticle.title)
     : (leadArticle.heroImageAlt ?? leadArticle.imageAltText ?? leadArticle.title);
+
+  /*
+    SPEED-01 — DAM candidates first, generated static variants second, and the
+    intrinsic size from whichever answered. A pure manifest lookup, so this is
+    free on the server-rendered path that has to stay fast.
+  */
+  const hero = mergeResponsive(imageSrc, usingOverride ? undefined : {
+    srcSet: leadArticle.heroImageSrcSet,
+    width: leadArticle.heroImageWidth,
+    height: leadArticle.heroImageHeight,
+  });
+
   return (
     <section className="relative w-full bg-[#0F1115] text-white pt-4 pb-14 border-b border-white/10 overflow-hidden">
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8">
@@ -101,15 +114,27 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
               /* MED-01C — the homepage LCP image: eager + high fetch priority,
                  and the stored derivatives advertised when this is the lead
                  article's own hero. A Builder-supplied `heroImageUrl` override
-                 is an arbitrary URL with no DAM record, so it gets no srcSet. */
+                 is an arbitrary URL with no DAM record, so it gets no DAM
+                 srcSet.
+
+                 SPEED-01 — but "no DAM record" described EVERY image on this
+                 site, override or not: the lead article's hero is one of the
+                 four static `/assets/images/*.jpg` files, so `heroImageSrcSet`
+                 was empty and this element — the reported LCP element — shipped
+                 a ~1 MB JPEG at every viewport. `heroStatic` supplies the
+                 generated WebP ladder for exactly those paths, and applies to
+                 an override too, since an operator picks from the same images.
+                 A DAM srcSet still wins where one exists. */
               <img
                 src={imageSrc}
-                srcSet={usingOverride ? undefined : leadArticle.heroImageSrcSet}
-                sizes={!usingOverride && leadArticle.heroImageSrcSet ? IMAGE_SIZES.lead : undefined}
+                srcSet={hero.srcSet}
+                sizes={hero.srcSet ? IMAGE_SIZES.heroStage : undefined}
+                width={hero.width}
+                height={hero.height}
                 alt={imageAlt}
                 loading="eager"
                 fetchPriority="high"
-                decoding="sync"
+                decoding="async"
                 referrerPolicy="no-referrer"
                 className="w-full h-full object-cover object-right md:object-center brightness-90 transform scale-100 hover:scale-[1.01] transition-transform duration-700 ease-out"
               />
@@ -183,7 +208,15 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
         {/* Secondary Editorial Stories Row */}
         {secondaryStories.length > 0 && (
         <div className="mt-6 grid grid-cols-1 md:grid-cols-2 gap-6">
-          {secondaryStories.map((story) => (
+          {secondaryStories.map((story) => {
+            /* DAM candidates if the asset has any, generated static variants
+               otherwise — see `mergeResponsive`. */
+            const thumb = mergeResponsive(story.heroImage, {
+              srcSet: story.heroImageSrcSet,
+              width: story.heroImageWidth,
+              height: story.heroImageHeight,
+            });
+            return (
             <article key={story.id} className="group">
               {/* ONE anchor wrapping the whole card. The card remains clickable
                   exactly where it was clickable before, and is now also
@@ -200,11 +233,19 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
                 {story.heroImage?.trim() ? (
                   /* MED-01B/C — a 144×112 thumbnail: editorial ALT, the smallest
                      stored derivative, lazy. It used to download the full-size
-                     original for a card this size. */
+                     original for a card this size.
+
+                     SPEED-01 — and on this site it still did, because these
+                     articles' heroes are static files with no stored
+                     derivatives. Two of these cards sit on the homepage, so
+                     that was ~2 MB of JPEG fetched for two 144px boxes.
+                     `mergeResponsive` lets the 320w WebP serve them. */
                   <img
                     src={story.heroImage}
-                    srcSet={story.heroImageSrcSet}
-                    sizes={story.heroImageSrcSet ? IMAGE_SIZES.heroSecondary : undefined}
+                    srcSet={thumb.srcSet}
+                    sizes={thumb.srcSet ? IMAGE_SIZES.heroSecondary : undefined}
+                    width={thumb.width}
+                    height={thumb.height}
                     alt={story.heroImageAlt ?? story.imageAltText ?? story.title}
                     loading="lazy"
                     decoding="async"
@@ -247,7 +288,8 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
               </div>
               </Link>
             </article>
-          ))}
+            );
+          })}
         </div>
         )}
       </div>

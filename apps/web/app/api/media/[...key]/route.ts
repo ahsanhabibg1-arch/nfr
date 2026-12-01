@@ -44,7 +44,10 @@ export async function GET(_req: NextRequest, ctx: { params: Promise<{ key: strin
   return new NextResponse(new Uint8Array(body), {
     headers: {
       'Content-Type': contentType,
-      'Cache-Control': isPublic ? 'public, max-age=300, s-maxage=31536000, immutable' : 'private, no-store',
+      // Keys are content-addressed by an immutable asset UUID + variant name;
+      // edits create new objects instead of replacing these bytes. Cache the
+      // public representation in browsers and shared caches for one year.
+      'Cache-Control': isPublic ? 'public, max-age=31536000, s-maxage=31536000, immutable' : 'private, no-store',
       'X-Content-Type-Options': 'nosniff',
     },
   });

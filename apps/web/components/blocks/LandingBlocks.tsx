@@ -8,6 +8,7 @@ import { ImageWithCredit } from '@/components/ImageWithCredit';
 import type { BlockProps } from './blockProps';
 import { slotStr } from './blockProps';
 import type { Article, Discipline } from '@/types';
+import { IMAGE_SIZES } from '@/lib/media/imageMeta';
 
 interface LandingData {
   featuredStory?: Article | null;
@@ -18,6 +19,9 @@ interface LandingData {
   totalArticleCount?: number;
   sectionHeroImage?: string | null;
   sectionHeroImageAlt?: string | null;
+  sectionHeroImageSrcSet?: string;
+  sectionHeroImageWidth?: number;
+  sectionHeroImageHeight?: number;
   /** Active subcategories of this section, for the hero's navigation row. */
   subcategories?: { id: string; slug: string; name: string; articleCount: number }[];
 }
@@ -60,6 +64,9 @@ export function LandingHeroBlock({ slot, data }: BlockProps) {
       */
       backgroundImageUrl={p('heroImageUrl') || d.sectionHeroImage || ''}
       backgroundImageAlt={p('heroImageUrl') ? undefined : (d.sectionHeroImageAlt || undefined)}
+      backgroundImageSrcSet={p('heroImageUrl') ? undefined : d.sectionHeroImageSrcSet}
+      backgroundImageWidth={p('heroImageUrl') ? undefined : d.sectionHeroImageWidth}
+      backgroundImageHeight={p('heroImageUrl') ? undefined : d.sectionHeroImageHeight}
       breadcrumbs={[{ label: meta.name }]}
       statPills={pillsSlotVisible ? [
         { label: 'Published articles', value: String(d.totalArticleCount ?? 0) },
@@ -90,8 +97,12 @@ export function LandingFeaturedBlock({ slot, data }: BlockProps) {
           <Link href={articleUrl(featuredStory)}>
             <ImageWithCredit
               src={featuredStory.heroImage}
-              alt={featuredStory.title}
+              alt={featuredStory.heroImageAlt ?? featuredStory.imageAltText ?? featuredStory.title}
               credit={featuredStory.imageCredit}
+              srcSet={featuredStory.heroImageSrcSet}
+              sizes={IMAGE_SIZES.card}
+              width={featuredStory.heroImageWidth}
+              height={featuredStory.heroImageHeight}
               aspectRatioClass="aspect-[16/9]"
             />
           </Link>

@@ -1,15 +1,34 @@
 'use client';
 
 import React, { useState, useMemo, useRef, useLayoutEffect } from 'react';
+import Link from 'next/link';
 import { Article } from '../../types';
 import { SectionHeading } from '../SectionHeading';
 import { ImageWithCredit } from '../ImageWithCredit';
+import { IMAGE_SIZES } from '../../lib/media/imageMeta';
 import { type SectionCopy, copyOr } from './sectionCopy';
-import { ROUTES } from '../../config/routes';
+import { ROUTES, articleUrl } from '../../config/routes';
 
 interface LatestCoverageProps {
   articles: Article[];
-  onSelectArticle: (article: Article) => void;
+  /**
+   * SPEED-02 (BUG-01) — `onSelectArticle` is GONE, and that is the fix.
+   *
+   * Both cards were `<article role="link" tabIndex={0} onClick=...>`, and the
+   * callback the one caller supplied was `router.push(articleUrl(a))` — plain
+   * navigation to a canonical URL, re-implemented in JavaScript. PageSpeed
+   * reported it as an ARIA violation (`role="link"` is not allowed on
+   * `<article>`, whose implicit role is `article`) and the accessibility tree
+   * showed an article that claimed to be a link, which is what cost the
+   * Agentic Browsing point.
+   *
+   * It also meant no `href`: not crawlable, no middle-click, no
+   * open-in-new-tab, no status-bar preview, and Space/Enter only worked
+   * because of a hand-written key handler.
+   *
+   * The card now contains one real `<Link>`, so the browser supplies every one
+   * of those behaviours natively and the callback has nothing left to do.
+   */
   /** Page Builder copy overrides. */
   copy?: SectionCopy;
   /** DOM id — must be unique when the block is used more than once. */
@@ -182,7 +201,6 @@ function useFittedClamp(
 
 export const LatestCoverage: React.FC<LatestCoverageProps> = ({
   articles,
-  onSelectArticle,
   copy = {},
   anchorId = 'latest-coverage',
 }) => {
@@ -269,19 +287,30 @@ export const LatestCoverage: React.FC<LatestCoverageProps> = ({
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start lg:items-stretch">
           {/* Featured Editorial Card (Col 1-7) */}
           {featuredStory && (
-            <article
-              onClick={() => onSelectArticle(featuredStory)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.preventDefault();
-                  onSelectArticle(featuredStory);
-                }
-              }}
-              tabIndex={0}
-              role="link"
-              aria-label={featuredStory.title}
-              className="lg:col-span-7 lg:h-full flex flex-col bg-white p-6 sm:p-8 border border-stone-300 rounded-sm shadow-sm hover:shadow-md transition-shadow cursor-pointer group focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5E3C] focus-visible:ring-offset-2"
-            >
+            /*
+              SPEED-02 (BUG-01) — `<article>` keeps the ARTICLE semantics, and
+              ONE `<Link>` inside it does the navigating.
+
+              The element no longer carries `role="link"`, `tabIndex` or a key
+              handler: `<article role="link">` is the invalid combination both
+              PageSpeed reports flagged, and the accessibility tree it produced
+              is what failed Agentic Browsing. The anchor is the only focusable
+              thing in the card, so there is exactly one tab stop — the same
+              count as before — and it is a real link, so Enter works natively
+              and Ctrl/middle-click open a new tab.
+
+              `group` moves to the <article> so every existing `group-hover:`
+              rule inside still fires, and the visual classes move to the
+              anchor so the card looks and hovers identically. `aria-label`
+              moves with it, which keeps the accessible name exactly the
+              headline rather than the card's whole text content.
+            */
+            <article className="lg:col-span-7 lg:h-full group">
+              <Link
+                href={articleUrl(featuredStory)}
+                aria-label={featuredStory.title}
+                className="h-full flex flex-col bg-white p-6 sm:p-8 border border-stone-300 rounded-sm shadow-sm hover:shadow-md transition-shadow cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5E3C] focus-visible:ring-offset-2"
+              >
               {/*
                 THE PHOTOGRAPH IS SHOWN WHOLE. It no longer absorbs height.
 
@@ -307,10 +336,25 @@ export const LatestCoverage: React.FC<LatestCoverageProps> = ({
                 overflow at 360, 390, 768 and 1024px.
               */}
               <div className="mb-4 overflow-hidden rounded-sm w-full shrink-0">
+                {/*
+                  SPEED-01 — this slot was requesting the full-resolution
+                  original: the mapper already carried `heroImageSrcSet` and the
+                  asset's intrinsic size, and this call site dropped both. With
+                  the candidates advertised the browser takes the `md` WebP for
+                  a half-row box instead of a multi-megabyte JPEG, and the
+                  intrinsic `width`/`height` give it the ratio up front.
+
+                  ALT text comes from the resolved chain, not the headline —
+                  `lib/media/imageMeta.ts` owns that rule.
+                */}
                 <ImageWithCredit
                   src={featuredStory.heroImage}
-                  alt={featuredStory.title}
+                  alt={featuredStory.heroImageAlt ?? featuredStory.imageAltText ?? featuredStory.title}
                   credit={featuredStory.imageCredit}
+                  srcSet={featuredStory.heroImageSrcSet}
+                  sizes={IMAGE_SIZES.feature}
+                  width={featuredStory.heroImageWidth}
+                  height={featuredStory.heroImageHeight}
                   aspectRatioClass="aspect-[16/9]"
                 />
               </div>
@@ -395,26 +439,20 @@ export const LatestCoverage: React.FC<LatestCoverageProps> = ({
                   Read Full Story &rarr;
                 </span>
               </div>
+              </Link>
             </article>
           )}
 
           {/* Standard Article Cards (Col 8-12) */}
           <div className="lg:col-span-5 flex flex-col gap-5">
             {standardStories.map((story) => (
-              <article
-                key={story.id}
-                onClick={() => onSelectArticle(story)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' || e.key === ' ') {
-                    e.preventDefault();
-                    onSelectArticle(story);
-                  }
-                }}
-                tabIndex={0}
-                role="link"
-                aria-label={story.title}
-                className="bg-white p-5 border border-stone-300 rounded-sm hover:border-[#8B5E3C] transition-colors cursor-pointer group flex flex-col sm:flex-row lg:flex-col gap-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5E3C] focus-visible:ring-offset-2"
-              >
+              /* Same correction as the featured card above. */
+              <article key={story.id} className="group">
+                <Link
+                  href={articleUrl(story)}
+                  aria-label={story.title}
+                  className="bg-white p-5 border border-stone-300 rounded-sm hover:border-[#8B5E3C] transition-colors cursor-pointer flex flex-col sm:flex-row lg:flex-col gap-4 focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5E3C] focus-visible:ring-offset-2"
+                >
                 <div className="flex-1">
                   <div className="flex items-center gap-2 text-[11px] font-sans text-ink-muted mb-1.5">
                     <span className="font-semibold text-[#8B5E3C] uppercase tracking-wider">
@@ -441,6 +479,7 @@ export const LatestCoverage: React.FC<LatestCoverageProps> = ({
                     Read &rarr;
                   </span>
                 </div>
+                </Link>
               </article>
             ))}
 

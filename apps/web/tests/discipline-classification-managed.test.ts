@@ -374,7 +374,6 @@ describe('the public Competition filter is dynamic', () => {
       renderToStaticMarkup(
         React.createElement(CompetitionSection, {
           disciplines: disciplines as never,
-          onSelectDiscipline: () => {},
         }),
       ),
     );

@@ -3,11 +3,16 @@ import { getPublishedSections, getDraftSections } from './pageLayoutService';
 import { getKnownSectionTypes, getPageFamily, type SectionSlot } from './sectionRegistry';
 import { selectRenderableSlots } from './slotSelection';
 import type { DirectoryListingData } from '@/components/blocks/DirectoryBlocks';
+import { resolveResponsiveImage } from '../media/responsiveUrls';
 
 export interface DirectorySlotData {
   heroTitle?: string;
   heroDescription?: string;
   heroImageUrl?: string;
+  /** SPEED-01 — stored variants and intrinsic size of `heroImageUrl`, when it is a Media Library asset. */
+  heroImageSrcSet?: string;
+  heroImageWidth?: number;
+  heroImageHeight?: number;
   ctaText?: string;
   ctaUrl?: string;
   [key: string]: unknown;
@@ -84,6 +89,17 @@ export async function resolveDirectorySlots(
     if (t === 'directory-hero') {
       const title = str(slot.props, 'title').trim();
       const description = str(slot.props, 'description').trim();
+      const heroImageUrl = str(slot.props, 'heroImageUrl');
+      /*
+        SPEED-01 — the operator picks this image in the Media Library, so the
+        layout JSON holds only its URL. Resolving it here (one cached lookup on
+        a unique key, and none at all when the field is empty or external) is
+        what lets the hub hero ship a WebP variant instead of the original,
+        without the block itself touching the database.
+      */
+      const heroResponsive = heroImageUrl
+        ? await resolveResponsiveImage(heroImageUrl)
+        : {};
       out.push({
         slot,
         data: {
@@ -92,7 +108,10 @@ export async function resolveDirectorySlots(
           // keeps the exact text it had before Stage 07.
           heroTitle: title || listing?.defaultHeroTitle || '',
           heroDescription: description || listing?.defaultHeroDescription || '',
-          heroImageUrl: str(slot.props, 'heroImageUrl'),
+          heroImageUrl,
+          heroImageSrcSet: heroResponsive.srcSet,
+          heroImageWidth: heroResponsive.width,
+          heroImageHeight: heroResponsive.height,
         },
       });
     } else if (t === 'directory-grid') {

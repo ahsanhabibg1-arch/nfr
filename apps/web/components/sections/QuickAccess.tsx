@@ -80,14 +80,31 @@ export const QuickAccess: React.FC<QuickAccessProps> = ({
               );
             }
 
+            /*
+              SPEED-02 (BUG-01, same family) — a `<button>`, not a clickable
+              `<div>`.
+
+              This branch handles a card whose target is a SECTION on the
+              current page, so it scrolls rather than navigates: an anchor would
+              be the wrong element and a `href="#id"` would change the URL. But
+              a bare `<div onClick>` had no role, no tab stop and no key
+              handling, so it was unreachable by keyboard and appeared in the
+              accessibility tree as inert text — the same defect the article
+              cards had, in the branch that cannot be an anchor.
+
+              `type="button"` matters: these cards sit inside no form today, but
+              a button without it defaults to `submit`. `text-left` keeps the
+              card's typography, since a button centres its content by default.
+            */
             return (
-              <div
+              <button
                 key={item.id}
+                type="button"
                 onClick={() => onNavigateSection && onNavigateSection(item.targetSectionId)}
-                className="group cursor-pointer p-5 bg-[#0F1115] hover:bg-black/60 border border-white/10 hover:border-[#D4A757]/60 rounded-sm transition-all duration-200 flex flex-col justify-between"
+                className="group cursor-pointer text-left p-5 bg-[#0F1115] hover:bg-black/60 border border-white/10 hover:border-[#D4A757]/60 rounded-sm transition-all duration-200 flex flex-col justify-between"
               >
                 {cardContent}
-              </div>
+              </button>
             );
           })}
         </div>

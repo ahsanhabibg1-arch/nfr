@@ -524,7 +524,6 @@ describe('Issue 03 §4 — the two classifications are deliberately fixed', () =
           { id: 'a', slug: 'bull-riding', name: 'Bull Riding', category: 'Roughstock' },
           { id: 'b', slug: 'barrel-racing', name: 'Barrel Racing', category: 'Timed Event' },
         ] as never,
-        onSelectDiscipline: () => {},
       }),
     );
 

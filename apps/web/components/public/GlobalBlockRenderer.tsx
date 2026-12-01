@@ -1,4 +1,5 @@
 import React from 'react';
+import { staticResponsiveSource } from '@/lib/media/staticVariants';
 
 export interface PublicGlobalBlock {
   id: string;
@@ -51,7 +52,16 @@ export const GlobalBlockRenderer: React.FC<Props> = ({ blocks }) => {
                   {b.mediaUrl && (
                     /* eslint-disable-next-line @next/next/no-img-element */
                     <div className="w-full md:w-1/3 aspect-[16/9] rounded-lg overflow-hidden">
-                      <img src={b.mediaUrl} alt={b.mediaAlt ?? ''} className="w-full h-full object-cover" />
+                      {/* SPEED-01 — a global featured-story plate is always below the fold. */}
+                      <img
+                        src={b.mediaUrl}
+                        srcSet={staticResponsiveSource(b.mediaUrl).srcSet}
+                        sizes="(min-width: 768px) 33vw, 100vw"
+                        alt={b.mediaAlt ?? ''}
+                        loading="lazy"
+                        decoding="async"
+                        className="w-full h-full object-cover"
+                      />
                     </div>
                   )}
                   <div className="flex-1 text-center md:text-left">

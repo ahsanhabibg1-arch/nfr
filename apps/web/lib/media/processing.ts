@@ -1,5 +1,6 @@
 import 'server-only';
 import sharp from 'sharp';
+import { VARIANTS, WEBP_QUALITY, type VariantName } from './variantSpec';
 
 /**
  * Image-processing pipeline (Batch 05 §6). Built on sharp/libvips.
@@ -12,7 +13,7 @@ import sharp from 'sharp';
  * than silently skipping validation.
  */
 export interface DerivativeOutput {
-  name: 'thumb' | 'md' | 'lg';
+  name: VariantName;
   ext: 'webp';
   buffer: Buffer;
   width: number;
@@ -25,13 +26,11 @@ export interface ProcessResult {
   derivatives: DerivativeOutput[];
 }
 
-const VARIANTS: { name: 'thumb' | 'md' | 'lg'; w: number }[] = [
-  { name: 'thumb', w: 320 },
-  { name: 'md', w: 768 },
-  { name: 'lg', w: 1600 },
-];
-
-const QUALITY = Math.min(100, Math.max(40, Number(process.env.MEDIA_WEBP_QUALITY || 72)));
+/*
+  The ladder and the quality setting now live in `./variantSpec` so the
+  static-asset generator uses the identical values — see that module.
+*/
+const QUALITY = WEBP_QUALITY;
 
 export async function readDimensions(buf: Buffer): Promise<{ width: number; height: number }> {
   const m = await sharp(buf).metadata();

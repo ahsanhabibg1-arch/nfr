@@ -2,6 +2,7 @@ import 'server-only';
 import { cache } from 'react';
 import { getPublished, type SiteIdentityConfig } from './siteConfigService';
 import { selectLogo, selectPrimaryLogo, type Branding, type BrandingTheme } from './brandingShared';
+import { resolveResponsiveImage } from '../media/responsiveUrls';
 
 /**
  * Site Identity & Branding resolver — the SERVER half (Stage 06-R, R-06).
@@ -41,7 +42,29 @@ export const getPublishedIdentity = cache(async (): Promise<SiteIdentityConfig> 
  * between them is cream.
  */
 export async function resolveBranding(theme: BrandingTheme = 'light'): Promise<Branding> {
-  return selectLogo(await getPublishedIdentity(), theme);
+  const branding = selectLogo(await getPublishedIdentity(), theme);
+  if (!branding.logoUrl) return branding;
+
+  /**
+   * SPEED-01 — the configured logo is a URL string, not a relation, so the
+   * stored WebP variants and intrinsic dimensions are resolved through the one
+   * shared URL resolver. A logo that is not a Media Library asset (an external
+   * URL, a static file) resolves to nothing and renders exactly as before.
+   *
+   * Width/height are the ORIGINAL's intrinsic pixels, which is what the
+   * `width`/`height` attributes are for: they give the browser the aspect ratio
+   * so the header reserves the right box before the bytes arrive. `maxHeight`
+   * continues to bound the rendered size in CSS, so the surface-aware selection
+   * and the light/dark variants are untouched.
+   */
+  const responsive = await resolveResponsiveImage(branding.logoUrl);
+  if (!responsive.srcSet && !responsive.width) return branding;
+  return {
+    ...branding,
+    width: responsive.width,
+    height: responsive.height,
+    srcSet: responsive.srcSet,
+  };
 }
 
 /**

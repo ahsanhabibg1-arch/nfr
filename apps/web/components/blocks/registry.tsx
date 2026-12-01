@@ -53,14 +53,17 @@ function EditorialHeroBlock({ slot, data }: BlockProps) {
 }
 
 function LatestCoverageBlock({ slot, data }: BlockProps) {
-  const router = useRouter();
   const copy = copyFromProps(slot.props);
   const d = hd(data);
   if (!d.articles?.length) return null;
+  /*
+    SPEED-02 (BUG-01) — no `onSelectArticle` and no `useRouter`. The cards
+    carry real `<Link href>`s now, so this block has no navigation to inject;
+    the router hook here existed only to re-implement what an anchor does.
+  */
   return (
     <LatestCoverage
       articles={d.articles}
-      onSelectArticle={(a: Article) => router.push(articleUrl(a))}
       copy={copy}
       anchorId={`latest-coverage-${slot.id}`}
     />
@@ -89,16 +92,10 @@ function QuickAccessBlock({ slot, data }: BlockProps) {
 }
 
 function CompetitionBlock({ slot, data }: BlockProps) {
-  const router = useRouter();
   const copy = copyFromProps(slot.props);
   const d = hd(data);
-  return (
-    <CompetitionSection
-      disciplines={d.disciplines ?? []}
-      onSelectDiscipline={(disc: Discipline) => router.push(ROUTES.DISCIPLINE(disc.slug))}
-      copy={copy}
-    />
-  );
+  // SPEED-02 (BUG-01): the discipline cards render real `<Link href>`s.
+  return <CompetitionSection disciplines={d.disciplines ?? []} copy={copy} />;
 }
 
 function PlanAndWatchBlock({ slot, data }: BlockProps) {

@@ -4,6 +4,7 @@ import { ImageWithCredit } from '@/components/ImageWithCredit';
 import type { BlockProps } from './blockProps';
 import { slotStr } from './blockProps';
 import { numProp } from '@/lib/cms/slotProps';
+import { IMAGE_SIZES } from '@/lib/media/imageMeta';
 
 /**
  * Directory blocks (Stage 07 Task F).
@@ -76,6 +77,10 @@ interface DirectoryHeroData {
   heroDescription?: string;
   heroImageUrl?: string;
   heroKicker?: string;
+  /** SPEED-01 — resolved by `resolveDirectorySlots`; absent for a non-DAM URL. */
+  heroImageSrcSet?: string;
+  heroImageWidth?: number;
+  heroImageHeight?: number;
 }
 
 interface DirectoryCtaData {
@@ -120,7 +125,22 @@ export function DirectoryHeroBlock({ slot, data }: BlockProps) {
     <header className="mb-6">
       {imageUrl && (
         <div className="mb-5 overflow-hidden rounded-xs border border-stone-200">
-          <ImageWithCredit src={imageUrl} alt={title} aspectRatioClass="aspect-[16/9]" />
+          {/*
+            SPEED-01 — this is the hub's above-the-fold image and therefore its
+            LCP candidate, so it loads eagerly at high priority and advertises
+            the stored variants. `priority` is correct for exactly ONE image per
+            page and this block appears once, in slot 1, by construction.
+          */}
+          <ImageWithCredit
+            src={imageUrl}
+            alt={title}
+            srcSet={d.heroImageSrcSet}
+            sizes={IMAGE_SIZES.lead}
+            width={d.heroImageWidth}
+            height={d.heroImageHeight}
+            priority
+            aspectRatioClass="aspect-[16/9]"
+          />
         </div>
       )}
       {kicker && (

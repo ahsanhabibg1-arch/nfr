@@ -8,11 +8,31 @@ import { getActiveAnnouncements } from '@/lib/cms/announcementService';
 import { getActiveBlocksForPlacement } from '@/lib/cms/globalBlockService';
 import { isStaffDraftPreview } from '@/lib/cms/previewGuard';
 import { BuilderEditorModeProvider } from '@/components/blocks/BuilderEditorMode';
-import { BuilderCanvasBridge } from '@/components/builder/BuilderCanvasBridge';
+import dynamic from 'next/dynamic';
 import type { Metadata } from 'next';
 import { unstable_cache } from 'next/cache';
 import { getPublicVerificationTags, getPublicTracking, SEARCH_META_TAG } from '@/lib/cms/searchEngineService';
 import { SiteTracking } from '@/components/analytics/SiteTracking';
+
+/**
+ * SPEED-02 (PERF-05) — the Page Builder canvas bridge is loaded only in editor
+ * mode.
+ *
+ * It was already rendered conditionally (`{editorMode && ...}`), but a STATIC
+ * import puts the module in the public route's client bundle regardless: every
+ * reader downloaded and parsed the admin canvas bridge so that an
+ * administrator previewing a draft inside the Builder iframe could use it.
+ * Deferring it moves that code out of the reader's critical path entirely
+ * while the editor path is unchanged.
+ *
+ * No `ssr: false` here: this layout is a Server Component, where that option is
+ * rejected outright. It is also unnecessary — the bridge is a client component,
+ * so `dynamic` puts it in its own chunk that is requested only when the
+ * `editorMode` branch actually renders it.
+ */
+const BuilderCanvasBridge = dynamic(
+  () => import('@/components/builder/BuilderCanvasBridge').then((m) => m.BuilderCanvasBridge),
+);
 
 export const revalidate = 300; // Refresh the client search index periodically.
 /**

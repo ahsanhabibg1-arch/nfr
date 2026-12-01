@@ -18,8 +18,20 @@
   --color-ink-inverse-muted: #A8A29E;
   --color-required: #BE123C;
 
-  --font-serif: "Playfair Display", Georgia, Cambria, "Times New Roman", Times, serif;
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  /* SPEED-02 — `--font-playfair` / `--font-jakarta` are set on <html> by
+     `next/font/google` in `app/layout.tsx`. Each resolves to the self-hosted
+     family PLUS the metric-adjusted fallback next/font generates, so the
+     literal family names are no longer written here.
+
+     The variable ALREADY ENDS IN the full fallback stack passed to next/font
+     (`Georgia, Cambria, ...` / `-apple-system, ...`), with the metric overrides
+     attached, so repeating that stack here produced a duplicated
+     `font-family` — verified in the browser as
+     `"Playfair Display", Georgia, ..., serif, Georgia, ..., serif`. Only the
+     generic family is kept after the variable, as a last resort if the variable
+     is ever unset by a render outside the root layout. */
+  --font-serif: var(--font-playfair), serif;
+  --font-sans: var(--font-jakarta), sans-serif;
 }
 
 /* Custom Base & Utility Classes */

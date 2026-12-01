@@ -1,5 +1,6 @@
 import React from 'react';
 import type { AppearanceConfig } from '@/lib/cms/siteConfigService';
+import { staticResponsiveSource } from '@/lib/media/staticVariants';
 
 interface Props { config: AppearanceConfig; }
 
@@ -59,6 +60,10 @@ export const IntroBanner: React.FC<Props> = ({ config }) => {
   const tAlignClass = tAlign === 'center' ? 'text-center mx-auto' : tAlign === 'right' ? 'text-right ml-auto' : 'text-left';
   const containerClass = fullW ? 'w-full' : 'max-w-screen-xl mx-auto';
 
+  /* SPEED-01 — the banner plate gets the generated ladder when it is one of
+     the committed static images; any other URL renders unchanged. */
+  const imgSources = staticResponsiveSource(img);
+
   const imgElement = img ? (
     /* eslint-disable-next-line @next/next/no-img-element */
     <>
@@ -66,7 +71,15 @@ export const IntroBanner: React.FC<Props> = ({ config }) => {
       {/* eslint-disable-next-line @next/next/no-img-element */}
       <img
         src={img}
+        srcSet={imgSources.srcSet}
+        sizes={imgSources.srcSet ? '100vw' : undefined}
         alt={alt}
+        /*
+          SPEED-01 — the banner fills a container that already reserves its
+          box, so there is no shift to fix. Decoding is async: it is a
+          background plate, and blocking paint on it buys nothing.
+        */
+        decoding="async"
         className={`absolute inset-0 w-full h-full object-cover ${focalStyleId}`}
         style={{
           objectPosition: objPos,
@@ -245,7 +258,12 @@ export const IntroBanner: React.FC<Props> = ({ config }) => {
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
                   src={img}
+                  srcSet={imgSources.srcSet}
+                  sizes={imgSources.srcSet ? '(min-width: 768px) 40vw, 100vw' : undefined}
                   alt={alt}
+                  /* Side plate in a split banner — never the LCP element. */
+                  loading="lazy"
+                  decoding="async"
                   className={`w-full h-full object-cover ${focalStyleId}`}
                   style={{
                     objectPosition: objPos,

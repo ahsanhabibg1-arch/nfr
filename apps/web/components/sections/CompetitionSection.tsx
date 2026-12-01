@@ -1,10 +1,13 @@
 'use client';
 
 import React, { useState, useMemo } from 'react';
+import Link from 'next/link';
 import { Discipline } from '../../types';
 import { SectionHeading } from '../SectionHeading';
 import { ImageWithCredit } from '../ImageWithCredit';
+import { IMAGE_SIZES } from '../../lib/media/imageMeta';
 import { type SectionCopy, copyOr } from './sectionCopy';
+import { ROUTES } from '../../config/routes';
 import {
   DISCIPLINE_CLASSIFICATIONS,
   DISCIPLINE_CLASSIFICATION_PLURAL,
@@ -14,14 +17,21 @@ import {
 
 interface CompetitionSectionProps {
   disciplines: Discipline[];
-  onSelectDiscipline: (discipline: Discipline) => void;
+  /**
+   * SPEED-02 (BUG-01) — removed, for the same reason as `LatestCoverage`'s
+   * `onSelectArticle`, and with a worse starting point: the discipline card was
+   * `<article onClick={...}>` with NO `tabIndex`, NO `role` and NO key handler.
+   * So it was not reachable by keyboard at all, was announced as a plain
+   * article with no action, and exposed no `href` for a crawler or an agent
+   * reading the accessibility tree. The one caller's callback was
+   * `router.push(ROUTES.DISCIPLINE(slug))` — a link, written in JavaScript.
+   */
   /** Page Builder copy overrides. */
   copy?: SectionCopy;
 }
 
 export const CompetitionSection: React.FC<CompetitionSectionProps> = ({
   disciplines,
-  onSelectDiscipline,
   copy = {},
 }) => {
   const [filter, setFilter] = useState<string>('all');
@@ -124,19 +134,32 @@ export const CompetitionSection: React.FC<CompetitionSectionProps> = ({
         {/* 7 Disciplines Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">
           {filtered.map((disc, idx) => (
+            /*
+              One real `<Link>` per card: keyboard reachable, announced as a
+              link named after the discipline, crawlable, and openable in a new
+              tab — none of which the click handler provided. `group` stays on
+              the <article> so the existing `group-hover:` rules still fire.
+            */
             <article
               key={disc.id}
-              onClick={() => onSelectDiscipline(disc)}
-              className={`bg-[#F7F3EA] border border-stone-300 rounded-sm overflow-hidden hover:border-[#8B5E3C] hover:shadow-md transition-all duration-200 cursor-pointer group flex flex-col justify-between ${
-                idx === 0 && filter === 'all' ? 'lg:col-span-2' : ''
-              }`}
+              className={`group ${idx === 0 && filter === 'all' ? 'lg:col-span-2' : ''}`}
             >
+              <Link
+                href={ROUTES.DISCIPLINE(disc.slug)}
+                aria-label={`${disc.name} — rules and scoring`}
+                className="h-full bg-[#F7F3EA] border border-stone-300 rounded-sm overflow-hidden hover:border-[#8B5E3C] hover:shadow-md transition-all duration-200 cursor-pointer flex flex-col justify-between focus:outline-none focus-visible:ring-2 focus-visible:ring-[#8B5E3C] focus-visible:ring-offset-2"
+              >
               <div>
                 <div className="overflow-hidden">
                   <ImageWithCredit
                     src={disc.image}
-                    alt={disc.name}
+                    alt={disc.imageAlt ?? disc.name}
                     credit={disc.imageCredit}
+                    caption={disc.imageCaption}
+                    srcSet={disc.imageSrcSet}
+                    sizes={IMAGE_SIZES.card}
+                    width={disc.imageWidth}
+                    height={disc.imageHeight}
                     aspectRatioClass="aspect-[16/9]"
                   />
                 </div>
@@ -167,6 +190,7 @@ export const CompetitionSection: React.FC<CompetitionSectionProps> = ({
                 <span>View Rules &amp; Scoring</span>
                 <span className="transition-transform group-hover:translate-x-1" aria-hidden="true">&rarr;</span>
               </div>
+              </Link>
             </article>
           ))}
         </div>

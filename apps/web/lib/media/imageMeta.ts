@@ -214,10 +214,35 @@ export function buildResponsiveSources(
 export const IMAGE_SIZES = {
   /** Article hero: full content column, which is capped by the prose container. */
   hero: '(min-width: 1280px) 860px, (min-width: 768px) 80vw, 100vw',
-  /** Homepage lead image: full width of its panel. */
+  /** A lead image that occupies the greater part, but not all, of its panel. */
   lead: '(min-width: 1280px) 760px, (min-width: 768px) 70vw, 100vw',
+  /**
+   * The HOMEPAGE HERO STAGE — the reported LCP element (SPEED-01).
+   *
+   * It used `lead`, which declares 760px at desktop widths. Measured in a
+   * 1350px-wide browser the stage is 1214px: its container is
+   * `max-w-[1280px]` with `lg:px-8`, so 1280 - 64 = 1216px, and full width
+   * minus the same padding below that. The browser believed the 760px claim,
+   * chose the 768w variant and painted it into a box 1.6x wider — the LCP
+   * element rendered soft, which is the opposite of what a hero needs.
+   *
+   * These values describe the container arithmetic exactly, at each of the
+   * padding breakpoints, so the chosen candidate matches the box at DPR 1 and
+   * steps up correctly on a dense display.
+   */
+  heroStage: '(min-width: 1280px) 1216px, (min-width: 1024px) calc(100vw - 64px), (min-width: 640px) calc(100vw - 48px), calc(100vw - 32px)',
   /** Cards in a 2-3 column grid. */
   card: '(min-width: 1024px) 33vw, (min-width: 640px) 50vw, 100vw',
+  /**
+   * A FEATURE image that takes about half the content row on desktop and the
+   * full width below it — the Latest Coverage lead photograph (SPEED-01).
+   *
+   * `card` would be wrong here in the expensive direction AND the cheap one: it
+   * declares 33vw, so on a wide display the browser would pick a derivative
+   * narrower than the box and paint it soft. This slot is genuinely half the
+   * row, so it says so.
+   */
+  feature: '(min-width: 1024px) 50vw, 100vw',
   /**
    * Hero SECONDARY story thumbnail (Stage 09, PERF).
    *

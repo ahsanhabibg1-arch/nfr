@@ -31,6 +31,8 @@
     "bootstrap:admin": "tsx prisma/bootstrap-admin.ts",
     "bootstrap:article-types": "tsx scripts/bootstrap-article-types.ts",
     "bootstrap:classifications": "tsx scripts/bootstrap-discipline-classifications.ts",
+    "media:variants": "tsx scripts/generate-static-image-variants.mts",
+    "media:variants:check": "tsx scripts/generate-static-image-variants.mts --check",
     "test:e2e": "tsx scripts/e2e.mts",
     "test:e2e:playwright-only": "playwright test"
   },

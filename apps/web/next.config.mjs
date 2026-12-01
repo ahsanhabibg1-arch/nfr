@@ -135,6 +135,27 @@ const nextConfig = {
     ];
     return [
       { source: '/:path*', headers: security },
+      /**
+       * SPEED-01 — the generated responsive variants of the static editorial
+       * images are CONTENT-ADDRESSED: `<name>.<width>.<hash8>.webp`, where the
+       * hash is of the source image. Replacing a source therefore produces
+       * different filenames rather than new bytes behind an old one, so these
+       * files can never go stale and a one-year immutable cache is safe.
+       *
+       * Without this they inherited Next's `public/` default of
+       * `max-age=0`, which revalidates every variant on every navigation —
+       * cheap per request but exactly the repeated work SPEED-01 §9 asks to
+       * avoid, and it leaves a returning visitor paying latency for images
+       * that cannot have changed.
+       *
+       * The pattern is deliberately narrow: only the eight-hex-character
+       * generated names match. The ORIGINALS keep the default, since their
+       * names are not content-addressed and an editor may replace one.
+       */
+      {
+        source: '/assets/images/responsive/:path*',
+        headers: [{ key: 'Cache-Control', value: 'public, max-age=31536000, immutable' }],
+      },
       { source: '/admin/:path*', headers: [{ key: 'Cache-Control', value: 'private, no-store, max-age=0' }] },
       { source: '/api/:path*', headers: [{ key: 'Cache-Control', value: 'no-store' }] },
     ];

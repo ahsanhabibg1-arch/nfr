@@ -2,6 +2,7 @@
 
 import React, { useState } from 'react';
 import type { Branding } from '../lib/cms/brandingShared';
+import { mergeResponsive } from '../lib/media/staticVariants';
 import { DEFAULT_LOGO_MAX_HEIGHT } from '../lib/cms/brandingShared';
 
 /**
@@ -57,10 +58,28 @@ export const SiteLogo: React.FC<SiteLogoProps> = ({
 
   const url = branding?.logoUrl;
   if (branding && url && url !== failedUrl) {
+    /*
+      SPEED-01 §8 — intrinsic dimensions, so the header reserves the logo's box
+      before the bytes arrive and the mark cannot stretch.
+
+      `width`/`height` come from the Media Library when the logo is a managed
+      asset, and from the generated static manifest otherwise; `maxHeight`
+      continues to bound the RENDERED height in CSS, so the surface-aware
+      light/dark selection in `brandingShared` is untouched either way. An SVG
+      or an external URL resolves to neither and renders exactly as before.
+    */
+    const resolved = mergeResponsive(url, branding);
+    const renderedWidth = resolved.width && resolved.height
+      ? Math.max(1, Math.round(resolved.width * Math.min(1, height / resolved.height)))
+      : undefined;
     return (
       // eslint-disable-next-line @next/next/no-img-element -- height-bounded brand mark; next/image adds no value and would need remote config
       <img
         src={url}
+        srcSet={resolved.srcSet}
+        sizes={resolved.srcSet && renderedWidth ? `${renderedWidth}px` : undefined}
+        width={resolved.width}
+        height={resolved.height}
         alt={branding.logoAlt}
         style={{ maxHeight: `${height}px` }}
         className="block w-auto h-auto max-w-full object-contain"

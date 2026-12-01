@@ -60,22 +60,25 @@ describe('APP-02 — robots.txt serves a permissive production policy', () => {
         'Allow: /\n' +
         'Disallow: /admin/\n' +
         '\n' +
-        `Host: ${PRODUCTION_ORIGIN}\n` +
         `Sitemap: ${PRODUCTION_ORIGIN}/sitemap.xml\n`,
     );
   });
 
-  it('is 111 bytes on the production origin, matching the live response', async () => {
+  it('is 84 bytes on the production origin, matching the live response', async () => {
     // Pinned because a byte length is what Search Console reports, and it is how
-    // the 26-byte blocking response was distinguished from this one.
+    // the 26-byte blocking response was distinguished from this one. It was 111
+    // until SPEED-03 dropped the non-standard `Host:` line (27 bytes).
     const body = await serialize(PRODUCTION_ORIGIN);
-    expect(Buffer.byteLength(body, 'utf8')).toBe(111);
+    expect(Buffer.byteLength(body, 'utf8')).toBe(84);
   });
 
-  it('advertises the canonical sitemap on the same origin as Host', async () => {
+  it('advertises the canonical sitemap absolutely, and emits no `Host:` line', async () => {
     const body = await serialize(PRODUCTION_ORIGIN);
     expect(body).toContain(`Sitemap: ${PRODUCTION_ORIGIN}/sitemap.xml`);
-    expect(body).toContain(`Host: ${PRODUCTION_ORIGIN}`);
+    // `Host:` is not a robots.txt directive; Google and Bing flag it as an
+    // unrecognised line. The canonical origin is declared by rel=canonical,
+    // the absolute Sitemap URL, and the www -> apex redirect.
+    expect(body).not.toMatch(/^Host:/im);
     expect(body).not.toMatch(/Sitemap:\s*\/sitemap\.xml/);
     expect(body).not.toContain('localhost');
     expect(body).not.toContain('onrender');
@@ -103,8 +106,8 @@ describe('APP-02 — no reachable configuration produces a site-wide block', () 
 
   it('falls back to the production origin when the environment variable is unset', async () => {
     const body = await serialize(undefined);
-    expect(body).toContain(`Host: ${PRODUCTION_ORIGIN}`);
-    expect(Buffer.byteLength(body, 'utf8')).toBe(111);
+    expect(body).not.toMatch(/^Host:/im);
+    expect(Buffer.byteLength(body, 'utf8')).toBe(84);
   });
 
   it('pins the serializer capitalisation the incident analysis turned on', async () => {

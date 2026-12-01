@@ -1,6 +1,8 @@
 import React from 'react';
 import Link from 'next/link';
 import { Breadcrumbs } from './Breadcrumbs';
+import { IMAGE_SIZES } from '../../lib/media/imageMeta';
+import { mergeResponsive } from '../../lib/media/staticVariants';
 
 interface SectionLandingHeroProps {
   sectionTitle: string;
@@ -31,6 +33,9 @@ interface SectionLandingHeroProps {
   backgroundImageUrl?: string;
   /** Decorative by default; supply alt text only if the image carries meaning. */
   backgroundImageAlt?: string;
+  backgroundImageSrcSet?: string;
+  backgroundImageWidth?: number;
+  backgroundImageHeight?: number;
   className?: string;
 }
 
@@ -44,9 +49,22 @@ export const SectionLandingHero: React.FC<SectionLandingHeroProps> = ({
   subcategories,
   backgroundImageUrl,
   backgroundImageAlt,
+  backgroundImageSrcSet,
+  backgroundImageWidth,
+  backgroundImageHeight,
   className = '',
 }) => {
   const hasBackground = Boolean(backgroundImageUrl && backgroundImageUrl.trim());
+  /*
+    SPEED-01 — a category hero is a `Category.heroMedia` asset when an editor
+    linked one, and otherwise one of the static `/assets/images` files. Both
+    now resolve to a variant ladder through the one shared rule.
+  */
+  const background = mergeResponsive(backgroundImageUrl, {
+    srcSet: backgroundImageSrcSet,
+    width: backgroundImageWidth,
+    height: backgroundImageHeight,
+  });
   return (
     /* Cinematic band: dark in both themes, and its photograph must never invert. */
     <div data-nfr-fixed-surface className={`relative w-full bg-[#0F1115] text-white border-b border-white/10 overflow-hidden ${className}`}>
@@ -85,8 +103,15 @@ export const SectionLandingHero: React.FC<SectionLandingHeroProps> = ({
           {/* eslint-disable-next-line @next/next/no-img-element */}
           <img
             src={backgroundImageUrl}
+            srcSet={background.srcSet}
+            sizes={background.srcSet ? IMAGE_SIZES.lead : undefined}
+            width={background.width}
+            height={background.height}
             alt={backgroundImageAlt ?? ''}
             aria-hidden={backgroundImageAlt ? undefined : true}
+            loading="eager"
+            fetchPriority="high"
+            decoding="async"
             /*
               The mask dissolves the picture's LEFT edge into the band. Without
               it the frame begins on a hard vertical line: the scrim is ~0.9

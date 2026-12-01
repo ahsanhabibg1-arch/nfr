@@ -1,0 +1,106 @@
+{
+  "/assets/images/cowboy_christmas_market_1793166441923.jpg": {
+    "width": 1200,
+    "height": 896,
+    "bytes": 1055979,
+    "sha256": "215a676a0df4463cee30fd5c22238c9a",
+    "variants": [
+      {
+        "file": "/assets/images/responsive/cowboy_christmas_market_1793166441923.320.215a676a.webp",
+        "width": 320,
+        "height": 239,
+        "bytes": 22818
+      },
+      {
+        "file": "/assets/images/responsive/cowboy_christmas_market_1793166441923.768.215a676a.webp",
+        "width": 768,
+        "height": 573,
+        "bytes": 87766
+      },
+      {
+        "file": "/assets/images/responsive/cowboy_christmas_market_1793166441923.1200.215a676a.webp",
+        "width": 1200,
+        "height": 896,
+        "bytes": 168780
+      }
+    ]
+  },
+  "/assets/images/hero_bull_riding_1793166440262.jpg": {
+    "width": 1376,
+    "height": 768,
+    "bytes": 1004746,
+    "sha256": "615b878850eb34b447e05e38c247c9d7",
+    "variants": [
+      {
+        "file": "/assets/images/responsive/hero_bull_riding_1793166440262.320.615b8788.webp",
+        "width": 320,
+        "height": 179,
+        "bytes": 14668
+      },
+      {
+        "file": "/assets/images/responsive/hero_bull_riding_1793166440262.768.615b8788.webp",
+        "width": 768,
+        "height": 429,
+        "bytes": 59788
+      },
+      {
+        "file": "/assets/images/responsive/hero_bull_riding_1793166440262.1376.615b8788.webp",
+        "width": 1376,
+        "height": 768,
+        "bytes": 146650
+      }
+    ]
+  },
+  "/assets/images/las_vegas_rodeo_night_1793166441250.jpg": {
+    "width": 1376,
+    "height": 768,
+    "bytes": 958842,
+    "sha256": "ca700a6ec2e96b126462cc167aaee248",
+    "variants": [
+      {
+        "file": "/assets/images/responsive/las_vegas_rodeo_night_1793166441250.320.ca700a6e.webp",
+        "width": 320,
+        "height": 179,
+        "bytes": 11208
+      },
+      {
+        "file": "/assets/images/responsive/las_vegas_rodeo_night_1793166441250.768.ca700a6e.webp",
+        "width": 768,
+        "height": 429,
+        "bytes": 47758
+      },
+      {
+        "file": "/assets/images/responsive/las_vegas_rodeo_night_1793166441250.1376.ca700a6e.webp",
+        "width": 1376,
+        "height": 768,
+        "bytes": 126786
+      }
+    ]
+  },
+  "/assets/images/saddle_bronc_action_1793166440982.jpg": {
+    "width": 1200,
+    "height": 896,
+    "bytes": 971464,
+    "sha256": "eaa798619bbe34ad3544ed0f4dcdc082",
+    "variants": [
+      {
+        "file": "/assets/images/responsive/saddle_bronc_action_1793166440982.320.eaa79861.webp",
+        "width": 320,
+        "height": 239,
+        "bytes": 16610
+      },
+      {
+        "file": "/assets/images/responsive/saddle_bronc_action_1793166440982.768.eaa79861.webp",
+        "width": 768,
+        "height": 573,
+        "bytes": 65198
+      },
+      {
+        "file": "/assets/images/responsive/saddle_bronc_action_1793166440982.1200.eaa79861.webp",
+        "width": 1200,
+        "height": 896,
+        "bytes": 128736
+      }
+    ]
+  }
+}

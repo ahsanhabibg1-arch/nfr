@@ -7,6 +7,8 @@ import { selectRenderableSlots, orderAfter } from './slotSelection';
 import type { Article, Discipline } from '../../types';
 import { getSubcategoryCardsForSection, type SubcategoryCard } from './subcategoryContent';
 import { prisma } from '../db';
+import { buildResponsiveSources } from '../media/imageMeta';
+import { getStorage } from '../media/storage';
 
 export interface LandingSlotData {
   featuredStory?: Article | null;
@@ -31,6 +33,9 @@ export interface LandingSlotData {
    * stays decorative, as it is today.
    */
   sectionHeroImageAlt?: string | null;
+  sectionHeroImageSrcSet?: string;
+  sectionHeroImageWidth?: number;
+  sectionHeroImageHeight?: number;
   /**
    * The section's active subcategories, with their published article counts.
    *
@@ -75,11 +80,21 @@ export async function resolveSectionLandingSlots(
     // lookup in this file matches on too.
     prisma.category.findFirst({
       where: { name: sectionMeta.categoryKey },
-      select: { heroMedia: { select: { url: true, altText: true } } },
+      select: { heroMedia: { select: { url: true, altText: true, derivatives: true, width: true, height: true, storageKey: true } } },
     }),
   ]);
   const sectionHeroImage = heroCategory?.heroMedia?.url ?? sectionConfig?.heroImage ?? null;
   const sectionHeroImageAlt = heroCategory?.heroMedia?.url ? (heroCategory.heroMedia.altText ?? null) : null;
+  const sectionHeroResponsive = heroCategory?.heroMedia
+    ? buildResponsiveSources(
+        heroCategory.heroMedia.derivatives,
+        heroCategory.heroMedia,
+        (key) => getStorage().publicUrl(key),
+      )
+    : { widths: [] as number[] };
+  const sectionHeroImageSrcSet = sectionHeroResponsive.srcSet;
+  const sectionHeroImageWidth = heroCategory?.heroMedia?.width ?? undefined;
+  const sectionHeroImageHeight = heroCategory?.heroMedia?.height ?? undefined;
   const subcategories = await getSubcategoryCardsForSection(sectionMeta.categoryKey);
   const fetchSections = options?.draft ? getDraftSections : getPublishedSections;
   const layoutSections = await fetchSections(`section:${sectionKey}`);
@@ -132,7 +147,10 @@ export async function resolveSectionLandingSlots(
     const base: LandingSlotData = { sectionMeta: metaObj, sectionKey, totalArticleCount: sectionArticles.length, subcategories };
 
     if (t === 'landing-hero') {
-      out.push({ slot, data: { ...base, pillsVisible, sectionHeroImage, sectionHeroImageAlt, subcategories } });
+      out.push({ slot, data: {
+        ...base, pillsVisible, sectionHeroImage, sectionHeroImageAlt,
+        sectionHeroImageSrcSet, sectionHeroImageWidth, sectionHeroImageHeight, subcategories,
+      } });
     } else if (t === 'landing-competition-disciplines') {
       // An operator-placed block gets the same data the injected one gets, so
       // the two paths cannot diverge (Stage 07 Task E).

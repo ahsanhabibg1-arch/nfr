@@ -13,6 +13,9 @@ import {
   SOURCE_ONLY_RESERVED_PATHS,
 } from '@/lib/redirects/paths';
 import { publisherOrganization, DEFAULT_PUBLISHER_NAME, SITE_URL } from '@/lib/seo';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { SiteLogo } from '@/components/SiteLogo';
 
 /**
  * Stage 06-R — R-06 branding resolution and R-04 coverage-archive invariants.
@@ -70,6 +73,20 @@ describe('R-06 — deterministic resolution priority', () => {
     expect(b.logoUrl).toBe(primary);
     expect(b.logoAlt).toBe('Brand');
     expect(b.usesFallback).toBe(false);
+  });
+
+  it('renders DAM intrinsic dimensions and responsive candidates on the logo', () => {
+    const html = renderToStaticMarkup(React.createElement(SiteLogo, {
+      branding: {
+        logoUrl: primary, logoAlt: 'Brand', maxHeight: 40, usesFallback: false,
+        width: 800, height: 200,
+        srcSet: '/api/media/primary__thumb.webp 320w, /api/media/primary__md.webp 768w',
+      },
+    }));
+    expect(html).toContain('width="800"');
+    expect(html).toContain('height="200"');
+    expect(html).toMatch(/srcset=.*primary__thumb\.webp 320w/i);
+    expect(html).toContain('sizes="160px"');
   });
 
   it('prefers the matching theme override over the primary', () => {

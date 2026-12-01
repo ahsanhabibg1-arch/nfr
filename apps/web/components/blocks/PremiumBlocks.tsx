@@ -2,6 +2,7 @@ import React from 'react';
 import type { BlockProps } from './blockProps';
 import { slotStr } from './blockProps';
 import { FaqAccordionRows } from '../FaqAccordion';
+import { staticResponsiveSource } from '@/lib/media/staticVariants';
 
 export function RichTextBlock({ slot }: BlockProps) {
   const p = (k: string, f = '') => slotStr(slot, k, f);
@@ -31,6 +32,8 @@ export function RichTextBlock({ slot }: BlockProps) {
 
 export function ImageTextBlock({ slot }: BlockProps) {
   const p = (k: string, f = '') => slotStr(slot, k, f);
+  /* SPEED-01 — operator-chosen image, so only the static ladder can apply. */
+  const img = staticResponsiveSource(p('imageUrl'));
   const imgPos = p('imagePosition', 'left');
   /* Nothing authored, nothing drawn — see `RichTextBlock`. */
   if (!p('title') && !p('body') && !p('imageUrl') && !(p('ctaText') && p('ctaUrl'))) return null;
@@ -40,7 +43,21 @@ export function ImageTextBlock({ slot }: BlockProps) {
         {p('imageUrl') && (
           /* eslint-disable-next-line @next/next/no-img-element */
           <div className="w-full md:w-1/2 aspect-[16/9] rounded-lg overflow-hidden">
-            <img src={p('imageUrl')} alt={p('imageAlt', '')} className="w-full h-full object-cover" />
+            {/*
+              SPEED-01 — the wrapper already reserves a 16/9 box, so there is no
+              shift to fix here; what was missing was deferral. This block sits
+              well below the fold on every page that uses it, and an eager
+              request competed with the hero for the first connections.
+            */}
+            <img
+              src={p('imageUrl')}
+              srcSet={img.srcSet}
+              sizes={img.srcSet ? '(min-width: 768px) 50vw, 100vw' : undefined}
+              alt={p('imageAlt', '')}
+              loading="lazy"
+              decoding="async"
+              className="w-full h-full object-cover"
+            />
           </div>
         )}
         <div className="flex-1">

@@ -9,6 +9,7 @@ import {
   usesSrcSet,
   type ImageAttempt,
 } from '../lib/media/imageFallback';
+import { staticResponsiveSource, type StaticVariantSource } from '../lib/media/staticVariants';
 
 interface ImageWithCreditProps {
   src: string;
@@ -41,6 +42,20 @@ interface ImageWithCreditProps {
   /** Surface the caption/credit sit on, so their text keeps ≥ 4.5:1 contrast (Batch B). */
   tone?: 'light' | 'dark';
 }
+
+/** Nothing to fall back to — a caller already supplied candidates. */
+const EMPTY_STATIC: StaticVariantSource = {};
+
+/**
+ * `sizes` used only when a caller advertised no `srcSet` of its own and the
+ * static fallback supplied one.
+ *
+ * It has to be honest without knowing the call site, so it describes the widest
+ * reasonable box: a `100vw` declaration can only ever over-fetch by one rung,
+ * never ship something blurry. Call sites that know their real layout pass
+ * `sizes` explicitly (see `IMAGE_SIZES`) and that value wins.
+ */
+const DEFAULT_STATIC_SIZES = '100vw';
 
 const TONE = {
   light: { caption: 'text-stone-700', credit: 'text-ink-muted' },
@@ -110,6 +125,32 @@ export const ImageWithCredit: React.FC<ImageWithCreditProps> = ({
    */
   const missing = typeof src !== 'string' || src.trim() === '';
 
+  /**
+   * SPEED-01 — the STATIC-ASSET fallback, applied here so every figure on the
+   * site gets it from one place.
+   *
+   * The `srcSet` prop covers Media Library images, whose variants come from the
+   * database. It is empty for the images this site actually ships: the four
+   * ~1 MB JPEGs under `public/assets/images/`, which are referenced by a bare
+   * path and have no `MediaAsset` derivatives at all. Every card, hero and
+   * thumbnail was therefore downloading a full-resolution original.
+   *
+   * `staticResponsiveSource` is a pure manifest lookup over variants generated
+   * offline, so this costs nothing per request and adds no round trip. A
+   * caller-supplied `srcSet` always wins, and a `src` the manifest does not
+   * know returns nothing and renders exactly as before — which is what makes
+   * applying it through a shared component safe.
+   *
+   * Intrinsic dimensions follow the same rule: used only to fill a gap, never
+   * to override what a caller resolved from the DAM.
+   */
+  const fallback = srcSet ? EMPTY_STATIC : staticResponsiveSource(src);
+  const effectiveSrcSet = srcSet ?? fallback.srcSet;
+  const effectiveSizes = sizes ?? (fallback.srcSet ? DEFAULT_STATIC_SIZES : undefined);
+  const effectiveWidth = width ?? fallback.width;
+  const effectiveHeight = height ?? fallback.height;
+  const advertises = usesSrcSet(effectiveAttempt, Boolean(effectiveSrcSet));
+
   return (
     <figure className="relative w-full overflow-hidden group">
       <div className={`relative w-full ${aspectRatioClass} bg-[#1E293B]/60 overflow-hidden`}>
@@ -137,18 +178,21 @@ export const ImageWithCredit: React.FC<ImageWithCreditProps> = ({
            */
           <img
             src={src}
-            srcSet={usesSrcSet(effectiveAttempt, Boolean(srcSet)) ? srcSet : undefined}
-            sizes={usesSrcSet(effectiveAttempt, Boolean(srcSet)) ? sizes : undefined}
-            width={width}
-            height={height}
+            srcSet={advertises ? effectiveSrcSet : undefined}
+            sizes={advertises ? effectiveSizes : undefined}
+            width={effectiveWidth}
+            height={effectiveHeight}
             alt={alt}
             loading={priority ? 'eager' : 'lazy'}
             fetchPriority={priority ? 'high' : undefined}
-            decoding={priority ? 'sync' : 'async'}
+            // Decoding does not need to block first paint, even for the LCP
+            // candidate. Discovery/transfer priority is controlled separately
+            // by loading + fetchPriority.
+            decoding="async"
             referrerPolicy="no-referrer"
             // One step down the ladder per failure; `failed` is terminal, so
             // repeated error events cannot produce a retry loop.
-            onError={() => setAttempt((prev) => nextImageAttempt(prev, Boolean(srcSet)))}
+            onError={() => setAttempt((prev) => nextImageAttempt(prev, Boolean(effectiveSrcSet)))}
             className={`w-full h-full object-cover transition-transform duration-500 ease-out group-hover:scale-[1.02] ${className}`}
           />
         ) : (

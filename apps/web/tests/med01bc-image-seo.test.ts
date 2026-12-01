@@ -714,6 +714,8 @@ dbSuite('MED-01C (14,15) media delivery gate is unchanged', () => {
     expect(res.status).toBe(200);
     expect(res.headers.get('Content-Type')).toBe('image/jpeg');
     expect(res.headers.get('Cache-Control')).toContain('public');
+    expect(res.headers.get('Cache-Control')).toContain('max-age=31536000');
+    expect(res.headers.get('Cache-Control')).toContain('immutable');
     expect(res.headers.get('X-Content-Type-Options')).toBe('nosniff');
   });
 

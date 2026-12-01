@@ -11,6 +11,9 @@ import { FaqAccordion } from '@/components/FaqAccordion';
 import { isStaffDraftPreview } from '@/lib/cms/previewGuard';
 import { resolveCompetitorTemplateSlots } from '@/lib/cms/detailTemplateData';
 import { ArticleAppendageSlots } from '@/views/ArticleAppendageSlots';
+import { resolveResponsiveImage } from '@/lib/media/responsiveUrls';
+import { IMAGE_SIZES } from '@/lib/media/imageMeta';
+import { mergeResponsive } from '@/lib/media/staticVariants';
 
 type Params = { params: Promise<{ slug: string }> };
 
@@ -43,11 +46,18 @@ export default async function CompetitorPage({ params }: Params) {
   const c = await getPublicCompetitorBySlug(slug);
   if (!c) notFound();
   const draft = await isStaffDraftPreview();
-  const [seo, faqs, appendageSlots] = await Promise.all([
+  const [seo, faqs, appendageSlots, heroResponsive] = await Promise.all([
     getEntitySeo('COMPETITOR', c.id),
     listPublicFaqs('COMPETITOR', c.id),
     resolveCompetitorTemplateSlots(c.id, { draft }),
+    // SPEED-01 — a competitor portrait is stored as a URL string, so its
+    // variants and intrinsic size come from the shared URL resolver. Joins the
+    // existing Promise.all rather than adding a serial round trip.
+    resolveResponsiveImage(c.heroImage),
   ]);
+  // DAM candidates when the portrait is a Media Library asset, generated
+  // static variants when it is one of the committed `/assets/images` files.
+  const heroImage = mergeResponsive(c.heroImage, heroResponsive);
   const faqLd = faqPageJsonLd(faqs);
   const hometown = competitorHometown(c);
 
@@ -72,7 +82,19 @@ export default async function CompetitorPage({ params }: Params) {
         {c.heroImage && (
           <figure className="mb-6">
             {/* eslint-disable-next-line @next/next/no-img-element */}
-            <img src={c.heroImage} alt={c.fullName} className="w-full rounded-xs object-cover" />
+            <img
+              src={c.heroImage}
+              srcSet={heroImage.srcSet}
+              sizes={heroImage.srcSet ? IMAGE_SIZES.hero : undefined}
+              width={heroImage.width}
+              height={heroImage.height}
+              alt={c.fullName}
+              /* Above the fold on this page, so it is the LCP candidate. */
+              loading="eager"
+              fetchPriority="high"
+              decoding="async"
+              className="w-full h-auto rounded-xs object-cover"
+            />
             {c.imageCredit && <figcaption className="text-[11px] text-stone-400 mt-1">{c.imageCredit}</figcaption>}
           </figure>
         )}
