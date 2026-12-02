@@ -4,6 +4,11 @@
  * and the block library for the visual page builder.
  */
 
+import {
+  SECTION_BACKGROUND_OPTIONS, CONTENT_BACKGROUND_OPTIONS,
+  SECTION_SPACING_OPTIONS, CARD_GAP_OPTIONS,
+} from './sectionAppearance';
+
 /* ── Slot shape stored in DB JSON ───────────────────────────────── */
 
 export interface SectionSlot {
@@ -85,7 +90,19 @@ export interface PropDef {
   options?: SelectOption[];
   /** Fill `options` from managed data at request time. See `PropOptionsSource`. */
   optionsSource?: PropOptionsSource;
-  tab?: 'content' | 'style' | 'layout' | 'advanced' | 'seo';
+  /**
+   * Which group of the Properties panel the control appears in.
+   *
+   * FIX-02 added `data`, `actions` and `visibility`, and the Admin now labels
+   * `style` as "Appearance". The KEY `style` was kept rather than renamed
+   * because dozens of declarations and two pinned tests already use it, and a
+   * rename would have been churn with no editor-visible benefit — the label is
+   * what an editor reads.
+   *
+   * An omitted tab still means Content, so every pre-FIX-02 declaration that
+   * left it out is unaffected.
+   */
+  tab?: 'content' | 'data' | 'actions' | 'layout' | 'style' | 'visibility' | 'advanced' | 'seo';
   helpText?: string;
   /**
    * Keys that must hold a non-empty value before this property has any effect
@@ -189,6 +206,94 @@ export interface SectionDef {
   editableProps: PropDef[];
 }
 
+/* ── Shared property groups (FIX-02) ───────────────────────────────
+ *
+ * ONE DECLARATION PER CONTROL, REFERENCED FROM MANY BLOCKS — the pattern Stage
+ * 04 Task B established for `rich-text-block` after it was found declared twice
+ * with divergent caps. Eight homepage bands needed the same background, spacing
+ * and width controls, and eight copies would have drifted the moment one of
+ * them gained an option.
+ *
+ * WHY EVERY SELECT CARRIES AN EMPTY FIRST OPTION. A native `<select>` whose
+ * stored value is `''` displays its FIRST option, so a list that began at
+ * "Sand" would have shown "Sand" for every layout saved before FIX-02 —
+ * including the two bands that are white and the two that are navy. The empty
+ * option is the honest representation of "not configured", it is what the
+ * renderers resolve to the section's own surface, and it is a declared option
+ * so `validateOneProp` accepts it rather than rejecting the default.
+ */
+
+const SPACING_OPTIONS: SelectOption[] = [
+  { value: '', label: 'Section default' },
+  ...SECTION_SPACING_OPTIONS,
+];
+
+const WIDTH_OPTIONS: SelectOption[] = [
+  { value: '', label: 'Standard (default)' },
+  { value: 'narrow', label: 'Narrow' },
+  { value: 'wide', label: 'Wide' },
+];
+
+const GAP_OPTIONS: SelectOption[] = [
+  { value: '', label: 'Default' },
+  ...CARD_GAP_OPTIONS,
+];
+
+/** Background + spacing, for a band that always paints a surface. */
+const BAND_APPEARANCE: PropDef[] = [
+  {
+    key: 'background', label: 'Background', type: 'select', tab: 'style',
+    options: [{ value: '', label: 'Section default' }, ...SECTION_BACKGROUND_OPTIONS],
+    helpText: 'The four surfaces the site already uses. Each carries its own text and border colour and works in both light and dark themes.',
+  },
+  { key: 'spacing', label: 'Vertical spacing', type: 'select', tab: 'style', options: SPACING_OPTIONS },
+];
+
+/** Spacing only, for a band whose colours are written for one surface. */
+const SPACING_ONLY: PropDef[] = [
+  { key: 'spacing', label: 'Vertical spacing', type: 'select', tab: 'style', options: SPACING_OPTIONS },
+];
+
+const CONTENT_WIDTH: PropDef = {
+  key: 'containerWidth', label: 'Content width', type: 'select', tab: 'layout', options: WIDTH_OPTIONS,
+  helpText: 'How wide the content measure is inside the full-width band.',
+};
+
+const CARD_GAP: PropDef = {
+  key: 'cardGap', label: 'Gap between cards', type: 'select', tab: 'style', options: GAP_OPTIONS,
+};
+
+/** The grid/featured switch, for the article-driven bands that support both. */
+const LAYOUT_SWITCH: PropDef = {
+  key: 'layout', label: 'Layout', type: 'select', tab: 'layout',
+  options: [
+    { value: 'grid', label: 'Equal card grid (default)' },
+    { value: 'featured-sidebar', label: 'Featured article + related sidebar' },
+  ],
+  helpText: 'Featured + sidebar shows the first article large with the rest in a column beside it, stacking on mobile.',
+};
+
+const GRID_COLUMNS: PropDef = {
+  key: 'columns', label: 'Grid columns (2–4)', type: 'number', min: 2, max: 4, tab: 'layout',
+  helpText: 'Desktop columns in the card grid. Leave empty for this section\'s usual number. Ignored in the Featured + sidebar layout.',
+};
+
+const SHOW_FOOTER_LINK: PropDef = {
+  key: 'showFooterLink', label: 'Show the "More from …" link', type: 'boolean', tab: 'visibility',
+  helpText: 'The archive link below the cards. On by default.',
+};
+
+/** The shared appearance set for an in-flow content block (no surface today). */
+const CONTENT_APPEARANCE: PropDef[] = [
+  {
+    key: 'background', label: 'Background', type: 'select', tab: 'style',
+    options: CONTENT_BACKGROUND_OPTIONS,
+    helpText: 'None keeps the block on the page background, as it is today. Any other value turns it into a full-width band.',
+  },
+  { key: 'spacing', label: 'Vertical spacing', type: 'select', tab: 'style', options: SPACING_OPTIONS },
+  CONTENT_WIDTH,
+];
+
 /* ── Helper: generate block instance ID ─────────────────────────── */
 
 let _counter = 0;
@@ -223,13 +328,14 @@ const SHARED_RICH_TEXT_BLOCK: SectionDef = {
   // gained a section when Stage 07 shipped.
   familyLimits: { homepage: 5, 'section-landing': 3, 'detail-template': 2, directory: 2 },
   excludeFromDefaultsIn: ['detail-template', 'directory'],
-  defaultProps: { title: '', body: '', alignment: 'left' },
+  defaultProps: { title: '', body: '', alignment: 'left', background: 'none', spacing: '', containerWidth: '' },
   editableProps: [
     { key: 'title', label: 'Heading', type: 'text', tab: 'content' },
     { key: 'body', label: 'Body text', type: 'textarea', tab: 'content' },
     { key: 'alignment', label: 'Text alignment', type: 'select', tab: 'style', options: [
       { value: 'left', label: 'Left' }, { value: 'center', label: 'Center' }, { value: 'right', label: 'Right' },
     ] },
+    ...CONTENT_APPEARANCE,
   ],
 };
 
@@ -244,16 +350,27 @@ const SHARED_CTA_BANNER: SectionDef = {
   // Stage 07: added to the detail-template family as the approved CTA region.
   familyLimits: { homepage: 3, 'section-landing': 2, 'detail-template': 1 },
   excludeFromDefaultsIn: ['detail-template'],
-  defaultProps: { kicker: '', title: '', description: '', ctaText: '', ctaUrl: '', bgColor: 'dark' },
+  defaultProps: { kicker: '', title: '', description: '', ctaText: '', ctaUrl: '', bgColor: 'dark', align: 'center', spacing: '', containerWidth: '' },
   editableProps: [
     { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
     { key: 'title', label: 'Heading', type: 'text', tab: 'content' },
     { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
-    { key: 'ctaText', label: 'Button text', type: 'text', tab: 'content' },
-    { key: 'ctaUrl', label: 'Button URL', type: 'url', tab: 'content', requires: ['ctaText'] },
+    { key: 'ctaText', label: 'Button text', type: 'text', tab: 'actions' },
+    { key: 'ctaUrl', label: 'Button URL', type: 'url', tab: 'actions', requires: ['ctaText'] },
+    /*
+      This block keeps its OWN three-way background, which includes a gold
+      accent the shared palette does not have, and gains no second `background`
+      property. Two background controls on one block is an ambiguity, not a
+      feature. See `CtaBanner` in `components/blocks/PremiumBlocks.tsx`.
+    */
     { key: 'bgColor', label: 'Background', type: 'select', tab: 'style', options: [
       { value: 'dark', label: 'Dark (brand)' }, { value: 'gold', label: 'Gold accent' }, { value: 'light', label: 'Light' },
     ] },
+    { key: 'align', label: 'Content alignment', type: 'select', tab: 'style', options: [
+      { value: 'center', label: 'Centred (default)' }, { value: 'left', label: 'Left' },
+    ] },
+    ...SPACING_ONLY,
+    CONTENT_WIDTH,
   ],
 };
 
@@ -283,7 +400,10 @@ const SHARED_IMAGE_TEXT_BLOCK: SectionDef = {
     icon: 'Image',
     duplicatable: true,
     maxInstances: 5,
-    defaultProps: { title: '', body: '', imageUrl: '', imageAlt: '', imagePosition: 'left', ctaText: '', ctaUrl: '' },
+    defaultProps: {
+      title: '', body: '', imageUrl: '', imageAlt: '', imagePosition: 'left', ctaText: '', ctaUrl: '',
+      mediaWidth: 'half', imageRatio: '16/9', verticalAlign: 'center', background: 'none', spacing: '', containerWidth: '',
+    },
     editableProps: [
       { key: 'title', label: 'Heading', type: 'text', tab: 'content' },
       { key: 'body', label: 'Body text', type: 'textarea', tab: 'content' },
@@ -292,8 +412,29 @@ const SHARED_IMAGE_TEXT_BLOCK: SectionDef = {
       { key: 'imagePosition', label: 'Image position', type: 'select', tab: 'layout', options: [
         { value: 'left', label: 'Left' }, { value: 'right', label: 'Right' },
       ] },
-      { key: 'ctaText', label: 'CTA text', type: 'text', tab: 'content' },
-      { key: 'ctaUrl', label: 'CTA URL', type: 'url', tab: 'content', requires: ['ctaText'] },
+      {
+        key: 'mediaWidth', label: 'Image / text split', type: 'select', tab: 'layout', requires: ['imageUrl'],
+        options: [
+          { value: 'half', label: 'Half and half (default)' },
+          { value: 'third', label: 'One third image' },
+          { value: 'two-thirds', label: 'Two thirds image' },
+        ],
+        helpText: 'Also sets the image\'s `sizes` hint, so the browser downloads the right size for the box it ends up in.',
+      },
+      {
+        key: 'imageRatio', label: 'Image shape', type: 'select', tab: 'layout', requires: ['imageUrl'],
+        options: [
+          { value: '16/9', label: 'Widescreen 16:9 (default)' },
+          { value: '4/3', label: 'Classic 4:3' },
+          { value: '1/1', label: 'Square' },
+        ],
+      },
+      { key: 'verticalAlign', label: 'Vertical alignment', type: 'select', tab: 'layout', options: [
+        { value: 'center', label: 'Centred (default)' }, { value: 'top', label: 'Top' },
+      ] },
+      { key: 'ctaText', label: 'CTA text', type: 'text', tab: 'actions' },
+      { key: 'ctaUrl', label: 'CTA URL', type: 'url', tab: 'actions', requires: ['ctaText'] },
+      ...CONTENT_APPEARANCE,
     ],
   };
 
@@ -307,7 +448,10 @@ const SHARED_FAQ_BLOCK: SectionDef = {
     icon: 'HelpCircle',
     duplicatable: true,
     maxInstances: 3,
-    defaultProps: { title: 'Frequently Asked Questions', q1: '', a1: '', q2: '', a2: '', q3: '', a3: '', q4: '', a4: '', q5: '', a5: '' },
+    defaultProps: {
+      title: 'Frequently Asked Questions', q1: '', a1: '', q2: '', a2: '', q3: '', a3: '', q4: '', a4: '', q5: '', a5: '',
+      titleAlign: 'center', rowWidth: 'readable', background: 'none', spacing: '', containerWidth: '',
+    },
     editableProps: [
       { key: 'title', label: 'Section title', type: 'text', tab: 'content' },
       { key: 'q1', label: 'Question 1', type: 'text', tab: 'content' },
@@ -320,6 +464,18 @@ const SHARED_FAQ_BLOCK: SectionDef = {
       { key: 'a4', label: 'Answer 4', type: 'textarea', tab: 'content', requires: ['q4'] },
       { key: 'q5', label: 'Question 5', type: 'text', tab: 'content' },
       { key: 'a5', label: 'Answer 5', type: 'textarea', tab: 'content', requires: ['q5'] },
+      { key: 'titleAlign', label: 'Title alignment', type: 'select', tab: 'style', options: [
+        { value: 'center', label: 'Centred (default)' }, { value: 'left', label: 'Left' },
+      ] },
+      {
+        key: 'rowWidth', label: 'Question column width', type: 'select', tab: 'layout',
+        options: [
+          { value: 'readable', label: 'Readable measure (default)' },
+          { value: 'full', label: 'Full block width' },
+        ],
+        helpText: 'The rows sit in a narrow centred column by default, which is what keeps long answers readable.',
+      },
+      ...CONTENT_APPEARANCE,
     ],
   };
 
@@ -350,15 +506,41 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     icon: 'FileText',
     duplicatable: true,
     maxInstances: 3,
-    defaultProps: { articleCount: 6, kicker: 'Latest', title: 'Latest NFR Coverage', description: '', featuredIds: '', ctaText: '', ctaUrl: '' },
+    defaultProps: {
+      articleCount: 6, kicker: 'Latest', title: 'Latest NFR Coverage', description: '', featuredIds: '', ctaText: '', ctaUrl: '',
+      /*
+        FIX-02 — `featured-sidebar` and `showFilters: true` are what this block
+        has always rendered, declared here so a NEWLY added one is identical to
+        the one on the live homepage. A block stored before FIX-02 has neither
+        key, and the renderer resolves an absent value to the same two.
+      */
+      layout: 'featured-sidebar', showFilters: true,
+      background: '', spacing: '', containerWidth: '', cardGap: '',
+    },
     editableProps: [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 12, tab: 'content' },
-      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'content', helpText: 'Shown first, in this order. Remaining slots fill with the newest articles.' },
-      { key: 'ctaText', label: 'Link text', type: 'text', tab: 'content' },
-      { key: 'ctaUrl', label: 'Link URL', type: 'url', tab: 'content', requires: ['ctaText'] },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: 12, tab: 'data' },
+      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'data', helpText: 'Shown first, in this order. Remaining slots fill with the newest articles.' },
+      { key: 'ctaText', label: 'Link text', type: 'text', tab: 'actions' },
+      { key: 'ctaUrl', label: 'Link URL', type: 'url', tab: 'actions', requires: ['ctaText'] },
+      {
+        ...LAYOUT_SWITCH,
+        options: [
+          { value: 'featured-sidebar', label: 'Featured article + related sidebar (default)' },
+          { value: 'grid', label: 'Equal card grid' },
+        ],
+        helpText: 'This block has always shown the first article large with the rest beside it. The grid draws the same equal card row the other homepage modules use.',
+      },
+      GRID_COLUMNS,
+      CONTENT_WIDTH,
+      ...BAND_APPEARANCE,
+      CARD_GAP,
+      {
+        key: 'showFilters', label: 'Show the category filter tabs', type: 'boolean', tab: 'visibility',
+        helpText: 'The tab strip is built from the categories present in this block\'s own articles. Turn it off when the block shows a single category, where the strip offers nothing to choose.',
+      },
     ],
   },
   {
@@ -368,11 +550,25 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     category: 'info',
     icon: 'Zap',
     maxInstances: 1,
-    defaultProps: { kicker: 'Quick Links', title: 'NFR Quick Access', description: '' },
+    defaultProps: { kicker: 'Quick Links', title: 'NFR Quick Access', description: '', spacing: '', containerWidth: '', cardGap: '' },
     editableProps: [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content', helpText: 'The links shown here are managed in Admin → Header & Nav under "Homepage — Quick Access".' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
+      /*
+        NO BACKGROUND CONTROL here, and that is a decision rather than an
+        omission: every colour in this module — `text-white`, `text-stone-300`,
+        gold on charcoal cards, `border-white/10` — is written for a dark
+        surface. A sand option would have applied cleanly and rendered white
+        text on cream. See `QuickAccessProps.appearance`.
+      */
+      {
+        key: 'columns', label: 'Cards per row (3–5)', type: 'number', min: 3, max: 5, tab: 'layout',
+        helpText: 'Desktop columns. Five is the existing value; the grid is always one column on mobile and two on small screens.',
+      },
+      CONTENT_WIDTH,
+      ...SPACING_ONLY,
+      CARD_GAP,
     ],
   },
   {
@@ -382,11 +578,17 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     category: 'rodeo',
     icon: 'Trophy',
     maxInstances: 1,
-    defaultProps: { kicker: 'Competition', title: 'The Seven NFR Disciplines', description: '' },
+    defaultProps: { kicker: 'Competition', title: 'The Seven NFR Disciplines', description: '', showFilters: true, background: '', spacing: '', containerWidth: '' },
     editableProps: [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
+      CONTENT_WIDTH,
+      ...BAND_APPEARANCE,
+      {
+        key: 'showFilters', label: 'Show the classification filters', type: 'boolean', tab: 'visibility',
+        helpText: 'The Roughstock / Timed Events strip, built from the disciplines\' own classifications. Turn it off on a site that has not classified them, where the strip has nothing to filter by.',
+      },
     ],
   },
   {
@@ -395,7 +597,7 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     description: 'Watch schedule, streaming, and viewing guide',
     category: 'editorial',
     icon: 'Tv',
-    defaultProps: { articleCount: 4, kicker: 'Plan & Watch', title: 'NFR Plan & Watch', description: '', ctaText: '', ctaUrl: '', layout: 'grid' },
+    defaultProps: { articleCount: 4, kicker: 'Plan & Watch', title: 'NFR Plan & Watch', description: '', ctaText: '', ctaUrl: '', layout: 'grid', showFooterLink: true, background: '', spacing: '', containerWidth: '', cardGap: '' },
     editableProps: [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
@@ -407,21 +609,26 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
        * to, so every layout saved before this shipped renders identically.
        */
       { key: 'layout', label: 'Layout', type: 'select', tab: 'layout', options: [{ value: 'grid', label: 'Equal card grid (default)' }, { value: 'featured-sidebar', label: 'Featured article + related sidebar' }], helpText: 'Featured + sidebar shows the first article large with the rest in a column beside it, stacking on mobile.' },
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'content', helpText: 'In Featured + sidebar this is the TOTAL: 5 gives one featured article and four in the sidebar.' },
-      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'content', helpText: 'Shown first, in this order. In Featured + sidebar the FIRST pin becomes the large featured article and never repeats in the sidebar. Remaining slots fill automatically from the content source below.' },
-      { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'content' },
-      { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'content', requires: ['ctaText'] },
-      { key: 'selectionPolicy', label: 'When content is used elsewhere', type: 'select', tab: 'content', options: [{ value: 'strict', label: 'Strict — never repeat an article' }, { value: 'smart-fallback', label: 'Smart fallback — repeat only to avoid an empty section' }, { value: 'independent', label: 'Independent — ignore what other sections used' }], helpText: 'Strict keeps every article on the page unique. Smart fallback re-shows one article only when this section would otherwise be empty.' },
-      { key: 'fallbackMinimum', label: 'Fallback minimum cards (1–4)', type: 'number', max: 4, tab: 'content', requires: ['selectionPolicy'], helpText: 'How many articles Smart fallback may re-show. Default 1.' },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'data', helpText: 'In Featured + sidebar this is the TOTAL: 5 gives one featured article and four in the sidebar.' },
+      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'data', helpText: 'Shown first, in this order. In Featured + sidebar the FIRST pin becomes the large featured article and never repeats in the sidebar. Remaining slots fill automatically from the content source below.' },
+      { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'actions' },
+      { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'actions', requires: ['ctaText'] },
+      { key: 'selectionPolicy', label: 'When content is used elsewhere', type: 'select', tab: 'data', options: [{ value: 'strict', label: 'Strict — never repeat an article' }, { value: 'smart-fallback', label: 'Smart fallback — repeat only to avoid an empty section' }, { value: 'independent', label: 'Independent — ignore what other sections used' }], helpText: 'Strict keeps every article on the page unique. Smart fallback re-shows one article only when this section would otherwise be empty.' },
+      { key: 'fallbackMinimum', label: 'Fallback minimum cards (1–4)', type: 'number', max: 4, tab: 'data', requires: ['selectionPolicy'], helpText: 'How many articles Smart fallback may re-show. Default 1.' },
       /**
        * HOME-02.05 — the content source, as managed taxonomy.
        *
        * All three NARROW and none widens: leaving them empty is the existing
        * behaviour (this section's own category, any subcategory, any type).
        */
-      { key: 'categoryId', label: 'Category', type: 'select', optionsSource: 'categories', tab: 'content', helpText: 'Leave empty to match by section name. Setting it means renaming the category cannot empty this section.' },
-      { key: 'subcategoryId', label: 'Subcategory', type: 'select', optionsSource: 'subcategories', tab: 'content', requires: ['categoryId'], helpText: 'Narrows the automatic fill to one subcategory — e.g. NFR TV & Streaming for a streaming shelf. Empty = any subcategory.' },
-      { key: 'articleTypes', label: 'Article types', type: 'multiselect', optionsSource: 'articleTypes', tab: 'content', helpText: 'Narrows the automatic fill to these types — e.g. How to Watch. None selected = any type.' },
+      { key: 'categoryId', label: 'Category', type: 'select', optionsSource: 'categories', tab: 'data', helpText: 'Leave empty to match by section name. Setting it means renaming the category cannot empty this section.' },
+      { key: 'subcategoryId', label: 'Subcategory', type: 'select', optionsSource: 'subcategories', tab: 'data', requires: ['categoryId'], helpText: 'Narrows the automatic fill to one subcategory — e.g. NFR TV & Streaming for a streaming shelf. Empty = any subcategory.' },
+      { key: 'articleTypes', label: 'Article types', type: 'multiselect', optionsSource: 'articleTypes', tab: 'data', helpText: 'Narrows the automatic fill to these types — e.g. How to Watch. None selected = any type.' },
+      { ...GRID_COLUMNS, helpText: 'Desktop columns in the card grid. Leave empty for this section\'s usual four. Ignored in the Featured + sidebar layout.' },
+      CONTENT_WIDTH,
+      ...BAND_APPEARANCE,
+      CARD_GAP,
+      SHOW_FOOTER_LINK,
     ],
   },
   {
@@ -430,18 +637,24 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     description: 'Entertainment events, concerts, and fan activities',
     category: 'editorial',
     icon: 'Music',
-    defaultProps: { articleCount: 3, kicker: 'Entertainment', title: 'NFR Entertainment & Fan Experiences', description: '', ctaText: '', ctaUrl: '' },
+    defaultProps: { articleCount: 3, kicker: 'Entertainment', title: 'NFR Entertainment & Fan Experiences', description: '', ctaText: '', ctaUrl: '', layout: 'grid', showFooterLink: true, background: '', spacing: '', containerWidth: '', cardGap: '' },
     editableProps: [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'content' },
-      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'content', helpText: 'Shown first, in this order. Remaining slots fill automatically from this section.' },
-      { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'content' },
-      { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'content', requires: ['ctaText'] },
-      { key: 'selectionPolicy', label: 'When content is used elsewhere', type: 'select', tab: 'content', options: [{ value: 'strict', label: 'Strict — never repeat an article' }, { value: 'smart-fallback', label: 'Smart fallback — repeat only to avoid an empty section' }, { value: 'independent', label: 'Independent — ignore what other sections used' }], helpText: 'Strict keeps every article on the page unique. Smart fallback re-shows one article only when this section would otherwise be empty.' },
-      { key: 'fallbackMinimum', label: 'Fallback minimum cards (1–4)', type: 'number', max: 4, tab: 'content', requires: ['selectionPolicy'], helpText: 'How many articles Smart fallback may re-show. Default 1.' },
-      { key: 'categoryId', label: 'Category link (advanced)', type: 'text', tab: 'content', helpText: 'Stable category ID. Leave empty to match by section name — set it so renaming the category cannot empty this section.' },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'data' },
+      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'data', helpText: 'Shown first, in this order. Remaining slots fill automatically from this section.' },
+      { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'actions' },
+      { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'actions', requires: ['ctaText'] },
+      { key: 'selectionPolicy', label: 'When content is used elsewhere', type: 'select', tab: 'data', options: [{ value: 'strict', label: 'Strict — never repeat an article' }, { value: 'smart-fallback', label: 'Smart fallback — repeat only to avoid an empty section' }, { value: 'independent', label: 'Independent — ignore what other sections used' }], helpText: 'Strict keeps every article on the page unique. Smart fallback re-shows one article only when this section would otherwise be empty.' },
+      { key: 'fallbackMinimum', label: 'Fallback minimum cards (1–4)', type: 'number', max: 4, tab: 'data', requires: ['selectionPolicy'], helpText: 'How many articles Smart fallback may re-show. Default 1.' },
+      { key: 'categoryId', label: 'Category link (advanced)', type: 'text', tab: 'data', helpText: 'Stable category ID. Leave empty to match by section name — set it so renaming the category cannot empty this section.' },
+      LAYOUT_SWITCH,
+      GRID_COLUMNS,
+      CONTENT_WIDTH,
+      ...BAND_APPEARANCE,
+      CARD_GAP,
+      SHOW_FOOTER_LINK,
     ],
   },
   {
@@ -450,18 +663,24 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     description: 'Shopping events, Cowboy Christmas, and marketplace',
     category: 'editorial',
     icon: 'ShoppingBag',
-    defaultProps: { articleCount: 3, kicker: 'Events & Shopping', title: 'NFR Events & Cowboy Christmas', description: '', ctaText: '', ctaUrl: '' },
+    defaultProps: { articleCount: 3, kicker: 'Events & Shopping', title: 'NFR Events & Cowboy Christmas', description: '', ctaText: '', ctaUrl: '', layout: 'grid', showFooterLink: true, background: '', spacing: '', containerWidth: '', cardGap: '' },
     editableProps: [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'content' },
-      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'content', helpText: 'Shown first, in this order. Remaining slots fill automatically from this section.' },
-      { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'content' },
-      { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'content', requires: ['ctaText'] },
-      { key: 'selectionPolicy', label: 'When content is used elsewhere', type: 'select', tab: 'content', options: [{ value: 'strict', label: 'Strict — never repeat an article' }, { value: 'smart-fallback', label: 'Smart fallback — repeat only to avoid an empty section' }, { value: 'independent', label: 'Independent — ignore what other sections used' }], helpText: 'Strict keeps every article on the page unique. Smart fallback re-shows one article only when this section would otherwise be empty.' },
-      { key: 'fallbackMinimum', label: 'Fallback minimum cards (1–4)', type: 'number', max: 4, tab: 'content', requires: ['selectionPolicy'], helpText: 'How many articles Smart fallback may re-show. Default 1.' },
-      { key: 'categoryId', label: 'Category link (advanced)', type: 'text', tab: 'content', helpText: 'Stable category ID. Leave empty to match by section name — set it so renaming the category cannot empty this section.' },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'data' },
+      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'data', helpText: 'Shown first, in this order. Remaining slots fill automatically from this section.' },
+      { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'actions' },
+      { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'actions', requires: ['ctaText'] },
+      { key: 'selectionPolicy', label: 'When content is used elsewhere', type: 'select', tab: 'data', options: [{ value: 'strict', label: 'Strict — never repeat an article' }, { value: 'smart-fallback', label: 'Smart fallback — repeat only to avoid an empty section' }, { value: 'independent', label: 'Independent — ignore what other sections used' }], helpText: 'Strict keeps every article on the page unique. Smart fallback re-shows one article only when this section would otherwise be empty.' },
+      { key: 'fallbackMinimum', label: 'Fallback minimum cards (1–4)', type: 'number', max: 4, tab: 'data', requires: ['selectionPolicy'], helpText: 'How many articles Smart fallback may re-show. Default 1.' },
+      { key: 'categoryId', label: 'Category link (advanced)', type: 'text', tab: 'data', helpText: 'Stable category ID. Leave empty to match by section name — set it so renaming the category cannot empty this section.' },
+      LAYOUT_SWITCH,
+      GRID_COLUMNS,
+      CONTENT_WIDTH,
+      ...BAND_APPEARANCE,
+      CARD_GAP,
+      SHOW_FOOTER_LINK,
     ],
   },
   {
@@ -471,11 +690,18 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     category: 'rodeo',
     icon: 'LayoutGrid',
     maxInstances: 1,
-    defaultProps: { kicker: 'More Rodeo', title: 'More Rodeo: Hubs & Recurring Events', description: '' },
+    defaultProps: { kicker: 'More Rodeo', title: 'More Rodeo: Hubs & Recurring Events', description: '', defaultTab: 'events', background: '', spacing: '', containerWidth: '' },
     editableProps: [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
+      {
+        key: 'defaultTab', label: 'Tab shown first', type: 'select', tab: 'data',
+        options: [{ value: 'events', label: 'Recurring events (default)' }, { value: 'hubs', label: 'Hubs' }],
+        helpText: 'Both tabs are always present. This only decides which one is open when the page loads.',
+      },
+      CONTENT_WIDTH,
+      ...BAND_APPEARANCE,
     ],
   },
   {
@@ -484,15 +710,15 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     description: 'Educational content about rodeo rules and history',
     category: 'editorial',
     icon: 'BookOpen',
-    defaultProps: { articleCount: 4, kicker: 'Rodeo 101', title: 'Rules, Formats & Rodeo History', description: '', ctaText: '', ctaUrl: '' },
+    defaultProps: { articleCount: 4, kicker: 'Rodeo 101', title: 'Rules, Formats & Rodeo History', description: '', ctaText: '', ctaUrl: '', layout: 'grid', background: '', spacing: '', containerWidth: '', cardGap: '' },
     editableProps: [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'content' },
-      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'content', helpText: 'Shown first, in this order. Remaining slots fill automatically from the content source below.' },
-      { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'content' },
-      { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'content', requires: ['ctaText'] },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'data' },
+      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'data', helpText: 'Shown first, in this order. Remaining slots fill automatically from the content source below.' },
+      { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'actions' },
+      { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'actions', requires: ['ctaText'] },
       /**
        * HOME-02.06 — Rodeo 101's own content source.
        *
@@ -507,11 +733,22 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
        * the layout stored on the live site is unaffected until an editor
        * configures it.
        */
-      { key: 'categoryId', label: 'Category', type: 'select', optionsSource: 'categories', tab: 'content', helpText: 'Restrict to one category. Empty = draw from every category, as now.' },
-      { key: 'subcategoryId', label: 'Subcategory', type: 'select', optionsSource: 'subcategories', tab: 'content', requires: ['categoryId'], helpText: 'Restrict to one subcategory. Empty = any.' },
-      { key: 'articleTypes', label: 'Article types', type: 'multiselect', optionsSource: 'articleTypes', tab: 'content', helpText: 'Pick the educational types this module should show — e.g. Rules & Format, History, Records & Past Winners. None selected = the site-wide evergreen types, as before.' },
-      { key: 'selectionPolicy', label: 'When content is used elsewhere', type: 'select', tab: 'content', options: [{ value: 'strict', label: 'Strict — never repeat an article' }, { value: 'smart-fallback', label: 'Smart fallback — repeat only to avoid an empty section' }, { value: 'independent', label: 'Independent — ignore what other sections used' }], helpText: 'This module resolves after the others, so Strict can leave it short when the sections above have taken its articles. Smart fallback re-shows the minimum needed.' },
-      { key: 'fallbackMinimum', label: 'Fallback minimum cards (1–4)', type: 'number', max: 4, tab: 'content', requires: ['selectionPolicy'], helpText: 'How many articles Smart fallback may re-show. Default 1.' },
+      { key: 'categoryId', label: 'Category', type: 'select', optionsSource: 'categories', tab: 'data', helpText: 'Restrict to one category. Empty = draw from every category, as now.' },
+      { key: 'subcategoryId', label: 'Subcategory', type: 'select', optionsSource: 'subcategories', tab: 'data', requires: ['categoryId'], helpText: 'Restrict to one subcategory. Empty = any.' },
+      { key: 'articleTypes', label: 'Article types', type: 'multiselect', optionsSource: 'articleTypes', tab: 'data', helpText: 'Pick the educational types this module should show — e.g. Rules & Format, History, Records & Past Winners. None selected = the site-wide evergreen types, as before.' },
+      { key: 'selectionPolicy', label: 'When content is used elsewhere', type: 'select', tab: 'data', options: [{ value: 'strict', label: 'Strict — never repeat an article' }, { value: 'smart-fallback', label: 'Smart fallback — repeat only to avoid an empty section' }, { value: 'independent', label: 'Independent — ignore what other sections used' }], helpText: 'This module resolves after the others, so Strict can leave it short when the sections above have taken its articles. Smart fallback re-shows the minimum needed.' },
+      { key: 'fallbackMinimum', label: 'Fallback minimum cards (1–4)', type: 'number', max: 4, tab: 'data', requires: ['selectionPolicy'], helpText: 'How many articles Smart fallback may re-show. Default 1.' },
+      LAYOUT_SWITCH,
+      GRID_COLUMNS,
+      CONTENT_WIDTH,
+      ...BAND_APPEARANCE,
+      CARD_GAP,
+      /*
+        NO "show the archive link" control here, unlike the sibling bands: this
+        module already suppresses its footer link automatically whenever the
+        heading carries a CTA to the same destination (HOME-02.07). A manual
+        toggle would be a second, conflicting authority over one link.
+      */
     ],
   },
   /* ── Premium blocks (homepage) ────────────────────────────────── */
@@ -525,7 +762,10 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     icon: 'BarChart3',
     duplicatable: true,
     maxInstances: 3,
-    defaultProps: { title: '', stat1Label: '', stat1Value: '', stat2Label: '', stat2Value: '', stat3Label: '', stat3Value: '', stat4Label: '', stat4Value: '' },
+    defaultProps: {
+      title: '', stat1Label: '', stat1Value: '', stat2Label: '', stat2Value: '', stat3Label: '', stat3Value: '', stat4Label: '', stat4Value: '',
+      background: '', spacing: '', containerWidth: '', cardGap: '',
+    },
     editableProps: [
       { key: 'title', label: 'Section title', type: 'text', tab: 'content' },
       { key: 'stat1Label', label: 'Stat 1 label', type: 'text', tab: 'content' },
@@ -536,6 +776,18 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
       { key: 'stat3Value', label: 'Stat 3 value', type: 'text', tab: 'content', requires: ['stat3Label'] },
       { key: 'stat4Label', label: 'Stat 4 label', type: 'text', tab: 'content' },
       { key: 'stat4Value', label: 'Stat 4 value', type: 'text', tab: 'content', requires: ['stat4Label'] },
+      {
+        key: 'columns', label: 'Stats per row (2–4)', type: 'number', min: 2, max: 4, tab: 'layout',
+        helpText: 'Desktop columns. Four is the existing value; the row is always two across on mobile. A stat with no label or no value is not drawn, so a banner with three filled stats and four columns leaves a gap — set this to match.',
+      },
+      CONTENT_WIDTH,
+      /*
+        `background` is offered but the banner keeps painting charcoal while it
+        is unset, because the shared `ink` surface adds a bottom rule this block
+        has never had. See `StatsBanner`.
+      */
+      ...BAND_APPEARANCE,
+      CARD_GAP,
     ],
   },
   SHARED_CTA_BANNER,

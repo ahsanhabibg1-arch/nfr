@@ -44,7 +44,7 @@
   "batch32-unit.test.ts :: editor supports block instance actions: duplicate and remove",
   "batch32-unit.test.ts :: editor supports new prop types: select, boolean, color",
   "batch33-unit.test.ts :: AdminAnnouncementsEditor renders table and modal",
-  "batch33-unit.test.ts :: AdminGlobalBlocksEditor renders table with placements",
+  "batch33-unit.test.ts :: AdminGlobalBlocksEditor renders the table, lifecycle and placement editor",
   "batch33-unit.test.ts :: AnnouncementBanner renders dismissible banners",
   "batch33-unit.test.ts :: GlobalBlockRenderer handles all 3 types",
   "batch33-unit.test.ts :: HomeView accepts and renders announcements and global blocks",

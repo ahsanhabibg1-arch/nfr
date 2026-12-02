@@ -3,7 +3,9 @@
 import React from 'react';
 import { useRouter } from 'next/navigation';
 import type { BlockProps } from './blockProps';
-import { slotStr } from './blockProps';
+import { slotStr, slotBool, slotAppearance, slotCardGap } from './blockProps';
+import { numProp } from '@/lib/cms/slotProps';
+import { SECTION_LAYOUTS, type SectionLayout } from '@/lib/cms/sectionRegistry';
 import { copyFromProps } from '@/components/sections/sectionCopy';
 import { ROUTES, articleUrl } from '@/config/routes';
 import type { Article, Discipline } from '@/types';
@@ -28,6 +30,36 @@ type BlockComponent = React.FC<BlockProps>;
 
 function hd(data: Record<string, unknown>): HomeSlotData {
   return data as unknown as HomeSlotData;
+}
+
+/**
+ * FIX-02 — the three readers every article-driven band now shares.
+ *
+ * They live here, beside the one place that turns a stored slot into component
+ * props, so the four sections cannot disagree about what `columns: "3"` means.
+ * Each returns `undefined` when the property is unset, and each section keeps
+ * its own default — which is what makes a layout saved before FIX-02 render
+ * unchanged.
+ */
+function slotColumns(slot: BlockProps['slot']): 2 | 3 | 4 | undefined {
+  if (slot.props.columns === undefined || slot.props.columns === null || slot.props.columns === '') return undefined;
+  return numProp(slot.props, 'columns', 3, 2, 4) as 2 | 3 | 4;
+}
+
+function slotLayout(slot: BlockProps['slot'], fallback: SectionLayout): SectionLayout {
+  const raw = slot.props.layout;
+  if (typeof raw !== 'string') return fallback;
+  const v = raw.trim() as SectionLayout;
+  return SECTION_LAYOUTS.includes(v) ? v : fallback;
+}
+
+/** The shared appearance / grid / footer-link bundle, ready to spread. */
+function feedProps(slot: BlockProps['slot']) {
+  return {
+    appearance: slotAppearance(slot),
+    columns: slotColumns(slot),
+    cardGap: slotCardGap(slot),
+  };
 }
 
 /**
@@ -66,6 +98,13 @@ function LatestCoverageBlock({ slot, data }: BlockProps) {
       articles={d.articles}
       copy={copy}
       anchorId={`latest-coverage-${slot.id}`}
+      /*
+        FIX-02 — `featured-sidebar` is this block's existing presentation, so it
+        is the fallback an absent or unrecognised `layout` resolves to.
+      */
+      layout={slotLayout(slot, 'featured-sidebar')}
+      showFilters={slotBool(slot, 'showFilters', true)}
+      {...feedProps(slot)}
     />
   );
 }
@@ -73,9 +112,14 @@ function LatestCoverageBlock({ slot, data }: BlockProps) {
 function QuickAccessBlock({ slot, data }: BlockProps) {
   const copy = copyFromProps(slot.props);
   const d = hd(data);
+  const appearance = slotAppearance(slot);
   return (
     <QuickAccess
       copy={copy}
+      /* Spacing and width only — see `QuickAccessProps.appearance`. */
+      appearance={{ spacing: appearance.spacing, width: appearance.width }}
+      columns={numProp(slot.props, 'columns', 5, 3, 5) as 3 | 4 | 5}
+      cardGap={slotCardGap(slot)}
       items={(d.quickAccessLinks ?? []).map((qa) => ({
         id: qa.id,
         title: qa.label,
@@ -95,7 +139,14 @@ function CompetitionBlock({ slot, data }: BlockProps) {
   const copy = copyFromProps(slot.props);
   const d = hd(data);
   // SPEED-02 (BUG-01): the discipline cards render real `<Link href>`s.
-  return <CompetitionSection disciplines={d.disciplines ?? []} copy={copy} />;
+  return (
+    <CompetitionSection
+      disciplines={d.disciplines ?? []}
+      copy={copy}
+      appearance={slotAppearance(slot)}
+      showFilters={slotBool(slot, 'showFilters', true)}
+    />
+  );
 }
 
 function PlanAndWatchBlock({ slot, data }: BlockProps) {
@@ -107,17 +158,46 @@ function PlanAndWatchBlock({ slot, data }: BlockProps) {
     becomes `grid` in exactly one place and the Builder preview, the published
     page and any test cannot disagree about what a stored value means.
   */
-  return <PlanAndWatchSection articles={d.articles ?? []} copy={copy} emptyReason={d.emptyReason} layout={d.layout} />;
+  return (
+    <PlanAndWatchSection
+      articles={d.articles ?? []}
+      copy={copy}
+      emptyReason={d.emptyReason}
+      layout={d.layout}
+      showFooterLink={slotBool(slot, 'showFooterLink', true)}
+      {...feedProps(slot)}
+      /* This block's grid has always been four across, unlike the default 3. */
+      columns={slotColumns(slot) ?? 4}
+    />
+  );
 }
 
 function EntertainmentBlock({ slot, data }: BlockProps) {
   const copy = copyFromProps(slot.props);
-  return <EntertainmentSection articles={hd(data).articles ?? []} copy={copy} emptyReason={hd(data).emptyReason} />;
+  return (
+    <EntertainmentSection
+      articles={hd(data).articles ?? []}
+      copy={copy}
+      emptyReason={hd(data).emptyReason}
+      layout={slotLayout(slot, 'grid')}
+      showFooterLink={slotBool(slot, 'showFooterLink', true)}
+      {...feedProps(slot)}
+    />
+  );
 }
 
 function EventsShoppingBlock({ slot, data }: BlockProps) {
   const copy = copyFromProps(slot.props);
-  return <EventsShoppingSection articles={hd(data).articles ?? []} copy={copy} emptyReason={hd(data).emptyReason} />;
+  return (
+    <EventsShoppingSection
+      articles={hd(data).articles ?? []}
+      copy={copy}
+      emptyReason={hd(data).emptyReason}
+      layout={slotLayout(slot, 'grid')}
+      showFooterLink={slotBool(slot, 'showFooterLink', true)}
+      {...feedProps(slot)}
+    />
+  );
 }
 
 function MoreRodeoBlock({ slot, data }: BlockProps) {
@@ -128,6 +208,8 @@ function MoreRodeoBlock({ slot, data }: BlockProps) {
       hubs={(d.hubs ?? []) as MoreRodeoHubCard[]}
       recurringEvents={(d.recurringEvents ?? []) as MoreRodeoEventCard[]}
       copy={copy}
+      appearance={slotAppearance(slot)}
+      defaultTab={slotStr(slot, 'defaultTab') === 'hubs' ? 'hubs' : 'events'}
     />
   );
 }
@@ -147,6 +229,8 @@ function LearningBlock({ slot, data }: BlockProps) {
       emptyReason={d.emptyReason}
       sourceLabel={d.sourceLabel}
       sourceHref={d.sourceHref}
+      layout={slotLayout(slot, 'grid')}
+      {...feedProps(slot)}
     />
   );
 }

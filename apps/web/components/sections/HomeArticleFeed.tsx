@@ -5,6 +5,7 @@ import { ImageWithCredit } from '../ImageWithCredit';
 import { IMAGE_SIZES } from '../../lib/media/imageMeta';
 import { ROUTES, articleUrl } from '../../config/routes';
 import type { SectionEmptyReason } from '../../lib/cms/sectionRegistry';
+import { cardGapClass, type CardGap } from '../../lib/cms/sectionAppearance';
 
 /**
  * Card grid of PUBLISHED articles for a homepage module (Requirements v2.0 §3.1).
@@ -18,7 +19,16 @@ interface HomeArticleFeedProps {
   /** Section landing page linked from the empty state and footer link. */
   sectionPath: string;
   sectionName: string;
-  columns?: 3 | 4;
+  /**
+   * FIX-02 — grid columns, now editor-controlled.
+   *
+   * `2` is new; `3` stays the default so every caller that omits the prop is
+   * unchanged. The value arrives from a validated `select`, and an unrecognised
+   * stored number cannot reach here because `gridClass` falls back to 3.
+   */
+  columns?: 2 | 3 | 4;
+  /** FIX-02 — gap between cards. Unset keeps the existing `gap-6`. */
+  cardGap?: CardGap;
   /**
    * Stage 06-R (R-02 §6.5) — WHY this section is empty.
    *
@@ -45,6 +55,7 @@ export const HomeArticleFeed: React.FC<HomeArticleFeedProps> = ({
   sectionPath,
   sectionName,
   columns = 3,
+  cardGap,
   emptyReason,
   footerLink = true,
 }) => {
@@ -83,11 +94,11 @@ export const HomeArticleFeed: React.FC<HomeArticleFeedProps> = ({
     );
   }
 
-  const grid = columns === 4 ? 'md:grid-cols-2 lg:grid-cols-4' : 'md:grid-cols-3';
+  const grid = columns === 4 ? 'md:grid-cols-2 lg:grid-cols-4' : columns === 2 ? 'md:grid-cols-2' : 'md:grid-cols-3';
 
   return (
     <>
-      <div className={`grid grid-cols-1 ${grid} gap-6`}>
+      <div className={`grid grid-cols-1 ${grid} ${cardGapClass(cardGap)}`}>
         {articles.map((article) => (
           <article
             key={article.id}

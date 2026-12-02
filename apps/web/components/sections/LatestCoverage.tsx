@@ -4,8 +4,11 @@ import React, { useState, useMemo } from 'react';
 import { Article } from '../../types';
 import { SectionHeading } from '../SectionHeading';
 import { FeaturedWithSidebar } from './FeaturedWithSidebar';
+import { HomeArticleFeed } from './HomeArticleFeed';
 import { type SectionCopy, copyOr } from './sectionCopy';
 import { ROUTES } from '../../config/routes';
+import type { SectionLayout } from '../../lib/cms/sectionRegistry';
+import { sectionShell, type SectionShellInput, type CardGap } from '../../lib/cms/sectionAppearance';
 
 interface LatestCoverageProps {
   articles: Article[];
@@ -31,6 +34,24 @@ interface LatestCoverageProps {
   copy?: SectionCopy;
   /** DOM id — must be unique when the block is used more than once. */
   anchorId?: string;
+  /**
+   * FIX-02 — the category filter strip.
+   *
+   * Default TRUE, because the strip has always been there. It is worth turning
+   * off: on a page where this block shows one curated category, a tab row with
+   * a single "All" tab beside it is a control that does nothing.
+   */
+  showFilters?: boolean;
+  /**
+   * FIX-02 — `featured-sidebar` is the existing presentation and stays the
+   * default, so a stored layout is unchanged. `grid` renders the equal card row
+   * the other homepage modules use.
+   */
+  layout?: SectionLayout;
+  /** FIX-02 — shared background / spacing / width, unset = this section's own. */
+  appearance?: SectionShellInput;
+  columns?: 2 | 3 | 4;
+  cardGap?: CardGap;
 }
 
 /**
@@ -77,9 +98,15 @@ export const LatestCoverage: React.FC<LatestCoverageProps> = ({
   articles,
   copy = {},
   anchorId = 'latest-coverage',
+  showFilters = true,
+  layout = 'featured-sidebar',
+  appearance = {},
+  columns,
+  cardGap,
 }) => {
   const [selectedCategory, setSelectedCategory] = useState<string>('All');
   const categories = useMemo(() => deriveCategories(articles), [articles]);
+  const shell = sectionShell(appearance, { background: 'sand', padding: 'py-14' });
 
   const filteredArticles = useMemo(() => {
     if (selectedCategory === 'All') return articles;
@@ -95,8 +122,8 @@ export const LatestCoverage: React.FC<LatestCoverageProps> = ({
   const standardStories = filteredArticles.slice(1);
 
   return (
-    <section id={anchorId} className="w-full bg-[#F7F3EA] text-[#0F1115] py-14 border-b border-stone-300">
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8">
+    <section id={anchorId} className={`w-full ${shell.sectionClass}`}>
+      <div className={`${shell.containerClass} mx-auto px-4 sm:px-6 lg:px-8`}>
         {/*
           Stage 06-R (R-04 §9.6) — the CTA now has a destination.
 
@@ -109,6 +136,7 @@ export const LatestCoverage: React.FC<LatestCoverageProps> = ({
           control entirely, which is how a section turns the CTA off.
         */}
         <SectionHeading
+          dark={shell.dark}
           kicker={copyOr(copy.kicker, 'Latest')}
           title={copyOr(copy.title, 'Latest NFR Coverage')}
           description={copyOr(copy.description, 'The most recently published articles.')}
@@ -117,21 +145,23 @@ export const LatestCoverage: React.FC<LatestCoverageProps> = ({
         />
 
         {/* Category Filter Tabs (Interactive Filter Control - Compliant with Design Rules) */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-4 mb-8 scrollbar-none border-b border-stone-200">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              onClick={() => setSelectedCategory(cat)}
-              className={`px-3.5 py-1.5 text-xs font-semibold uppercase tracking-wider rounded-sm transition-colors whitespace-nowrap ${
-                selectedCategory === cat
-                  ? 'bg-[#0F1115] text-[#D4A757]'
-                  : 'bg-white/80 text-stone-600 hover:text-stone-900 hover:bg-white border border-stone-200'
-              }`}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
+        {showFilters && (
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-4 mb-8 scrollbar-none border-b border-stone-200">
+            {categories.map((cat) => (
+              <button
+                key={cat}
+                onClick={() => setSelectedCategory(cat)}
+                className={`px-3.5 py-1.5 text-xs font-semibold uppercase tracking-wider rounded-sm transition-colors whitespace-nowrap ${
+                  selectedCategory === cat
+                    ? 'bg-[#0F1115] text-[#D4A757]'
+                    : 'bg-white/80 text-stone-600 hover:text-stone-900 hover:bg-white border border-stone-200'
+                }`}
+              >
+                {cat}
+              </button>
+            ))}
+          </div>
+        )}
 
         {/*
           Magazine Grid: Featured Hero Story + Standard Card List.
@@ -146,13 +176,31 @@ export const LatestCoverage: React.FC<LatestCoverageProps> = ({
           clicking a tab changes BOTH the featured story and the number of cards
           in the column beside it, and therefore the row's height.
         */}
-        <FeaturedWithSidebar
-          featured={featuredStory}
-          related={standardStories}
-          measureDeps={[selectedCategory]}
-          emptyRelatedNote={`Showing single featured dispatch for ${selectedCategory}.`}
-          featuredCtaLabel="Read Full Story"
-        />
+        {layout === 'grid' ? (
+          /*
+            FIX-02 — the equal card row, drawn by the SAME feed the other
+            homepage modules use, so a grid here cannot drift from a grid there.
+            It receives the FILTERED list (not `articles`), because the tab strip
+            above must keep working in both presentations.
+          */
+          <HomeArticleFeed
+            articles={filteredArticles}
+            theme={shell.tone}
+            columns={columns}
+            cardGap={cardGap}
+            footerLink={false}
+            sectionPath={copy.ctaUrl?.trim() || ROUTES.COVERAGE}
+            sectionName="NFR Coverage"
+          />
+        ) : (
+          <FeaturedWithSidebar
+            featured={featuredStory}
+            related={standardStories}
+            measureDeps={[selectedCategory]}
+            emptyRelatedNote={`Showing single featured dispatch for ${selectedCategory}.`}
+            featuredCtaLabel="Read Full Story"
+          />
+        )}
       </div>
     </section>
   );

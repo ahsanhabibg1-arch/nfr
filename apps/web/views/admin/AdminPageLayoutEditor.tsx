@@ -153,11 +153,25 @@ const CATEGORY_LABELS: Record<BlockCategory, string> = {
 
 const CATEGORY_ORDER: BlockCategory[] = ['hero', 'editorial', 'content', 'rodeo', 'info', 'cta', 'directory', 'media', 'layout'];
 
-type PropTab = 'content' | 'style' | 'layout' | 'advanced' | 'seo';
+/**
+ * FIX-02 Step D — the Properties groups.
+ *
+ * Order follows the question an editor is actually asking, from what the block
+ * says to how it looks to whether it appears at all. `tabsWithContent` already
+ * hides a group with nothing in it, so a block that declares only copy still
+ * shows a single "Content" group and no empty shelves.
+ *
+ * "Appearance" replaces the old "Style" LABEL only; the stored tab key is still
+ * `style`, so no existing declaration had to move. See `PropDef.tab`.
+ */
+type PropTab = 'content' | 'data' | 'actions' | 'layout' | 'style' | 'visibility' | 'advanced' | 'seo';
 const PROP_TABS: { id: PropTab; label: string }[] = [
   { id: 'content', label: 'Content' },
-  { id: 'style', label: 'Style' },
+  { id: 'data', label: 'Data & Selection' },
+  { id: 'actions', label: 'Actions' },
   { id: 'layout', label: 'Layout' },
+  { id: 'style', label: 'Appearance' },
+  { id: 'visibility', label: 'Visibility' },
   { id: 'advanced', label: 'Advanced' },
   { id: 'seo', label: 'SEO' },
 ];

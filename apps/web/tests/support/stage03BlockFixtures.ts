@@ -44,6 +44,41 @@ export const SELECT_EXPECTATIONS: Record<string, Record<string, { value: string;
   'cta-banner': { bgColor: { value: 'light', expect: 'bg-stone-100' } },
 };
 
+/**
+ * FIX-02 — expectations for a DEFAULT-ON boolean property.
+ *
+ * WHY THESE CANNOT USE A SENTINEL. The sentinel contract is "set the property,
+ * find the value in the output". A boolean has no value to find: it decides
+ * whether a fragment of markup exists. And every boolean FIX-02 added defaults
+ * to ON — the filter strip and the archive link have always rendered — so the
+ * property's observable effect is markup DISAPPEARING when it is set to false.
+ * Asserting `toContain(sentinel)` against that is unsatisfiable, which is how
+ * `sentinelFor`'s text fallback silently became the wrong test for a type the
+ * registry had never had before.
+ *
+ * So the assertion is inverted, and in being inverted it proves MORE than the
+ * sentinel form does: the fragment must be present when the property is unset
+ * (the default is genuinely on, for every layout stored before FIX-02) and
+ * absent when it is false (the control genuinely reaches the renderer). A
+ * control that did nothing fails the second half; a control that changed the
+ * default fails the first.
+ *
+ * `fragment` must be unique to the markup the property governs. A fragment that
+ * also appears elsewhere in the block would pass the presence half on unrelated
+ * output, which is the failure mode the `without` check in the select contract
+ * exists to prevent.
+ */
+export const BOOLEAN_EXPECTATIONS: Record<string, Record<string, { fragment: string }>> = {
+  // The category tab strip; `scrollbar-none` appears on no other element here.
+  'latest-coverage': { showFilters: { fragment: 'scrollbar-none' } },
+  // The classification filter row, identified by its own hint text.
+  competition: { showFilters: { fragment: 'Click any discipline for rules' } },
+  // `HomeArticleFeed`'s archive link, named after each section.
+  'plan-and-watch': { showFooterLink: { fragment: 'More from NFR Plan' } },
+  entertainment: { showFooterLink: { fragment: 'More from NFR Entertainment' } },
+  'events-shopping': { showFooterLink: { fragment: 'More from NFR Events' } },
+};
+
 /* ── Minimal entity fixtures ────────────────────────────────────────── */
 
 export function makeArticle(i = 1, overrides: Partial<Article> = {}): Article {

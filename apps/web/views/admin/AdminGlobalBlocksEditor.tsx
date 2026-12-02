@@ -4,6 +4,7 @@ import React, { useCallback, useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { AdminModal } from '@/components/admin/AdminModal';
 import { RichTextBodyEditor } from '@/components/admin/editor/RichTextBodyEditor';
+import { MediaField } from '@/components/admin/editor/MediaField';
 import type { ContentBlock } from '@/types';
 import type { GlobalBlockRow, GlobalBlockUsage } from '@/lib/cms/globalBlockService';
 import {
@@ -345,19 +346,30 @@ export const AdminGlobalBlocksEditor: React.FC<Props> = ({ blocks, canManage }) 
                   </select>
                 </div>
               </div>
+              {/*
+                FIX-01 — the Media Library, not a URL box.
+
+                The image is chosen through `MediaField`, which wraps the SAME
+                `MediaPickerModal` the Article Editor and the Page Builder use:
+                one library, one upload endpoint, one rights check. Typing a URL
+                is still possible behind "Edit the URL by hand", so the existing
+                blocks that point at `/assets/images/...` keep working and stay
+                editable.
+
+                Draft isolation needs nothing here: HOME-03.01 routes these two
+                values through `draftConfig`, so changing the image changes the
+                draft only and the live block keeps its picture until Publish.
+              */}
               {form.type === 'FEATURED_STORY' && (
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className={lbl} htmlFor="gb-media">Image URL</label>
-                    <input id="gb-media" className={inp} value={form.mediaUrl} placeholder="/assets/images/…"
-                      onChange={(e) => setForm({ ...form, mediaUrl: e.target.value })} />
-                  </div>
-                  <div>
-                    <label className={lbl} htmlFor="gb-alt">Image alt text</label>
-                    <input id="gb-alt" className={inp} value={form.mediaAlt}
-                      onChange={(e) => setForm({ ...form, mediaAlt: e.target.value })} />
-                  </div>
-                </div>
+                <MediaField
+                  idPrefix="gb-media"
+                  label="Featured image"
+                  altLabel="Image alt text"
+                  helpText="Used by the Featured plate presentation. Draft changes go live only when you press Publish."
+                  disabled={!canManage}
+                  value={{ url: form.mediaUrl, alt: form.mediaAlt }}
+                  onChange={({ url, alt }) => setForm({ ...form, mediaUrl: url, mediaAlt: alt })}
+                />
               )}
             </section>
 

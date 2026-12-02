@@ -38,16 +38,37 @@ describe('Task 4 — Quick Access helpText polish', () => {
     expect(desc?.helpText).toBeFalsy();
   });
 
-  it('quick-access editableProps still have 3 props', () => {
-    expect(quickAccess.editableProps).toHaveLength(3);
+  /**
+   * FIX-02 — these two assertions used to pin the block to EXACTLY three
+   * properties and EXACTLY three defaults.
+   *
+   * That was a faithful record of Task 4's scope: Task 4 only polished help
+   * text, so "nothing else moved" was the thing worth proving. It is not a
+   * statement that the block may never gain a control, and read as one it
+   * forbids the layout and appearance properties FIX-02 adds to every homepage
+   * band — the block would have been the one section an editor could not size
+   * or space, for no reason but the shape of an old test.
+   *
+   * What Task 4 actually cared about is preserved exactly, and now stated
+   * directly: the three copy properties are still there, still in order, still
+   * the same types, and their defaults are untouched. Additions are allowed;
+   * changes to those three are not.
+   */
+  it('quick-access keeps its three copy props, unchanged and first', () => {
+    expect(quickAccess.editableProps.slice(0, 3).map((p) => [p.key, p.type]))
+      .toEqual([['kicker', 'text'], ['title', 'text'], ['description', 'textarea']]);
   });
 
-  it('quick-access defaultProps are unchanged', () => {
-    expect(quickAccess.defaultProps).toEqual({
+  it('quick-access copy defaults are unchanged', () => {
+    expect(quickAccess.defaultProps).toMatchObject({
       kicker: 'Quick Links',
       title: 'NFR Quick Access',
       description: '',
     });
+  });
+
+  it('quick-access gains no background control — its colours are dark-only', () => {
+    expect(quickAccess.editableProps.some((p) => p.key === 'background')).toBe(false);
   });
 
   it('quick-access maxInstances is still 1', () => {

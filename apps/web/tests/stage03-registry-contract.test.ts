@@ -30,7 +30,8 @@ const {
   HOMEPAGE_SECTIONS, SECTION_LANDING_SECTIONS, DETAIL_TEMPLATE_SECTIONS, DIRECTORY_SECTIONS,
 } = await import('../lib/cms/sectionRegistry');
 const {
-  BLOCK_FIXTURES, EXEMPTIONS, RESOLVER_LEVEL_PROP_TYPES, SELECT_EXPECTATIONS, sentinelFor,
+  BLOCK_FIXTURES, EXEMPTIONS, RESOLVER_LEVEL_PROP_TYPES, SELECT_EXPECTATIONS,
+  BOOLEAN_EXPECTATIONS, sentinelFor,
 } = await import('./support/stage03BlockFixtures');
 
 import type { SectionSlot } from '../lib/cms/sectionRegistry';
@@ -63,7 +64,12 @@ function renderBlock(type: string, props: Record<string, unknown>, data: Record<
 /** What the contract expects of one declared property. */
 type Verdict =
   | { kind: 'exempt'; reason: string }
-  | { kind: 'sentinel'; value: string; expect: string };
+  | { kind: 'sentinel'; value: string; expect: string }
+  /**
+   * FIX-02 — a default-ON boolean, whose effect is markup disappearing.
+   * See `BOOLEAN_EXPECTATIONS` for why the assertion has to be inverted.
+   */
+  | { kind: 'toggle'; fragment: string };
 
 function classify(blockType: string, prop: PropDefLike): Verdict {
   const exemption = EXEMPTIONS[`${blockType}.${prop.key}`] ?? EXEMPTIONS[blockType];
@@ -74,6 +80,17 @@ function classify(blockType: string, prop: PropDefLike): Verdict {
     const s = SELECT_EXPECTATIONS[blockType]?.[prop.key];
     if (!s) return { kind: 'exempt', reason: 'VIA_RESOLVER' };
     return { kind: 'sentinel', ...s };
+  }
+  if (prop.type === 'boolean') {
+    const b = BOOLEAN_EXPECTATIONS[blockType]?.[prop.key];
+    /*
+      NO EXEMPTION FALLBACK, unlike `select`. A boolean property cannot be
+      consumed "via the resolver" — it governs markup — so a missing entry is an
+      unproven control, and the contract says so by failing rather than by
+      quietly exempting it.
+    */
+    if (!b) return { kind: 'toggle', fragment: '__NO_BOOLEAN_EXPECTATION_REGISTERED__' };
+    return { kind: 'toggle', ...b };
   }
   return { kind: 'sentinel', ...sentinelFor(prop.type, prop.key) };
 }
@@ -177,6 +194,23 @@ describe('Stage 03 Task A — declared properties reach rendered output', () => 
         // type. Anything else would be a silent exemption.
         expect(Boolean(entry) || byType, `${blockType}.${prop.key} is exempt but unregistered`).toBe(true);
         if (entry) expect(entry.note.length, `${blockType}.${prop.key} needs a reason`).toBeGreaterThan(20);
+      });
+      continue;
+    }
+
+    if (verdict.kind === 'toggle') {
+      it(`${blockType}.${prop.key} — defaults on, and turning it off removes its markup`, () => {
+        const fixture = BLOCK_FIXTURES[blockType];
+        expect(fixture, `no fixture for ${blockType}`).toBeDefined();
+
+        const base = { ...(fixture.baseProps ?? {}) };
+        const unset = renderBlock(blockType, base, fixture.data);
+        expect(unset, `${blockType}.${prop.key} must default to on for layouts stored without it`)
+          .toContain(verdict.fragment);
+
+        const off = renderBlock(blockType, { ...base, [prop.key]: false }, fixture.data);
+        expect(off, `${blockType}.${prop.key} = false did not reach the renderer`)
+          .not.toContain(verdict.fragment);
       });
       continue;
     }

@@ -4,22 +4,42 @@ import React from 'react';
 import Link from 'next/link';
 import { QuickLinkItem } from '../../types';
 import { type SectionCopy, copyOr } from './sectionCopy';
+import { sectionShell, cardGapClass, type SectionShellInput, type CardGap } from '../../lib/cms/sectionAppearance';
 
 interface QuickAccessProps {
   items: QuickLinkItem[];
   onNavigateSection?: (sectionId: string) => void;
   /** Page Builder copy overrides. */
   copy?: SectionCopy;
+  /**
+   * FIX-02 — spacing and content width only.
+   *
+   * NO BACKGROUND CONTROL, deliberately. Every colour in this module's header
+   * and cards is written for a dark surface — `text-white`, `text-stone-300`,
+   * `border-white/10`, gold on charcoal. Offering a sand background here would
+   * have produced white text on cream: a control that technically applies and
+   * visibly breaks the section. The registry declares no `background` property
+   * for this block, so `navy` remains its surface.
+   */
+  appearance?: SectionShellInput;
+  /** FIX-02 — cards per row at desktop width. 5 is the existing value. */
+  columns?: 3 | 4 | 5;
+  cardGap?: CardGap;
 }
 
 export const QuickAccess: React.FC<QuickAccessProps> = ({
   items,
   onNavigateSection,
   copy = {},
+  appearance = {},
+  columns = 5,
+  cardGap,
 }) => {
+  const shell = sectionShell({ spacing: appearance.spacing, width: appearance.width }, { background: 'navy', padding: 'py-12' });
+  const grid = columns === 3 ? 'lg:grid-cols-3' : columns === 4 ? 'lg:grid-cols-4' : 'lg:grid-cols-5';
   return (
-    <section id="quick-access" className="w-full bg-[#1E293B] text-white py-12 border-b border-white/10">
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8">
+    <section id="quick-access" className={`w-full ${shell.sectionClass}`}>
+      <div className={`${shell.containerClass} mx-auto px-4 sm:px-6 lg:px-8`}>
         {/* Section Header */}
         <div className="flex flex-col md:flex-row md:items-end justify-between mb-8 pb-4 border-b border-white/10 gap-3">
           <div>
@@ -36,7 +56,7 @@ export const QuickAccess: React.FC<QuickAccessProps> = ({
         </div>
 
         {/* 5-Column / Grid Quick Access Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <div className={`grid grid-cols-1 sm:grid-cols-2 ${grid} ${cardGap ? cardGapClass(cardGap) : 'gap-4'}`}>
           {items.map((item) => {
             const cardContent = (
               <>

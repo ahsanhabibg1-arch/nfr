@@ -14,6 +14,7 @@ import {
   toDisciplineClassification,
   type DisciplineClassification,
 } from '../../lib/content/disciplineClassifications';
+import { sectionShell, type SectionShellInput } from '../../lib/cms/sectionAppearance';
 
 interface CompetitionSectionProps {
   disciplines: Discipline[];
@@ -28,13 +29,26 @@ interface CompetitionSectionProps {
    */
   /** Page Builder copy overrides. */
   copy?: SectionCopy;
+  /** FIX-02 — shared background / spacing / width, unset = this section's own. */
+  appearance?: SectionShellInput;
+  /**
+   * FIX-02 — the classification filter strip above the discipline cards.
+   *
+   * Default TRUE, as it has always rendered. The strip is derived from the
+   * disciplines present, so a site that has classified none of them gets a row
+   * with nothing to choose between; this is how an editor hides it.
+   */
+  showFilters?: boolean;
 }
 
 export const CompetitionSection: React.FC<CompetitionSectionProps> = ({
   disciplines,
   copy = {},
+  appearance = {},
+  showFilters = true,
 }) => {
   const [filter, setFilter] = useState<string>('all');
+  const shell = sectionShell(appearance, { background: 'white', padding: 'py-16' });
 
   /**
    * The filter buttons, DERIVED entirely from the disciplines on the page.
@@ -85,9 +99,10 @@ export const CompetitionSection: React.FC<CompetitionSectionProps> = ({
   }, [disciplines, filter]);
 
   return (
-    <section id="competition" className="w-full bg-[#FFFFFF] text-[#0F1115] py-16 border-b border-stone-300">
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8">
+    <section id="competition" className={`w-full ${shell.sectionClass}`}>
+      <div className={`${shell.containerClass} mx-auto px-4 sm:px-6 lg:px-8`}>
         <SectionHeading
+          dark={shell.dark}
           kicker={copyOr(copy.kicker, 'Competition')}
           title={copyOr(copy.title, 'The Seven NFR Disciplines')}
           description={copyOr(copy.description, 'Guides to the seven disciplines contested at the NFR: what each event involves and how it is scored.')}
@@ -108,6 +123,7 @@ export const CompetitionSection: React.FC<CompetitionSectionProps> = ({
           hit area, and remain reachable in order by keyboard and screen reader.
           Nothing is hidden to make the measurement pass.
         */}
+        {showFilters && (
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-3 mb-8 pb-3 border-b border-stone-200">
           <div className="flex flex-wrap items-center gap-2">
             {[{ key: 'all', label: `All ${disciplines.length} Events` },
@@ -130,6 +146,7 @@ export const CompetitionSection: React.FC<CompetitionSectionProps> = ({
             Click any discipline for rules &amp; 50/50 scoring analysis
           </span>
         </div>
+        )}
 
         {/* 7 Disciplines Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-6">

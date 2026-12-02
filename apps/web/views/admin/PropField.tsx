@@ -123,9 +123,25 @@ export function SimplePropField({ blockId, slot, prop, def, onChange }: SimpleFi
   }
 
   if (prop.type === 'boolean') {
+    /**
+     * FIX-02 — an ABSENT boolean shows the registry's default, not `false`.
+     *
+     * `checked={!!val}` was right while every boolean property defaulted to
+     * off. FIX-02 introduces several that default to ON — "Show category
+     * filters", "Show the archive link" — and those are absent from every
+     * layout stored before it. The checkbox would have rendered unticked while
+     * the live page showed the filters, so the panel would have been stating
+     * the opposite of the truth, and ticking then unticking the box would have
+     * looked like a no-op while actually turning a visible control off.
+     *
+     * Reading `defaultProps` is the same resolution the renderer performs for a
+     * missing property, so the panel and the page now agree.
+     */
+    const fallback = Boolean(def?.defaultProps?.[prop.key]);
+    const checked = typeof val === 'boolean' ? val : fallback;
     return (
       <PropFieldShell blockId={blockId} prop={prop} unmet={unmet} labelPosition="after">
-        <input id={id} type="checkbox" checked={!!val} aria-describedby={described}
+        <input id={id} type="checkbox" checked={checked} aria-describedby={described}
           className="rounded border-stone-300"
           onChange={(e) => onChange(prop.key, e.target.checked)} />
       </PropFieldShell>

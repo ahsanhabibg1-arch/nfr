@@ -1,10 +1,13 @@
 import React from 'react';
+import Link from 'next/link';
 import { Article } from '../../types';
 import { SectionHeading } from '../SectionHeading';
 import { HomeArticleFeed } from './HomeArticleFeed';
 import { ROUTES } from '../../config/routes';
 import { type SectionCopy, copyOr } from './sectionCopy';
-import type { SectionEmptyReason } from '../../lib/cms/sectionRegistry';
+import type { SectionEmptyReason, SectionLayout } from '../../lib/cms/sectionRegistry';
+import { sectionShell, type SectionShellInput, type CardGap } from '../../lib/cms/sectionAppearance';
+import { FeaturedWithSidebar } from './FeaturedWithSidebar';
 
 interface LearningSectionProps {
   /** Published evergreen or explicitly filtered educational articles (database). */
@@ -33,6 +36,12 @@ interface LearningSectionProps {
    */
   sourceLabel?: string;
   sourceHref?: string;
+  /** FIX-02 — `grid` (the existing presentation) or featured + sidebar. */
+  layout?: SectionLayout;
+  /** FIX-02 — shared background / spacing / width, unset = this section's own. */
+  appearance?: SectionShellInput;
+  columns?: 2 | 3 | 4;
+  cardGap?: CardGap;
 }
 
 /**
@@ -47,6 +56,10 @@ export const LearningSection: React.FC<LearningSectionProps> = ({
   emptyReason,
   sourceLabel,
   sourceHref,
+  layout = 'grid',
+  appearance = {},
+  columns,
+  cardGap,
 }) => {
   if (articles.length === 0 && !emptyReason) return null;
 
@@ -68,11 +81,14 @@ export const LearningSection: React.FC<LearningSectionProps> = ({
   const sourcePath = sourceHref?.trim() || ROUTES.COVERAGE;
   const destination = copy.ctaUrl?.trim() || sourcePath;
   const sectionName = sourceLabel?.trim() || 'NFR Coverage';
+  const shell = sectionShell(appearance, { background: 'white', padding: 'py-16' });
+  const useFeatured = layout === 'featured-sidebar' && articles.length > 0;
 
   return (
-    <section id="learning" className="w-full bg-[#FFFFFF] text-[#0F1115] py-16 border-b border-stone-300">
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8">
+    <section id="learning" className={`w-full ${shell.sectionClass}`}>
+      <div className={`${shell.containerClass} mx-auto px-4 sm:px-6 lg:px-8`}>
         <SectionHeading
+          dark={shell.dark}
           kicker={copyOr(copy.kicker, 'Rodeo 101')}
           title={copyOr(copy.title, 'Rules, Formats & Rodeo History')}
           description={copyOr(copy.description, 'Evergreen explainers on how rodeo competition works.')}
@@ -84,13 +100,29 @@ export const LearningSection: React.FC<LearningSectionProps> = ({
           carries a CTA, because both would point at `destination` and a second
           link to the same place adds nothing but noise.
         */}
-        <HomeArticleFeed
-          articles={articles}
-          emptyReason={emptyReason}
-          sectionPath={destination}
-          sectionName={sectionName}
-          footerLink={!hasCta}
-        />
+        {useFeatured ? (
+          <>
+            <FeaturedWithSidebar featured={articles[0]} related={articles.slice(1)} />
+            {!hasCta && (
+              <div className="mt-6 text-right">
+                <Link href={destination} className={`text-xs font-semibold uppercase tracking-wider ${shell.dark ? 'text-[#D4A757]' : 'text-[#8B5E3C]'} hover:underline`}>
+                  More from {sectionName} &rarr;
+                </Link>
+              </div>
+            )}
+          </>
+        ) : (
+          <HomeArticleFeed
+            articles={articles}
+            emptyReason={emptyReason}
+            theme={shell.tone}
+            columns={columns}
+            cardGap={cardGap}
+            sectionPath={destination}
+            sectionName={sectionName}
+            footerLink={!hasCta}
+          />
+        )}
       </div>
     </section>
   );

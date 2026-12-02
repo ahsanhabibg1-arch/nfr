@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { SectionHeading } from '../SectionHeading';
 import { ROUTES } from '../../config/routes';
 import { type SectionCopy, copyOr } from './sectionCopy';
+import { sectionShell, type SectionShellInput } from '../../lib/cms/sectionAppearance';
 
 /** Database-backed hub / recurring-event cards (lib/rodeoContent listPublicHubs / listPublicEvents). */
 export interface MoreRodeoHubCard {
@@ -26,6 +27,16 @@ interface MoreRodeoSectionProps {
   recurringEvents: MoreRodeoEventCard[];
   /** Page Builder copy overrides. */
   copy?: SectionCopy;
+  /** FIX-02 — shared background / spacing / width, unset = this section's own. */
+  appearance?: SectionShellInput;
+  /**
+   * FIX-02 — which tab opens first.
+   *
+   * `events` is the existing default. This is the only behaviour of the module
+   * an editor could reasonably want to change and the renderer already
+   * supports: both tabs are built from the same data either way.
+   */
+  defaultTab?: 'events' | 'hubs';
 }
 
 /**
@@ -33,8 +44,11 @@ interface MoreRodeoSectionProps {
  * their canonical pages. Edition dates, purses and attendance are NOT shown here — those
  * belong on edition pages, sourced and verified (Requirements v2.0 §1, WEB-07).
  */
-export const MoreRodeoSection: React.FC<MoreRodeoSectionProps> = ({ hubs, recurringEvents, copy = {} }) => {
-  const [activeTab, setActiveTab] = useState<'events' | 'hubs'>('events');
+export const MoreRodeoSection: React.FC<MoreRodeoSectionProps> = ({
+  hubs, recurringEvents, copy = {}, appearance = {}, defaultTab = 'events',
+}) => {
+  const [activeTab, setActiveTab] = useState<'events' | 'hubs'>(defaultTab);
+  const shell = sectionShell(appearance, { background: 'sand', padding: 'py-16' });
   const tabClass = (active: boolean) =>
     `px-3.5 py-1.5 text-xs font-semibold uppercase tracking-wider rounded-sm transition-colors ${
       active ? 'bg-[#0F1115] text-[#D4A757]' : 'bg-white text-stone-600 hover:text-stone-900 border border-stone-200'
@@ -42,9 +56,10 @@ export const MoreRodeoSection: React.FC<MoreRodeoSectionProps> = ({ hubs, recurr
   const card = 'bg-white border border-stone-300 rounded-sm p-6 hover:border-[#8B5E3C] hover:shadow-md transition-all duration-200 group flex flex-col justify-between';
 
   return (
-    <section id="more-rodeo" className="w-full bg-[#F7F3EA] text-[#0F1115] py-16 border-b border-stone-300">
-      <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8">
+    <section id="more-rodeo" className={`w-full ${shell.sectionClass}`}>
+      <div className={`${shell.containerClass} mx-auto px-4 sm:px-6 lg:px-8`}>
         <SectionHeading
+          dark={shell.dark}
           kicker={copyOr(copy.kicker, 'More Rodeo')}
           title={copyOr(copy.title, 'More Rodeo: Hubs & Recurring Events')}
           description={copyOr(copy.description, 'Rodeo beyond the NFR: regional and thematic hubs, recurring events and their annual editions.')}
