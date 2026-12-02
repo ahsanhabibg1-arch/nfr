@@ -202,6 +202,16 @@ export function toArticle(row: ArticleWithRelations): Article {
     category: row.category.name as PrimarySection,
     // Stage 03 (R-3): from the join already in `articleInclude` — no extra query.
     categorySlug: row.category.slug,
+    /**
+     * HOME-03.03 — the STABLE category id, from the same join.
+     *
+     * A homepage section's configured content source is a `Category.id`, and
+     * checking a hand-picked article against that source needs the article's own
+     * id rather than its display name or its slug — both of which an
+     * administrator can rename. No extra query: `articleInclude` already loads
+     * the whole category row for `name` and `slug`.
+     */
+    categoryId: row.category.id,
     articleType: (row.articleType as Article['articleType']) ?? undefined,
     status: workflowStatus === 'published' ? 'published' : workflowStatus === 'archived' ? 'archived' : 'draft',
     workflowStatus,

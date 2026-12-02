@@ -10,6 +10,8 @@ import {
   parseVideoReference, videoWatchUrl, VIDEO_PROVIDER_LABEL,
 } from '../../../lib/content/articleEmbeds';
 import { insertableBlock } from '../../../lib/content/articleBlockTemplates';
+import { emptyCtaGroup } from '../../../lib/content/ctaSchema';
+import { CtaGroupFields } from './CtaGroupFields';
 
 /**
  * Read-only rendering of a formatted block, using the SAME renderer the public
@@ -228,6 +230,18 @@ export const RichBlockEditor: React.FC<RichBlockEditorProps> = ({
         break;
       case 'divider':
         newBlock = { type: 'divider' };
+        break;
+      /**
+       * GB-02.04 — built from the SHARED template, like the newer types below,
+       * so a group created in the Blocks composer and one created from the
+       * Write surface's Insert menu start identically.
+       *
+       * `globalBlockRef` is deliberately absent: it needs the picker to choose
+       * a block, and the composer has no picker. It is inserted from the Write
+       * surface, and an existing one remains editable and removable here.
+       */
+      case 'ctaGroup':
+        newBlock = emptyCtaGroup() as ContentBlock;
         break;
       /**
        * The newer block types come from the shared templates, which the Write
@@ -1219,6 +1233,41 @@ export const RichBlockEditor: React.FC<RichBlockEditorProps> = ({
                   <span>&mdash; Section Separator &mdash;</span>
                 </div>
               )}
+
+              {/*
+                GB-02.04 — the CTA group's fields.
+
+                This is what makes `ctaGroup` a real editor integration rather
+                than a schema entry: an inserted group is selected as an atom in
+                the writing surface, which opens this panel, and every property
+                the schema models is editable here. Without it the block would
+                round-trip correctly and be impossible to configure.
+              */}
+              {block.type === 'ctaGroup' && (
+                <CtaGroupFields block={block} onChange={(next) => updateBlock(index, next)} />
+              )}
+
+              {/*
+                GB-02.05 — a reference is NOT editable here, by design.
+
+                There is nothing to edit: the block holds an id, and the content
+                lives in the Global Block. Offering fields would invite someone
+                to override a central value locally, which is exactly the
+                copied-snapshot behaviour this feature replaces. The panel
+                states what it points at and what to do about it.
+              */}
+              {block.type === 'globalBlockRef' && (
+                <div className="space-y-1 rounded-xs border border-dashed border-stone-300 bg-stone-50 p-3">
+                  <div className="text-xs font-semibold text-stone-800">
+                    {block.label ?? 'Reusable global block'}
+                  </div>
+                  <p className="text-[10px] font-mono text-ink-muted break-all">{block.blockId || '(no block selected)'}</p>
+                  <p className="text-[10px] text-stone-500">
+                    Content comes from Website &amp; Navigation → Global Blocks. Edit it there and republish; every
+                    article referencing it updates. Remove this card to drop the reference.
+                  </p>
+                </div>
+              )}
               </>
               )}
             </div>
@@ -1254,6 +1303,7 @@ export const RichBlockEditor: React.FC<RichBlockEditorProps> = ({
                   { label: '+ Notes', type: 'footnotes' as const },
                   { label: '+ Gallery', type: 'gallery' as const },
                   { label: '+ Video', type: 'video' as const },
+                  { label: '+ CTA Buttons', type: 'ctaGroup' as const },
                   { label: '+ Divider', type: 'divider' as const },
                 ].map((item) => (
                   <button

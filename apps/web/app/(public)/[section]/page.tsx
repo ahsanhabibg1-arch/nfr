@@ -2,6 +2,8 @@ import type { Metadata } from 'next';
 import { notFound } from 'next/navigation';
 import { SectionLandingView } from '@/views/SectionLandingView';
 import { SubcategoryArchiveView } from '@/views/SubcategoryArchiveView';
+import { getActiveBlocksForPlacement } from '@/lib/cms/globalBlockService';
+import { GlobalBlockRenderer } from '@/components/public/GlobalBlockRenderer';
 import { getSectionMeta, getAllSectionKeys } from '@/lib/content';
 import { getSubcategoryBySlug, getAllSubcategorySlugs } from '@/lib/cms/subcategoryContent';
 import { buildMetadata, breadcrumbJsonLd, faqPageJsonLd, JsonLd } from '@/lib/seo';
@@ -89,6 +91,24 @@ export default async function SectionOrSubcategoryPage({ params }: Params) {
 
   const meta = await getSectionMeta(section);
   if (meta) {
+    /*
+      GB-02.06 — section landing placements, targeted by the section's stable
+      key (`PRIMARY_SECTIONS[...].id`). Section landings are compiled-in page
+      families rather than database rows, so that key IS the managed identifier.
+
+      THE NFR PLAN & WATCH CASE, specifically. §10 asks that this route be
+      verified rather than assumed to share a renderer with /categories/:
+      `/plan-watch/` renders SectionLandingView from THIS file, while
+      `/categories/nfr-plan-watch/` renders CategoryArchiveView from a
+      different one. They are two routes with two renderers, so each is wired
+      separately here and in the category page — and because the placement keys
+      differ (`section-*` vs `category-*`), a block assigned to one does not
+      silently duplicate onto the other.
+    */
+    const [sectionTopBlocks, sectionBottomBlocks] = await Promise.all([
+      getActiveBlocksForPlacement('section-top', meta.id),
+      getActiveBlocksForPlacement('section-bottom', meta.id),
+    ]);
     return (
       <>
         <JsonLd
@@ -97,7 +117,9 @@ export default async function SectionOrSubcategoryPage({ params }: Params) {
             { name: meta.name, path: meta.path },
           ])}
         />
+        <GlobalBlockRenderer blocks={sectionTopBlocks} />
         <SectionLandingView sectionKey={section} draft={draft} />
+        <GlobalBlockRenderer blocks={sectionBottomBlocks} />
         <ViewBeacon entityType="SECTION" entityId={section} path={meta.path} />
       </>
     );
@@ -106,9 +128,11 @@ export default async function SectionOrSubcategoryPage({ params }: Params) {
   const sub = await getSubcategoryBySlug(section);
   if (!sub) notFound();
 
-  const [seo, faqs] = await Promise.all([
+  const [seo, faqs, subcategoryTopBlocks, subcategoryBottomBlocks] = await Promise.all([
     getEntitySeo('SUBCATEGORY', sub.id),
     listPublicFaqs('SUBCATEGORY', sub.id),
+    getActiveBlocksForPlacement('subcategory-top', sub.id),
+    getActiveBlocksForPlacement('subcategory-bottom', sub.id),
   ]);
   const faqLd = faqPageJsonLd(faqs);
   /**
@@ -125,7 +149,18 @@ export default async function SectionOrSubcategoryPage({ params }: Params) {
   return (
     <>
       <JsonLd data={faqLd ? [crumb, faqLd] : crumb} />
+      {/*
+        GB-02.06 — the subcategory archive, targeted by the SUBCATEGORY's own
+        managed id.
+
+        §10 asks for the smallest compatible integration rather than a whole
+        `template:subcategory` Page Builder family, and this is it: two
+        placements on the existing view, no new page-layout family, no new
+        builder surface.
+      */}
+      <GlobalBlockRenderer blocks={subcategoryTopBlocks} />
       <SubcategoryArchiveView sub={sub} />
+      <GlobalBlockRenderer blocks={subcategoryBottomBlocks} />
       {(seo?.intro || faqs.length > 0) && (
         <div className="max-w-3xl mx-auto px-4 sm:px-6 pb-10">
           <EntityIntro intro={seo?.intro} />

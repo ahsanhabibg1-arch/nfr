@@ -6,6 +6,26 @@ import * as pl from '@/lib/cms/pageLayoutService';
 import type { SectionSlot } from '@/lib/cms/sectionRegistry';
 import { prisma } from '@/lib/db';
 import { ADMIN_LAYOUT_PATH, publishedPathsFor } from '@/lib/cms/layoutCachePaths';
+import { z } from 'zod';
+import { analyzeLayoutSelections, type SelectionReport } from '@/lib/cms/selectionDiagnostics';
+
+/**
+ * The shape `analyzeSelectionsAction` accepts from the editor.
+ *
+ * Deliberately PERMISSIVE about props, and deliberately strict about the four
+ * fields the rule reads (`id`, `sectionType`, `visible`, `order`). The panel
+ * runs against a layout the editor is still editing, including one that carries
+ * legacy or undeclared keys - `pageLayoutService` already warns about those
+ * without rejecting them, and a diagnostic endpoint must not be the thing that
+ * refuses to look at a layout that needs diagnosing.
+ */
+const SelectionSlotSchema = z.object({
+  id: z.string().min(1).max(200),
+  sectionType: z.string().min(1).max(100),
+  visible: z.boolean(),
+  order: z.number(),
+  props: z.record(z.string(), z.unknown()).default({}),
+});
 
 /**
  * SCOPED CACHE INVALIDATION (Stage 08 Task D, owner decision D-08).
@@ -96,6 +116,19 @@ export async function restoreDefaultsAction(pageKey: string): Promise<ActionResu
 export interface FeaturedPickerItem {
   id: string; title: string; slug: string; type: string;
   imageUrl?: string; publishedAt?: string; excerpt?: string;
+  /**
+   * HOME-02.01 - the reference's publication state, for the picker's badge.
+   *
+   * `resolveArticleDetailsAction` deliberately looks up articles in ANY
+   * workflow status, because the editor has to be able to SEE a pin pointing at
+   * an unpublished article in order to remove it. Returning the state alongside
+   * is what stops that lookup from quietly implying the pin is fine.
+   *
+   * Absent on a candidate from `listFeaturedCandidatesAction`, which only ever
+   * offers published articles.
+   */
+  state?: 'published' | 'unpublished' | 'missing';
+  workflowStatus?: string;
 }
 
 export async function listFeaturedCandidatesAction(
@@ -119,6 +152,12 @@ export async function listFeaturedCandidatesAction(
         imageUrl: a.heroImageUrl ?? undefined,
         publishedAt: a.publishedAt?.toISOString(),
         excerpt: a.excerpt?.slice(0, 80),
+        /**
+         * HOME-02.01 requirement 4 - the candidate list is published-only, and
+         * now says so rather than leaving the editor to infer it. The `where`
+         * above already enforces it; this is the same fact, carried to the UI.
+         */
+        state: 'published' as const,
       })));
     }
     if (entityType === 'rodeo-hub' || !entityType) {
@@ -142,20 +181,35 @@ export async function resolveArticleDetailsAction(
     if (!ids.length || ids.length > 50) return { ok: true, items: [] };
     const articles = await prisma.article.findMany({
       where: { id: { in: ids } },
-      select: { id: true, title: true, slug: true, heroImageUrl: true, publishedAt: true, excerpt: true },
+      select: { id: true, title: true, slug: true, heroImageUrl: true, publishedAt: true, excerpt: true, workflowStatus: true },
     });
     const map = new Map(articles.map((a) => [a.id, a]));
-    const items: FeaturedPickerItem[] = ids
-      .filter((id) => map.has(id))
-      .map((id) => {
-        const a = map.get(id)!;
-        return {
-          id: a.id, title: a.title, slug: a.slug, type: 'article',
-          imageUrl: a.heroImageUrl ?? undefined,
-          publishedAt: a.publishedAt?.toISOString(),
-          excerpt: a.excerpt?.slice(0, 80),
-        };
-      });
+    /**
+     * HOME-02.01 requirements 1, 2 and 7 - EVERY requested id comes back, with
+     * what it actually is.
+     *
+     * It used to `.filter((id) => map.has(id))`, so an id matching no article
+     * simply vanished from the response and the editor's card fell back to
+     * showing a truncated version of the id itself. That is how three
+     * placeholder references sat on the live homepage looking like data.
+     *
+     * A `missing` entry is what lets the panel render "no such article - remove
+     * it", which is the repair workflow. An article in any other workflow
+     * status is returned too, titled, and marked `unpublished`: an editor
+     * cannot remove a pin they cannot see.
+     */
+    const items: FeaturedPickerItem[] = ids.map((id) => {
+      const a = map.get(id);
+      if (!a) return { id, title: '', slug: '', type: 'article', state: 'missing' as const };
+      return {
+        id: a.id, title: a.title, slug: a.slug, type: 'article',
+        imageUrl: a.heroImageUrl ?? undefined,
+        publishedAt: a.publishedAt?.toISOString(),
+        excerpt: a.excerpt?.slice(0, 80),
+        state: a.workflowStatus === 'PUBLISHED' ? ('published' as const) : ('unpublished' as const),
+        workflowStatus: a.workflowStatus,
+      };
+    });
     return { ok: true, items };
   } catch (e) { return { ok: false, error: e instanceof Error ? e.message : 'Unknown error' }; }
 }
@@ -228,5 +282,31 @@ export async function getDraftPreviewSections(pageKey: string): Promise<{ ok: tr
     const layout = await prisma.pageLayout.findUnique({ where: { pageKey } });
     if (!layout) return { ok: false, error: 'No draft found for this page.' };
     return { ok: true, sections: layout.draftSections as unknown as SectionSlot[] };
+  } catch (e) { return { ok: false, error: e instanceof Error ? e.message : 'Unknown error' }; }
+}
+
+/**
+ * HOME-02.01 / HOME-02.02 - the Page Builder's selection warnings.
+ *
+ * Takes the sections the editor currently has on screen, not the stored draft,
+ * so the panel reacts to an unsaved edit: an editor who has just removed a bad
+ * pin should see the warning go away before they save, and one who has just
+ * created a duplicate should see it appear.
+ *
+ * Reuses `analyzeLayoutSelections`, which is also what `publishLayout` calls.
+ * The warning the editor reads and the rule that stops the publish are
+ * therefore the same code, so the panel cannot say "fine" to something the
+ * publish will refuse.
+ */
+export async function analyzeSelectionsAction(
+  pageKey: string,
+  sections: unknown,
+): Promise<{ ok: true; report: SelectionReport } | { ok: false; error: string }> {
+  try {
+    await requireActor('system.config');
+    const parsed = z.array(SelectionSlotSchema).max(50).safeParse(sections);
+    if (!parsed.success) return { ok: false, error: 'Invalid sections payload.' };
+    const report = await analyzeLayoutSelections(pageKey, parsed.data as SectionSlot[]);
+    return { ok: true, report };
   } catch (e) { return { ok: false, error: e instanceof Error ? e.message : 'Unknown error' }; }
 }

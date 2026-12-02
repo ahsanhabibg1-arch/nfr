@@ -167,14 +167,30 @@ describe('Batch 32 — Premium Visual Page Builder', () => {
       expect(imageText.editableProps.some((p) => p.tab === 'layout')).toBe(true);
     });
 
-    it('select-type props have options', () => {
-      const selectProps = HOMEPAGE_SECTIONS
+    /**
+     * The rule is "a select is never an empty dropdown". HOME-02.05 added a
+     * second legitimate way to satisfy it: `optionsSource`, where the choices
+     * are MANAGED DATA (categories, subcategories, article types) that the
+     * admin page resolves from the database on each request. Those props
+     * declare no compiled-in options ON PURPOSE - a copy of a managed table
+     * inside the registry is the drift this project has repeatedly removed -
+     * so requiring a literal array would have forced exactly the defect the
+     * rule exists to prevent.
+     *
+     * Either source is accepted; neither is optional.
+     */
+    it('select and multiselect props declare options, or a managed options source', () => {
+      const choiceProps = HOMEPAGE_SECTIONS
         .flatMap((s) => s.editableProps)
-        .filter((p) => p.type === 'select');
-      expect(selectProps.length).toBeGreaterThan(0);
-      for (const p of selectProps) {
-        expect(p.options).toBeDefined();
-        expect(p.options!.length).toBeGreaterThan(0);
+        .filter((p) => p.type === 'select' || p.type === 'multiselect');
+      expect(choiceProps.length).toBeGreaterThan(0);
+      for (const p of choiceProps) {
+        const literal = (p.options?.length ?? 0) > 0;
+        const managed = Boolean(p.optionsSource);
+        expect(literal || managed, `${p.key} offers no choices`).toBe(true);
+        // A prop must not declare both: two sources of truth for one dropdown,
+        // and the managed one silently wins in `withManagedOptions`.
+        expect(literal && managed, `${p.key} declares both literal options and a managed source`).toBe(false);
       }
     });
   });

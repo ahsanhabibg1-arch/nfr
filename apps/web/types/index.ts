@@ -7,6 +7,7 @@ import type { DisciplineClassification } from '../lib/content/disciplineClassifi
 import type { InlineRun } from '../lib/content/articleInline';
 import type { BlockAlignment, BodyHeadingLevel } from '../lib/content/articleBlockStyle';
 import type { VideoProvider } from '../lib/content/articleEmbeds';
+import type { Cta, CtaAlignment } from '../lib/content/ctaSchema';
 
 /**
  * The five FOUNDATIONAL primary sections.
@@ -134,7 +135,24 @@ export type ContentBlock =
    * token; the renderer builds the iframe source from the two, so content never
    * chooses the origin of a frame on the page.
    */
-  | { type: 'video'; provider: VideoProvider; videoId: string; title: string; caption?: string };
+  | { type: 'video'; provider: VideoProvider; videoId: string; title: string; caption?: string }
+  /**
+   * GB-02.04 - a row of call-to-action buttons.
+   *
+   * The button shape lives in `lib/content/ctaSchema.ts` and is imported
+   * rather than restated, so this union and the zod schema that validates it
+   * cannot drift apart about what a CTA is.
+   */
+  | { type: 'ctaGroup'; buttons: Cta[]; align?: CtaAlignment; fullWidth?: boolean }
+  /**
+   * GB-02.05 - a reference to a centrally managed Global Block.
+   *
+   * An id, and optionally the name the editor saw when inserting it. No
+   * content: republishing the block updates every article that points at it,
+   * which a stored snapshot could not do. `label` is editor-only and is never
+   * rendered publicly.
+   */
+  | { type: 'globalBlockRef'; blockId: string; label?: string };
 
 export interface SourceReference {
   id: string;
@@ -202,6 +220,8 @@ export interface Article {
    * the existing `include` costs no extra query.
    */
   categorySlug?: string;
+  /** HOME-03.03 - the stable `Category.id`, for content-source matching. */
+  categoryId?: string;
   subcategory?: string;
   /**
    * Batch 04-E — the STORED article type, as a plain string.

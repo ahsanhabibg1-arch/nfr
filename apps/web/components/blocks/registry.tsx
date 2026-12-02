@@ -100,7 +100,14 @@ function CompetitionBlock({ slot, data }: BlockProps) {
 
 function PlanAndWatchBlock({ slot, data }: BlockProps) {
   const copy = copyFromProps(slot.props);
-  return <PlanAndWatchSection articles={hd(data).articles ?? []} copy={copy} emptyReason={hd(data).emptyReason} />;
+  const d = hd(data);
+  /*
+    HOME-02.04 - `layout` comes from the RESOLVED data, not from `slot.props`.
+    The resolver reads it with `enumProp`, so an absent or hand-edited value
+    becomes `grid` in exactly one place and the Builder preview, the published
+    page and any test cannot disagree about what a stored value means.
+  */
+  return <PlanAndWatchSection articles={d.articles ?? []} copy={copy} emptyReason={d.emptyReason} layout={d.layout} />;
 }
 
 function EntertainmentBlock({ slot, data }: BlockProps) {
@@ -127,7 +134,21 @@ function MoreRodeoBlock({ slot, data }: BlockProps) {
 
 function LearningBlock({ slot, data }: BlockProps) {
   const copy = copyFromProps(slot.props);
-  return <LearningSection articles={hd(data).articles ?? []} copy={copy} />;
+  const d = hd(data);
+  /*
+    HOME-02.07/.08 - the resolved content source travels with the data, so the
+    section's link label and destination describe what it is actually showing
+    instead of the compiled-in `/competition/` it used to assert.
+  */
+  return (
+    <LearningSection
+      articles={d.articles ?? []}
+      copy={copy}
+      emptyReason={d.emptyReason}
+      sourceLabel={d.sourceLabel}
+      sourceHref={d.sourceHref}
+    />
+  );
 }
 
 export const blockRegistry: Record<string, BlockComponent> = {

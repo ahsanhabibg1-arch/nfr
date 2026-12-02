@@ -9,6 +9,7 @@ import { TaskList, TaskItem } from '@tiptap/extension-list';
 import { NodeSelection, Plugin } from '@tiptap/pm/state';
 import { RichBlockEditor } from './RichBlockEditor';
 import { MediaPickerModal } from './MediaPickerModal';
+import { GlobalBlockPickerModal } from './GlobalBlockPickerModal';
 import {
   Superscript, Subscript, BlockAlign, ALIGN_CHOICES, articleTableExtensions, TableColumnAlign, focusInsertedCell,
 } from './richTextExtensions';
@@ -132,6 +133,26 @@ const StructuredBlock = Node.create({
         dom.className =
           'my-3 px-3 py-2 border border-dashed border-stone-300 bg-stone-50 rounded-xs text-[11px] font-mono text-stone-600 select-none';
         const label = block?.type ?? 'unknown';
+        /*
+          GB-02 - name what the card actually HOLDS.
+
+          The generic fallback below reads a `text`, `alt` or `title` field,
+          and neither new block type has one: a CTA group's meaning is in its
+          button labels and a reference's is the block it points at. Without
+          these two cases an author saw `[ctaGroup] - click to edit` and had to
+          open the panel to find out which buttons were in it.
+        */
+        if (block?.type === 'ctaGroup') {
+          const labels = ((block as { buttons?: { label?: string }[] }).buttons ?? [])
+            .map((b) => b.label).filter(Boolean).join(' · ');
+          dom.textContent = `[buttons] ${labels || 'not configured yet'}  - click to edit`;
+          return;
+        }
+        if (block?.type === 'globalBlockRef') {
+          const name = (block as { label?: string }).label;
+          dom.textContent = `[global block] ${name || '(select a block)'}  - content is managed centrally`;
+          return;
+        }
         const detail =
           block && 'text' in block && typeof (block as { text?: string }).text === 'string'
             ? ` — ${(block as { text: string }).text.slice(0, 60)}`
@@ -669,6 +690,16 @@ export const RichTextBodyEditor: React.FC<RichTextBodyEditorProps> = ({
   /** Open while the Media Library is choosing an image to insert at the cursor. */
   const [imagePicker, setImagePicker] = useState(false);
 
+  /**
+   * GB-02.05 — the Global Block picker.
+   *
+   * `requiresSetup: 'globalBlock'` routes an insert here instead of dropping a
+   * reference with an empty id into the document, for the same reason the image
+   * insert opens the Media Library: a block that cannot validate must never
+   * reach the editor's document in the first place.
+   */
+  const [blockPickerOpen, setBlockPickerOpen] = useState(false);
+
   /** The video-embed dialog. */
   const [videoOpen, setVideoOpen] = useState(false);
   const [videoRef, setVideoRef] = useState('');
@@ -1001,6 +1032,7 @@ export const RichTextBodyEditor: React.FC<RichTextBodyEditorProps> = ({
     setInsertOpen(false);
     if (def.requiresSetup === 'image') { setImagePicker(true); return; }
     if (def.requiresSetup === 'video') { setVideoOpen(true); return; }
+    if (def.requiresSetup === 'globalBlock') { setBlockPickerOpen(true); return; }
     insertByDefinition(editor, def);
   }, [editor]);
 
@@ -1019,6 +1051,7 @@ export const RichTextBodyEditor: React.FC<RichTextBodyEditorProps> = ({
     // video reference is asked for, so neither is inserted empty.
     if (def.requiresSetup === 'image') { setImagePicker(true); return; }
     if (def.requiresSetup === 'video') { setVideoOpen(true); return; }
+    if (def.requiresSetup === 'globalBlock') { setBlockPickerOpen(true); return; }
     insertByDefinition(editor, def);
   }, [editor, slash]);
 
@@ -1750,6 +1783,25 @@ export const RichTextBodyEditor: React.FC<RichTextBodyEditorProps> = ({
             ...(media.credit ? { credit: media.credit } : {}),
           };
           insertStructuredBlock(editor, { ...insertableBlock('image')!, build: () => block });
+        }}
+      />
+
+      {/*
+        ---- GLOBAL BLOCK PICKER (GB-02.05) ----
+
+        Same pattern as the Media Library above: the insert is routed here first
+        so the reference arrives carrying a real managed id, and the author never
+        ends up with a block the schema will refuse on save. `label` is stored
+        alongside so the card in the document reads as a name rather than a uuid.
+      */}
+      <GlobalBlockPickerModal
+        open={blockPickerOpen}
+        onClose={() => setBlockPickerOpen(false)}
+        onSelect={(picked) => {
+          insertStructuredBlock(editor, {
+            ...insertableBlock('globalBlockRef')!,
+            build: () => ({ type: 'globalBlockRef', blockId: picked.id, label: picked.internalName }),
+          });
         }}
       />
 

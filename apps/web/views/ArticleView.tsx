@@ -8,16 +8,42 @@ import { AuthorBio } from '../components/editorial/AuthorBio';
 import { SourceList } from '../components/editorial/SourceList';
 import { DisclosureBanner } from '../components/editorial/DisclosureBanner';
 import { categoryArchiveSlug, categoryArchiveUrl } from '../config/routes';
-import { getActiveBlocksForPlacement } from '../lib/cms/globalBlockService';
+import { getActiveBlocksForPlacement, resolveGlobalBlockRefs } from '../lib/cms/globalBlockService';
 import { GlobalBlockRenderer } from '../components/public/GlobalBlockRenderer';
+import { collectGlobalBlockRefIds } from '../lib/cms/globalBlockRefs';
 import { resolveArticleTemplateSlots } from '../lib/cms/detailTemplateData';
 import { ArticleAppendageSlots } from './ArticleAppendageSlots';
 
 export async function ArticleView({ article, draft }: { article: Article; draft?: boolean }) {
-  const [appendageSlots, articleEndBlocks] = await Promise.all([
+  /**
+   * GB-02 — everything this page needs from the Global Blocks module, fetched
+   * in ONE parallel batch.
+   *
+   * `resolveGlobalBlockRefs` takes every id the body references and returns
+   * them in a single query, so an article with six references costs one lookup
+   * rather than six. The renderer is then handed the resolved map and never
+   * touches the database itself (GB-02.11).
+   */
+  const [appendageSlots, articleTopBlocks, articleEndBlocks, resolvedBlocks] = await Promise.all([
     resolveArticleTemplateSlots(article.id, { draft }),
-    getActiveBlocksForPlacement('article-end'),
+    getActiveBlocksForPlacement('article-top', article.id),
+    getActiveBlocksForPlacement('article-end', article.id),
+    resolveGlobalBlockRefs(collectGlobalBlockRefIds(article.structuredBody)),
   ]);
+
+  /**
+   * GB-02.05 — THE DUPLICATE PRECEDENCE RULE, applied here.
+   *
+   * A block can reach one article two ways: inserted explicitly in the body,
+   * and assigned to this article through a placement. Rendering both would show
+   * the same promotional plate twice on one page.
+   *
+   * THE EXPLICIT IN-BODY POSITION WINS. An author who placed a block between
+   * two paragraphs chose that position deliberately; a placement is a standing
+   * instruction about a page family. So any block already drawn inside the body
+   * is suppressed in the before/after placements, never the other way round.
+   */
+  const inBodyIds = new Set([...resolvedBlocks.keys()]);
 
   /*
     THE CONTENTS LIST IS h2 AND h3 ONLY.
@@ -44,6 +70,17 @@ export async function ArticleView({ article, draft }: { article: Article; draft?
   return (
     <div className="w-full bg-[#F7F3EA] text-[#0F1115] py-8 sm:py-12">
       <div className="max-w-[1280px] mx-auto px-4 sm:px-6 lg:px-8">
+        {/*
+          GB-02.06 — blocks placed BEFORE the article content.
+          `skipIds` enforces the precedence rule: a block the author inserted
+          inside the body is not repeated here.
+        */}
+        {articleTopBlocks.length > 0 && (
+          <div className="mb-8">
+            <GlobalBlockRenderer blocks={articleTopBlocks} skipIds={inBodyIds} />
+          </div>
+        )}
+
         {/* Main Article Grid: Desktop Asymmetric Reading Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 xl:gap-12 items-start">
           {/* Main Reading Column */}
@@ -76,7 +113,7 @@ export async function ArticleView({ article, draft }: { article: Article; draft?
             )}
 
             {/* Article Body (Safe Structured Blocks) */}
-            <ArticleBody article={article} className="mt-8" />
+            <ArticleBody article={article} className="mt-8" resolvedBlocks={resolvedBlocks} />
 
             {/* Disclosure Notice */}
             <div className="mt-10">
@@ -137,7 +174,7 @@ export async function ArticleView({ article, draft }: { article: Article; draft?
         {/* Global blocks placed at "End of every article" */}
         {articleEndBlocks.length > 0 && (
           <div className="mt-10">
-            <GlobalBlockRenderer blocks={articleEndBlocks} />
+            <GlobalBlockRenderer blocks={articleEndBlocks} skipIds={inBodyIds} />
           </div>
         )}
 

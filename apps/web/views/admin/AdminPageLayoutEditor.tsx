@@ -5,7 +5,8 @@ import { useRouter } from 'next/navigation';
 import type { SectionSlot, PropDef, BlockCategory, SelectOption } from '@/lib/cms/sectionRegistry';
 import { resolveMaxInstances, defaultSlotId } from '@/lib/cms/sectionRegistry';
 import { SimplePropField, PropFieldShell, unmetDependency, propFieldIds, describedBy } from './PropField';
-import { saveDraftAction, publishLayoutAction, resetDraftAction, restoreDefaultsAction, schedulePublishAction, cancelScheduleAction, listFeaturedCandidatesAction, resolveArticleDetailsAction, listRevisionsAction, restoreRevisionAction, type FeaturedPickerItem, type RevisionRow } from '@/app/admin/page-layout-actions';
+import { saveDraftAction, publishLayoutAction, resetDraftAction, restoreDefaultsAction, schedulePublishAction, cancelScheduleAction, listFeaturedCandidatesAction, resolveArticleDetailsAction, analyzeSelectionsAction, listRevisionsAction, restoreRevisionAction, type FeaturedPickerItem, type RevisionRow } from '@/app/admin/page-layout-actions';
+import type { SelectionReport } from '@/lib/cms/selectionDiagnostics';
 import { MediaPickerModal, type SelectedMediaData } from '@/components/admin/editor/MediaPickerModal';
 import { BuilderCanvas, canvasTokenAfterSave, type DeviceMode } from './BuilderCanvas';
 import {
@@ -292,6 +293,38 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
       setPropTab('content');
     }
   }, []);
+
+  /**
+   * HOME-02.01 / HOME-02.02 - the selection report for what is ON SCREEN.
+   *
+   * Recomputed from `slots`, not from the stored draft, so removing a bad pin
+   * clears its warning before the editor saves and adding a duplicate shows one
+   * immediately. Debounced because `slots` changes on every keystroke in every
+   * text field, and this is a database round trip.
+   *
+   * The server action it calls is the same `analyzeLayoutSelections` that
+   * `publishLayout` uses to decide whether to refuse, so this panel cannot
+   * approve something the Publish button will reject.
+   */
+  const [selectionReport, setSelectionReport] = useState<SelectionReport | null>(null);
+
+  useEffect(() => {
+    if (!canManage) return;
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      void (async () => {
+        const r = await analyzeSelectionsAction(activeKey, slots);
+        if (!cancelled) setSelectionReport(r.ok ? r.report : null);
+      })();
+    }, 400);
+    return () => { cancelled = true; clearTimeout(timer); };
+  }, [activeKey, slots, canManage]);
+
+  /** Issues attached to one block, for the inline notice in its panel. */
+  const issuesForSlot = useCallback(
+    (slotId: string) => (selectionReport?.issues ?? []).filter((i) => i.slotId === slotId),
+    [selectionReport],
+  );
 
   const searchFeatured = async (q: string) => {
     setFeaturedLoading(true);
@@ -702,9 +735,36 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
                         /* eslint-disable-next-line @next/next/no-img-element */
                         <img src={info.imageUrl} alt="" className="w-10 h-10 rounded object-cover flex-shrink-0" />
                       )}
+                      {/*
+                        HOME-02.01 requirement 2 - the card states what the
+                        reference IS.
+
+                        It used to render `info?.title ?? id.slice(0, 12) + '…'`:
+                        when resolution failed it showed a truncated version of
+                        the id and nothing else, so three placeholder references
+                        on the live homepage looked exactly like three pinned
+                        articles. `resolveArticleDetailsAction` now returns an
+                        entry for every id, including ones that match no
+                        article, which is what makes this distinction possible.
+                      */}
                       <div className="flex-1 min-w-0">
-                        <div className="text-[11px] font-medium text-stone-800 truncate">{info?.title ?? id.slice(0, 12) + '…'}</div>
-                        {info?.publishedAt && <div className="text-[9px] text-stone-400">{fmtDate(info.publishedAt)}</div>}
+                        {info?.state === 'missing' ? (
+                          <>
+                            <div className="text-[11px] font-semibold text-rose-700">Article not found</div>
+                            <div className="text-[9px] font-mono text-stone-400 truncate">{id}</div>
+                          </>
+                        ) : (
+                          <>
+                            <div className="text-[11px] font-medium text-stone-800 truncate">{info?.title ?? 'Loading…'}</div>
+                            {info?.state === 'unpublished' ? (
+                              <div className="text-[9px] font-semibold uppercase tracking-wide text-amber-700">
+                                {(info.workflowStatus ?? 'not published').toLowerCase()} — will not appear publicly
+                              </div>
+                            ) : (
+                              info?.publishedAt && <div className="text-[9px] text-stone-400">{fmtDate(info.publishedAt)}</div>
+                            )}
+                          </>
+                        )}
                       </div>
                       <div className="flex items-center gap-1 opacity-60 group-hover:opacity-100 flex-shrink-0">
                         {i > 0 && <button type="button" onClick={() => moveUp(i)} className="text-stone-400 hover:text-stone-700 text-[11px]" title="Move up">&uarr;</button>}
@@ -1166,6 +1226,25 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
                     </div>
                   );
                 })()}
+                {/*
+                  HOME-02.01 requirement 8 - the warning sits WITH the block it
+                  belongs to, next to the control that caused it, as well as in
+                  the page-level summary above the Publish button. An editor
+                  who has clicked into a block should not have to scroll to
+                  find out that its pins will not render.
+                */}
+                {(() => {
+                  const mine = issuesForSlot(selectedSlot.id);
+                  if (mine.length === 0) return null;
+                  return (
+                    <div data-testid="slot-selection-issues" className="rounded border border-amber-300 bg-amber-50 px-3 py-2">
+                      <div className="text-[10px] font-mono uppercase text-amber-700">Article selection</div>
+                      <ul className="mt-1 list-disc space-y-1 pl-4 text-[11px] leading-snug text-amber-900">
+                        {mine.map((i) => <li key={`${i.kind}-${i.articleId}`}>{i.message}</li>)}
+                      </ul>
+                    </div>
+                  );
+                })()}
                 {propsForTab(propTab).length === 0 && (
                   <div className="text-[10px] italic text-stone-400">No editable properties on this tab.</div>
                 )}
@@ -1175,6 +1254,52 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
           )}
         </div>
       </div>
+
+      {/**
+        * HOME-02.01 - THE SELECTION PANEL.
+        *
+        * Placed immediately above Publish, because that is the decision it
+        * informs. `blocking` issues are the ones `publishLayout` refuses, and
+        * saying so here is what turns a server-side rejection into something an
+        * editor expected rather than something that happened to them.
+        *
+        * It reports and links; it never edits. Offering a one-click "remove all
+        * bad pins" would rewrite an editorial configuration on the editor's
+        * behalf, and a placeholder silently becoming a published decision is
+        * the defect this whole task exists to undo. Selecting the block is as
+        * far as it goes; the editor removes the pin.
+        */}
+      {canManage && selectionReport && selectionReport.issues.length > 0 && (
+        <div
+          data-testid="selection-report"
+          className={`rounded border px-4 py-3 text-xs ${
+            selectionReport.blocking.length > 0
+              ? 'border-rose-300 bg-rose-50 text-rose-900'
+              : 'border-amber-300 bg-amber-50 text-amber-900'
+          }`}
+        >
+          <p className="font-semibold">
+            {selectionReport.blocking.length > 0
+              ? `${selectionReport.blocking.length} pinned ${selectionReport.blocking.length === 1 ? 'article cannot' : 'articles cannot'} appear on the public page — publishing is blocked until they are fixed or removed.`
+              : 'Some pinned articles will not appear as configured.'}
+          </p>
+          <ul className="mt-2 space-y-1.5">
+            {selectionReport.issues.map((i) => (
+              <li key={`${i.slotId}-${i.kind}-${i.articleId}`} className="leading-snug">
+                <button
+                  type="button"
+                  onClick={() => selectBlock(i.slotId)}
+                  className="font-semibold underline decoration-dotted hover:decoration-solid"
+                >
+                  {i.blockLabel}
+                </button>
+                {' — '}
+                {i.message}
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* ── Action buttons ──────────────────────────────────────── */}
       {canManage && (

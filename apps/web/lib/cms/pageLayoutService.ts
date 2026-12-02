@@ -6,6 +6,7 @@ import type { Actor } from './guard';
 import { audit } from './guard';
 import { ServiceError } from './articleService';
 import { log, report } from '../logger';
+import { analyzeLayoutSelections, describeBlockingSelections } from './selectionDiagnostics';
 import { z } from 'zod';
 import { type SectionSlot, type PropDef, getPageFamily, buildDefaultSlots, getSectionsForFamily, KNOWN_PAGE_KEYS, ensureSlotIds, getAvailableBlockTypes, getKnownSectionTypes, resolveMaxInstances } from './sectionRegistry';
 
@@ -110,8 +111,37 @@ function validateOneProp(def: PropDef, key: string, val: unknown, sectionType: s
     case 'select': {
       if (typeof val !== 'string') fail('must be a string.');
       const allowed = (def.options ?? []).map((o) => o.value);
+      /**
+       * HOME-02.05 - no declared options means the options are MANAGED DATA
+       * (`PropDef.optionsSource`), filled from the database by the admin page.
+       * Membership cannot be checked against a compiled-in list that is
+       * deliberately empty, so shape is checked here and the value's meaning is
+       * checked where it is used: `resolveSource` empties the section and
+       * reports `invalid-source` when a configured taxon no longer resolves.
+       */
       if (allowed.length > 0 && !allowed.includes(val as string)) {
         fail(`must be one of: ${allowed.join(', ')}.`);
+      }
+      return;
+    }
+    case 'multiselect': {
+      /**
+       * Stored as a comma-joined string by the editor, or an array by the API -
+       * the same two shapes `featured` accepts, and read by the same
+       * `idListProp` reader the resolvers use.
+       */
+      const values = Array.isArray(val)
+        ? val
+        : typeof val === 'string'
+          ? (val as string).split(',').map((v) => v.trim()).filter(Boolean)
+          : fail('must be a list of values.');
+      if ((values as unknown[]).length > 50) fail('may not select more than 50 values.');
+      const allowedValues = (def.options ?? []).map((o) => o.value);
+      for (const raw of values as unknown[]) {
+        if (typeof raw !== 'string' || raw.length === 0 || raw.length > 200) fail('contains an invalid value.');
+        const v = raw as string;
+        if (UNSAFE_MARKUP.test(v) || UNSAFE_SCHEME.test(v)) fail('contains disallowed content.');
+        if (allowedValues.length > 0 && !allowedValues.includes(v)) fail(`contains a value that is not allowed: ${v}.`);
       }
       return;
     }
@@ -424,6 +454,45 @@ export async function publishLayout(actor: Actor, pageKey: string): Promise<Page
   if (!layout) throw new ServiceError('not_found', `No layout found for "${pageKey}".`);
 
   const sections = JSON.parse(JSON.stringify(layout.draftSections));
+
+  /**
+   * HOME-02.01 - article references are validated HERE, and only here.
+   *
+   * WHY PUBLISH AND NOT SAVE. A draft is work in progress: an editor routinely
+   * has a half-finished block open, and refusing to save that would cost them
+   * the rest of their changes. More importantly, the live homepage ALREADY
+   * carries three unresolvable references, and the repair workflow is "open the
+   * page, look at the flagged pins, remove them, save". Blocking the save would
+   * make the page that needs repairing the one page that cannot be edited.
+   *
+   * Publishing is the other case. It is the moment a reference becomes a
+   * promise to a reader, and an unresolvable one is a promise that cannot be
+   * kept: the block silently shows something else. So a publish stops, and the
+   * message names the block and the reference so the editor can go straight to
+   * it. The Page Builder shows the same list, from the same function, before
+   * they get here.
+   *
+   * SCOPE: only references that can NEVER render - a missing id, or an article
+   * that is not published. A duplicate pin and a pin beyond the block's count
+   * are reported to the editor but do not block, because both have a defined,
+   * harmless outcome (automatic fill takes the position) and neither misleads a
+   * reader. And only VISIBLE blocks, so a stale pin in a hidden block never
+   * stands between an editor and a release.
+   */
+  const selections = await analyzeLayoutSelections(pageKey, sections as SectionSlot[]);
+  if (selections.blocking.length > 0) {
+    log.warn('layout publish blocked by unresolvable article references', {
+      pageKey,
+      actorId: actor.id,
+      references: selections.blocking.map((i) => `${i.sectionType}#${i.slotId}:${i.articleId}`),
+    });
+    throw new ServiceError(
+      'validation',
+      `This layout cannot be published yet: ${selections.blocking.length} pinned ${selections.blocking.length === 1 ? 'article' : 'articles'} cannot appear on the public page. ` +
+        `${describeBlockingSelections(selections)} ` +
+        'Fix or remove the pins listed in the Page Builder, save, then publish.',
+    );
+  }
   const actorName = await resolveActorName(actor.id);
 
   /**

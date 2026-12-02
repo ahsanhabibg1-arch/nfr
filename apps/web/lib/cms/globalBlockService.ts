@@ -5,86 +5,249 @@ import type { Actor } from './guard';
 import { audit } from './guard';
 import { roleHasPermission } from '../auth/rbac';
 import { ServiceError } from './articleService';
+import { isSafeCtaHref } from '../content/ctaSchema';
+import { lockGlobalBlockReferences } from './globalBlockIntegrity';
+import type { ValidatedGlobalBlockBody } from '../content/articleBlockSchema';
+import {
+  ALLOWED_PLACEMENTS,
+  type GlobalBlockPlacement,
+  type PlacementRule,
+  validatePlacementRules,
+  validateGlobalBlockBody,
+  readBody,
+  readRules,
+  publishedView,
+  isNeverManaged,
+  draftConfigOf,
+  publishedConfigOf,
+  configDiffers,
+  type GlobalBlockConfig,
+  ruleMatches,
+  auditLegacyCtaUrl,
+} from './globalBlockContent';
+
+export { ALLOWED_PLACEMENTS } from './globalBlockContent';
+export type { GlobalBlockPlacement } from './globalBlockContent';
+
+/**
+ * GB-02 — reusable rich content, CTA groups, draft/published and targeted
+ * placements.
+ *
+ * EVERY MUTATION REQUIRES `system.config`, unchanged from before GB-02 and
+ * enforced here rather than only in the server actions, so a new caller cannot
+ * acquire write access by forgetting the check. Reads used by the public site
+ * are intentionally unauthenticated — they return published content only.
+ */
 
 const need = (a: Actor) => {
   if (!roleHasPermission(a.roles, 'system.config'))
     throw new ServiceError('forbidden', 'Not permitted (system.config).');
 };
 
-export const ALLOWED_PLACEMENTS = [
-  'homepage-top', 'homepage-bottom',
-  'article-end',
-  'rodeo-hub-top',
-  'event-detail',
-  'edition-detail',
-  'footer-top',
-] as const;
-export type GlobalBlockPlacement = (typeof ALLOWED_PLACEMENTS)[number];
+/* ── Input ──────────────────────────────────────────────────────── */
 
-const GlobalBlockInput = z.object({
-  internalName: z.string().min(1).max(120),
+const DraftInput = z.object({
+  internalName: z.string().trim().min(1).max(120),
   type: z.enum(['MESSAGE', 'CTA', 'FEATURED_STORY']),
-  enabled: z.boolean().optional(),
-  content: z.string().max(2000).optional(),
-  mediaUrl: z.string().max(500).optional(),
-  mediaAlt: z.string().max(300).optional(),
-  ctaLabel: z.string().max(120).optional(),
-  ctaUrl: z.string().max(500).optional(),
-  articleId: z.string().uuid().optional(),
-  placements: z.array(z.string()).optional(),
+  /** Structured content. CTA buttons live inside it as `ctaGroup` nodes. */
+  body: z.array(z.unknown()).optional(),
+  placementRules: z.array(z.unknown()).optional(),
+  mediaUrl: z.string().max(500).optional().nullable(),
+  mediaAlt: z.string().max(300).optional().nullable(),
+  articleId: z.string().uuid().optional().nullable(),
   priority: z.number().int().min(0).max(100).optional(),
   startsAt: z.string().datetime().optional().nullable(),
   endsAt: z.string().datetime().optional().nullable(),
 });
-export type GlobalBlockInput = z.input<typeof GlobalBlockInput>;
+export type GlobalBlockDraftInput = z.input<typeof DraftInput>;
+
+/**
+ * Media URLs keep their own check rather than borrowing the CTA one.
+ *
+ * A media URL is a `src`, not a destination: it is legitimately a relative
+ * `/assets/...` path from the Media Library, and it is never navigated to.
+ * Running it through `isSafeCtaHref` would be the wrong rule in both
+ * directions.
+ */
+function validateMediaUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  const u = url.trim();
+  if (!u) return null;
+  if (!/^(\/[^\s]*|https:\/\/[^\s]+)$/.test(u)) {
+    throw new ServiceError('validation', 'Media URL must be an internal path or an https:// address.');
+  }
+  return u;
+}
+
+/**
+ * Validate a draft body and refuse anything a renderer could not draw safely.
+ *
+ * Three refusals happen here, and each is the only place it can happen:
+ *  - an unknown block type (the discriminated union rejects it);
+ *  - a `globalBlockRef` inside a reusable block, which `globalBlockBodySchema`
+ *    excludes by construction — the recursion guard;
+ *  - a CTA destination that is not https/internal/fragment. `ctaSchema`'s own
+ *    `href` refinement is the primary gate and rejects first, naming the
+ *    offending field; the explicit sweep below is DEFENCE IN DEPTH, so that a
+ *    future relaxation of the schema cannot silently let an executable
+ *    destination through this service.
+ */
+function validateBody(raw: unknown): ValidatedGlobalBlockBody[] {
+  let blocks: ValidatedGlobalBlockBody[];
+  try {
+    blocks = validateGlobalBlockBody(raw);
+  } catch (e) {
+    const detail = e instanceof z.ZodError
+      ? e.issues.slice(0, 3).map((i) => `${i.path.join('.') || 'content'}: ${i.message}`).join('; ')
+      : 'Invalid content.';
+    throw new ServiceError('validation', `Content could not be saved. ${detail}`);
+  }
+  for (const b of blocks) {
+    if (b.type !== 'ctaGroup') continue;
+    for (const button of b.buttons) {
+      if (!isSafeCtaHref(button.href)) {
+        throw new ServiceError(
+          'validation',
+          `Button "${button.label}" has an unsafe destination. Use an https:// address, an internal /path, or a #fragment.`,
+        );
+      }
+    }
+  }
+  return blocks;
+}
+
+function validateRules(raw: unknown): PlacementRule[] {
+  try {
+    return validatePlacementRules(raw);
+  } catch (e) {
+    throw new ServiceError('validation', e instanceof Error ? e.message : 'Invalid placements.');
+  }
+}
+
+function validateWindow(startsAt: string | null | undefined, endsAt: string | null | undefined): void {
+  if (!startsAt || !endsAt) return;
+  if (new Date(endsAt).getTime() <= new Date(startsAt).getTime()) {
+    throw new ServiceError('validation', 'The end of the schedule must be after its start.');
+  }
+}
+
+/* ── Admin row ──────────────────────────────────────────────────── */
+
+export type GlobalBlockStatus = 'draft' | 'published' | 'archived';
 
 export interface GlobalBlockRow {
   id: string;
   internalName: string;
   type: 'MESSAGE' | 'CTA' | 'FEATURED_STORY';
   enabled: boolean;
-  content: string;
+  status: GlobalBlockStatus;
+  /** The draft differs from what is live. */
+  hasUnpublishedChanges: boolean;
+  isLegacy: boolean;
+  draftBody: unknown[];
+  publishedBody: unknown[];
+  draftPlacements: PlacementRule[];
+  publishedPlacements: PlacementRule[];
   mediaUrl: string | null;
   mediaAlt: string | null;
-  ctaLabel: string | null;
-  ctaUrl: string | null;
   articleId: string | null;
-  placements: string[];
   priority: number;
   startsAt: string | null;
   endsAt: string | null;
+  /**
+   * HOME-03.01 — the LIVE configuration, beside the draft above.
+   *
+   * The admin list shows these so an editor can see what visitors get while the
+   * editor form shows what they are about to change it to.
+   */
+  publishedType: 'MESSAGE' | 'CTA' | 'FEATURED_STORY';
+  publishedMediaUrl: string | null;
+  publishedMediaAlt: string | null;
+  publishedPriority: number;
+  publishedStartsAt: string | null;
+  publishedEndsAt: string | null;
+  publishedAt: string | null;
+  archivedAt: string | null;
+  updatedAt: string;
+  /** Legacy fields, surfaced read-only so an editor can see what is still live. */
+  legacyContent: string;
+  legacyCtaLabel: string | null;
+  legacyCtaUrl: string | null;
+  /** An actionable warning about a legacy destination, or null. */
+  legacyUrlWarning: string | null;
 }
 
-function validateUrl(url: string | null | undefined): string | null {
-  if (!url) return null;
-  const u = url.trim();
-  if (!u) return null;
-  if (!/^(\/[^\s]*|https?:\/\/[^\s]+)$/.test(u)) throw new ServiceError('validation', 'Invalid URL.');
-  if (/^javascript:/i.test(u)) throw new ServiceError('validation', 'Disallowed URL scheme.');
-  if (/<script/i.test(u)) throw new ServiceError('validation', 'Disallowed content.');
-  return u;
+type DbBlock = Awaited<ReturnType<typeof prisma.globalBlock.findMany>>[number];
+
+function statusOf(r: DbBlock): GlobalBlockStatus {
+  if (r.archivedAt) return 'archived';
+  const view = publishedView(r);
+  /**
+   * A row whose published content comes from the legacy columns has no
+   * `publishedAt` to consult — the column did not exist when it was written —
+   * so having content IS its publication record. Any other row is published
+   * exactly when it has been published.
+   */
+  if (view.isLegacy) return view.hasPublished ? 'published' : 'draft';
+  return r.publishedAt ? 'published' : 'draft';
 }
 
-function validatePlacements(placements: string[]): string[] {
-  const allowed = new Set<string>(ALLOWED_PLACEMENTS);
-  for (const p of placements) {
-    if (!allowed.has(p)) throw new ServiceError('validation', `Unsupported placement: "${p}".`);
-  }
-  return placements;
-}
-
-function toRow(r: {
-  id: string; internalName: string; type: string; enabled: boolean; content: string;
-  mediaUrl: string | null; mediaAlt: string | null; ctaLabel: string | null; ctaUrl: string | null;
-  articleId: string | null; placements: string[]; priority: number;
-  startsAt: Date | null; endsAt: Date | null;
-}): GlobalBlockRow {
+function toRow(r: DbBlock): GlobalBlockRow {
+  const view = publishedView(r);
+  const cfg = draftConfigOf(r);
+  const live = publishedConfigOf(r);
+  const draftBody = r.draftBody === null || r.draftBody === undefined ? view.body : readBody(r.draftBody);
+  const draftRules = r.draftPlacements === null || r.draftPlacements === undefined ? view.rules : readRules(r.draftPlacements);
   return {
-    id: r.id, internalName: r.internalName, type: r.type as GlobalBlockRow['type'],
-    enabled: r.enabled, content: r.content,
-    mediaUrl: r.mediaUrl, mediaAlt: r.mediaAlt, ctaLabel: r.ctaLabel, ctaUrl: r.ctaUrl,
-    articleId: r.articleId, placements: r.placements, priority: r.priority,
-    startsAt: r.startsAt?.toISOString() ?? null, endsAt: r.endsAt?.toISOString() ?? null,
+    id: r.id,
+    internalName: r.internalName,
+    enabled: r.enabled,
+    status: statusOf(r),
+    /**
+     * HOME-03.01 — the indicator now covers CONFIGURATION too.
+     *
+     * Before this correction a changed schedule or priority could not be an
+     * "unpublished change", because it was never unpublished: it went live on
+     * save. Now it waits for Publish like everything else, so the editor has to
+     * be told it is waiting.
+     */
+    hasUnpublishedChanges:
+      JSON.stringify(draftBody) !== JSON.stringify(view.body) ||
+      JSON.stringify(draftRules) !== JSON.stringify(view.rules) ||
+      configDiffers(r),
+    // The BADGE asks "has this ever been through the new editor?", which is a
+    // different question from "where does its published content come from?".
+    isLegacy: isNeverManaged(r),
+    draftBody,
+    publishedBody: view.body,
+    draftPlacements: draftRules,
+    publishedPlacements: view.rules,
+    /**
+     * HOME-03.01 — the editor is handed the DRAFT configuration, so opening a
+     * block shows what Publish will make live rather than what already is.
+     * The published values travel alongside under `published*`, which is what
+     * the list column and the Published preview tab read.
+     */
+    type: cfg.type,
+    mediaUrl: cfg.mediaUrl,
+    mediaAlt: cfg.mediaAlt,
+    articleId: cfg.articleId,
+    priority: cfg.priority,
+    startsAt: cfg.startsAt,
+    endsAt: cfg.endsAt,
+    publishedType: live.type,
+    publishedMediaUrl: live.mediaUrl,
+    publishedMediaAlt: live.mediaAlt,
+    publishedPriority: live.priority,
+    publishedStartsAt: live.startsAt,
+    publishedEndsAt: live.endsAt,
+    publishedAt: r.publishedAt?.toISOString() ?? null,
+    archivedAt: r.archivedAt?.toISOString() ?? null,
+    updatedAt: r.updatedAt.toISOString(),
+    legacyContent: r.content,
+    legacyCtaLabel: r.ctaLabel,
+    legacyCtaUrl: r.ctaUrl,
+    legacyUrlWarning: auditLegacyCtaUrl(r.ctaUrl),
   };
 }
 
@@ -93,85 +256,474 @@ export async function listGlobalBlocks(): Promise<GlobalBlockRow[]> {
   return rows.map(toRow);
 }
 
-export async function createGlobalBlock(actor: Actor, raw: GlobalBlockInput): Promise<{ id: string }> {
+export async function getGlobalBlock(id: string): Promise<GlobalBlockRow | null> {
+  const r = await prisma.globalBlock.findUnique({ where: { id } });
+  return r ? toRow(r) : null;
+}
+
+/* ── Create / draft ─────────────────────────────────────────────── */
+
+/**
+ * GB-02.07 — a new block is a DRAFT. It has no `publishedAt` and a NULL
+ * `publishedBody`, so no public read can see it however its placements are
+ * configured, and `enabled` does not change that.
+ */
+export async function createGlobalBlock(actor: Actor, raw: GlobalBlockDraftInput): Promise<{ id: string }> {
   need(actor);
-  const v = GlobalBlockInput.parse(raw);
-  const placements = validatePlacements(v.placements ?? []);
-  const ctaUrl = validateUrl(v.ctaUrl);
-  const mediaUrl = validateUrl(v.mediaUrl);
-  if (v.articleId) {
-    const exists = await prisma.article.findUnique({ where: { id: v.articleId }, select: { id: true } });
-    if (!exists) throw new ServiceError('validation', 'Referenced article not found.');
-  }
+  const v = DraftInput.parse(raw);
+  const body = validateBody(v.body ?? []);
+  const rules = validateRules(v.placementRules ?? []);
+  validateWindow(v.startsAt, v.endsAt);
+  const mediaUrl = validateMediaUrl(v.mediaUrl);
+  if (v.articleId) await assertArticleExists(v.articleId);
+
+  /**
+   * HOME-03.01 — a new block's configuration goes into the DRAFT.
+   *
+   * The scalar columns keep their schema defaults, so a block that is created
+   * and never published has no published presentation, no published schedule
+   * and no published priority — which is consistent with it having no published
+   * content either. Writing them here would have made an unpublished block
+   * carry live scheduling.
+   */
   const r = await prisma.globalBlock.create({
     data: {
-      internalName: v.internalName, type: v.type,
-      enabled: v.enabled ?? false, content: v.content ?? '',
-      mediaUrl, mediaAlt: v.mediaAlt ?? null,
-      ctaLabel: v.ctaLabel ?? null, ctaUrl,
-      articleId: v.articleId ?? null, placements, priority: v.priority ?? 0,
-      startsAt: v.startsAt ? new Date(v.startsAt) : null,
-      endsAt: v.endsAt ? new Date(v.endsAt) : null,
-      createdById: actor.id, updatedById: actor.id,
+      internalName: v.internalName,
+      type: v.type,
+      enabled: false,
+      content: '',
+      draftBody: body as object[],
+      draftPlacements: rules as object[],
+      draftConfig: buildDraftConfig(v, mediaUrl) as object,
+      createdById: actor.id,
+      updatedById: actor.id,
     },
   });
   await audit(actor.id, 'global_block.create', 'GlobalBlock', r.id, v.internalName);
   return { id: r.id };
 }
 
-export async function updateGlobalBlock(actor: Actor, id: string, raw: GlobalBlockInput): Promise<void> {
+/**
+ * HOME-03.01 — save the DRAFT, and ONLY the draft.
+ *
+ * THE DEFECT THIS CLOSES. GB-02 separated draft and published content and
+ * placements, then wrote presentation type, media, the article reference,
+ * priority and both schedule bounds straight to the scalar columns on every
+ * save. Those seven therefore took effect on the LIVE block at once: an editor
+ * shortening a campaign window, swapping a promotional image or changing a
+ * block from a message strip to a dark CTA band published that change without
+ * pressing Publish.
+ *
+ * The original reasoning — that scheduling is "operational, not content" — does
+ * not survive contact with the requirement. A schedule decides what a VISITOR
+ * sees and when, which makes it public-facing configuration; `enabled` and
+ * `archivedAt` are the genuinely operational switches, and those stay
+ * immediate.
+ *
+ * NOT ONE SCALAR COLUMN IS NAMED IN THIS UPDATE. That is the guarantee, and it
+ * is structural rather than a rule to remember: the only writable public fields
+ * here are `draftBody`, `draftPlacements` and `draftConfig`.
+ *
+ * `internalName` is the one exception, deliberately. It is an admin-facing
+ * label that appears in no public output — it is how an administrator finds the
+ * block in the list — so keeping two versions of it would make the list show a
+ * name the editor had already changed.
+ */
+export async function saveGlobalBlockDraft(actor: Actor, id: string, raw: GlobalBlockDraftInput): Promise<void> {
   need(actor);
-  const v = GlobalBlockInput.parse(raw);
+  const v = DraftInput.parse(raw);
   const existing = await prisma.globalBlock.findUnique({ where: { id } });
   if (!existing) throw new ServiceError('not_found', 'Global block not found.');
-  const placements = validatePlacements(v.placements ?? []);
-  const ctaUrl = validateUrl(v.ctaUrl);
-  const mediaUrl = validateUrl(v.mediaUrl);
-  if (v.articleId) {
-    const exists = await prisma.article.findUnique({ where: { id: v.articleId }, select: { id: true } });
-    if (!exists) throw new ServiceError('validation', 'Referenced article not found.');
-  }
+
+  const body = validateBody(v.body ?? []);
+  const rules = validateRules(v.placementRules ?? []);
+  validateWindow(v.startsAt, v.endsAt);
+  const config = buildDraftConfig(v, validateMediaUrl(v.mediaUrl));
+  if (v.articleId) await assertArticleExists(v.articleId);
+
   await prisma.globalBlock.update({
     where: { id },
     data: {
-      internalName: v.internalName, type: v.type,
-      enabled: v.enabled ?? existing.enabled, content: v.content ?? '',
-      mediaUrl, mediaAlt: v.mediaAlt ?? null,
-      ctaLabel: v.ctaLabel ?? null, ctaUrl,
-      articleId: v.articleId ?? null, placements, priority: v.priority ?? 0,
-      startsAt: v.startsAt ? new Date(v.startsAt) : null,
-      endsAt: v.endsAt ? new Date(v.endsAt) : null,
+      internalName: v.internalName,
+      draftBody: body as object[],
+      draftPlacements: rules as object[],
+      draftConfig: config as object,
       updatedById: actor.id,
     },
   });
-  await audit(actor.id, 'global_block.update', 'GlobalBlock', id, v.internalName);
+  await audit(actor.id, 'global_block.draft_save', 'GlobalBlock', id, v.internalName);
 }
 
-export async function deleteGlobalBlock(actor: Actor, id: string): Promise<void> {
+/**
+ * The draft's public-facing configuration, as one validated document.
+ *
+ * Dates are stored as ISO strings rather than `Date`s because this is JSON:
+ * `JSON.stringify` would produce the same string anyway, and reading it back as
+ * a string keeps the round trip lossless and comparable.
+ */
+function buildDraftConfig(v: z.infer<typeof DraftInput>, mediaUrl: string | null): GlobalBlockConfig {
+  return {
+    type: v.type,
+    mediaUrl,
+    mediaAlt: v.mediaAlt ?? null,
+    articleId: v.articleId ?? null,
+    priority: v.priority ?? 0,
+    startsAt: v.startsAt ?? null,
+    endsAt: v.endsAt ?? null,
+  };
+}
+
+async function assertArticleExists(articleId: string): Promise<void> {
+  const exists = await prisma.article.findUnique({ where: { id: articleId }, select: { id: true } });
+  if (!exists) throw new ServiceError('validation', 'Referenced article not found.');
+}
+
+/* ── Publish ────────────────────────────────────────────────────── */
+
+/**
+ * GB-02.07 — promote the draft to published, ATOMICALLY.
+ *
+ * Content and placements move in ONE update, so there is no instant at which a
+ * page could read new placements against old content. The whole payload is
+ * re-validated first: a draft can be saved in a half-finished state, and
+ * publishing is where that stops being acceptable.
+ *
+ * Publishing does NOT enable the block. Those are separate controls on purpose
+ * — `enabled` is the immediate operational switch an administrator uses to pull
+ * something off the site, and a publish quietly re-enabling a block someone had
+ * deliberately disabled is the surprise §11 asks us to avoid.
+ */
+export async function publishGlobalBlock(actor: Actor, id: string): Promise<void> {
   need(actor);
   const r = await prisma.globalBlock.findUnique({ where: { id } });
   if (!r) throw new ServiceError('not_found', 'Global block not found.');
-  await prisma.globalBlock.delete({ where: { id } });
-  await audit(actor.id, 'global_block.delete', 'GlobalBlock', id, r.internalName);
+  if (r.archivedAt) throw new ServiceError('validation', 'This block is archived. Restore it before publishing.');
+
+  const view = publishedView(r);
+  const body = validateBody(r.draftBody ?? view.body);
+  const rules = validateRules(r.draftPlacements ?? view.rules);
+  // The draft could be saved half-finished; publishing is where that stops
+  // being acceptable, so its schedule is re-checked before it goes live.
+  const pending = draftConfigOf(r);
+  validateWindow(pending.startsAt, pending.endsAt);
+  if (body.length === 0) {
+    throw new ServiceError('validation', 'There is no content to publish. Add at least one content block first.');
+  }
+
+  /**
+   * HOME-03.01 — content, placements AND configuration move in ONE update.
+   *
+   * The configuration lands on the scalar columns, which are what every public
+   * read already consults, so there is no instant at which a page could see a
+   * new schedule against old content or vice versa. `draftConfig` is left in
+   * place and equal to what was published, so reopening the editor shows the
+   * state that is live.
+   */
+  const cfg = draftConfigOf(r);
+  await prisma.globalBlock.update({
+    where: { id },
+    data: {
+      publishedBody: body as object[],
+      publishedPlacements: rules as object[],
+      draftBody: body as object[],
+      draftPlacements: rules as object[],
+      type: cfg.type,
+      mediaUrl: cfg.mediaUrl,
+      mediaAlt: cfg.mediaAlt,
+      articleId: cfg.articleId,
+      priority: cfg.priority,
+      startsAt: cfg.startsAt ? new Date(cfg.startsAt) : null,
+      endsAt: cfg.endsAt ? new Date(cfg.endsAt) : null,
+      draftConfig: cfg as object,
+      publishedAt: new Date(),
+      updatedById: actor.id,
+    },
+  });
+  await audit(actor.id, 'global_block.publish', 'GlobalBlock', id, r.internalName);
 }
+
+/* ── Lifecycle ──────────────────────────────────────────────────── */
 
 export async function toggleGlobalBlockEnabled(actor: Actor, id: string, enabled: boolean): Promise<void> {
   need(actor);
-  if (!(await prisma.globalBlock.findUnique({ where: { id } }))) throw new ServiceError('not_found', 'Global block not found.');
+  const r = await prisma.globalBlock.findUnique({ where: { id } });
+  if (!r) throw new ServiceError('not_found', 'Global block not found.');
+  /**
+   * Re-enabling must not publish. A block that has never been published has no
+   * published content, so enabling it shows nothing — correct, and stated here
+   * so the admin can be told why rather than seeing a silent no-op.
+   */
   await prisma.globalBlock.update({ where: { id }, data: { enabled, updatedById: actor.id } });
   await audit(actor.id, 'global_block.toggle', 'GlobalBlock', id, enabled ? 'enabled' : 'disabled');
 }
 
-export async function getActiveBlocksForPlacement(placement: string): Promise<GlobalBlockRow[]> {
+export async function setGlobalBlockArchived(actor: Actor, id: string, archived: boolean): Promise<void> {
+  need(actor);
+  const r = await prisma.globalBlock.findUnique({ where: { id } });
+  if (!r) throw new ServiceError('not_found', 'Global block not found.');
+  await prisma.globalBlock.update({
+    where: { id },
+    data: { archivedAt: archived ? new Date() : null, updatedById: actor.id },
+  });
+  await audit(actor.id, archived ? 'global_block.archive' : 'global_block.restore', 'GlobalBlock', id, r.internalName);
+}
+
+/**
+ * GB-02.08 — duplicate as an INDEPENDENT, UNPUBLISHED draft.
+ *
+ * The copy carries the content and the placement rules but no publication, and
+ * it is disabled. Copying `publishedAt` and `enabled` would put an unreviewed
+ * duplicate of a promotional block straight onto every page the original was
+ * assigned to, which is the opposite of what duplicating is for.
+ */
+export async function duplicateGlobalBlock(actor: Actor, id: string): Promise<{ id: string }> {
+  need(actor);
+  const r = await prisma.globalBlock.findUnique({ where: { id } });
+  if (!r) throw new ServiceError('not_found', 'Global block not found.');
+  const view = publishedView(r);
+  const body = r.draftBody ?? (view.body as object[]);
+  const rules = r.draftPlacements ?? (view.rules as object[]);
+
+  const copy = await prisma.globalBlock.create({
+    data: {
+      internalName: `${r.internalName} (copy)`.slice(0, 120),
+      type: r.type,
+      enabled: false,
+      content: '',
+      draftBody: body as object[],
+      draftPlacements: rules as object[],
+      // HOME-03.01 — the copy's configuration is a DRAFT like everything else
+      // about it, so the duplicate carries no published schedule or priority
+      // until an administrator publishes it deliberately.
+      draftConfig: draftConfigOf(r) as object,
+      publishedBody: undefined,
+      publishedPlacements: undefined,
+      publishedAt: null,
+      createdById: actor.id,
+      updatedById: actor.id,
+    },
+  });
+  await audit(actor.id, 'global_block.duplicate', 'GlobalBlock', copy.id, `from ${r.internalName}`);
+  return { id: copy.id };
+}
+
+/* ── Usage and safe deletion ────────────────────────────────────── */
+
+export interface GlobalBlockUsage {
+  /** Placement rules currently published or drafted. */
+  placements: { placement: string; mode: 'all' | 'specific'; targetCount: number; published: boolean }[];
+  /** Articles whose body contains a `globalBlockRef` to this block. */
+  articles: { id: string; title: string; slug: string; workflowStatus: string }[];
+  totalReferences: number;
+}
+
+/**
+ * GB-02.09 — where a block is used.
+ *
+ * ONE indexed query for the article references, over
+ * `ArticleBlock.blockType = 'globalBlockRef'` (the index this migration adds),
+ * then an id filter in memory. The alternative — scanning every block of every
+ * article — is what §13 forbids, and it is also what the index exists to avoid.
+ *
+ * ADMIN-ONLY. No public request calls this; public rendering resolves
+ * references the other way round, by id, in a batch.
+ */
+export async function getGlobalBlockUsage(id: string): Promise<GlobalBlockUsage> {
+  const [block, refs] = await Promise.all([
+    prisma.globalBlock.findUnique({ where: { id } }),
+    prisma.articleBlock.findMany({
+      where: { blockType: 'globalBlockRef' },
+      select: { articleId: true, data: true },
+    }),
+  ]);
+  if (!block) throw new ServiceError('not_found', 'Global block not found.');
+
+  const articleIds = [...new Set(
+    refs
+      .filter((b) => (b.data as { blockId?: unknown } | null)?.blockId === id)
+      .map((b) => b.articleId),
+  )];
+
+  const articles = articleIds.length
+    ? await prisma.article.findMany({
+      where: { id: { in: articleIds } },
+      select: { id: true, title: true, slug: true, workflowStatus: true },
+      orderBy: { title: 'asc' },
+    })
+    : [];
+
+  const view = publishedView(block);
+  const draftRules = readRules(block.draftPlacements ?? []);
+  const placements = [
+    ...view.rules.map((r) => ({ placement: r.placement, mode: r.mode, targetCount: r.targets.length, published: true })),
+    ...draftRules
+      .filter((d) => !view.rules.some((p) => p.placement === d.placement))
+      .map((r) => ({ placement: r.placement, mode: r.mode, targetCount: r.targets.length, published: false })),
+  ];
+
+  return {
+    placements,
+    articles: articles.map((a) => ({ ...a, workflowStatus: String(a.workflowStatus) })),
+    totalReferences: articles.length + placements.length,
+  };
+}
+
+/**
+ * GB-02.09 — permanent deletion, refused while the block is referenced.
+ *
+ * The check is SERVER-SIDE and uses the same transaction-scoped advisory lock
+ * as article reference creation.  A transaction by itself does not close the
+ * JSON-reference race: without this lock, a save could insert a reference just
+ * after the check.  With it, either deletion wins and the article save rejects
+ * the now-missing id, or the save wins and deletion observes the reference.
+ *
+ * Nothing is cascaded. Silently stripping `globalBlockRef` blocks out of
+ * published articles to make a delete possible would be editing articles
+ * without their author's knowledge — the administrator removes the references,
+ * or archives the block instead.
+ */
+export async function deleteGlobalBlock(actor: Actor, id: string): Promise<void> {
+  need(actor);
+  const r = await prisma.globalBlock.findUnique({ where: { id } });
+  if (!r) throw new ServiceError('not_found', 'Global block not found.');
+
+  await prisma.$transaction(async (tx) => {
+    await lockGlobalBlockReferences(tx, [id]);
+    const refs = await tx.articleBlock.findMany({
+      where: { blockType: 'globalBlockRef' },
+      select: { articleId: true, data: true },
+    });
+    const using = refs.filter((b) => (b.data as { blockId?: unknown } | null)?.blockId === id);
+    if (using.length > 0) {
+      const count = new Set(using.map((u) => u.articleId)).size;
+      throw new ServiceError(
+        'validation',
+        `This block cannot be deleted: ${count} ${count === 1 ? 'article references' : 'articles reference'} it. ` +
+        'Remove those references first, or archive the block instead — archiving keeps it out of the public site and preserves the references.',
+      );
+    }
+    await tx.globalBlock.delete({ where: { id } });
+  });
+  await audit(actor.id, 'global_block.delete', 'GlobalBlock', id, r.internalName);
+}
+
+/* ── Public reads ───────────────────────────────────────────────── */
+
+export interface PublicGlobalBlockData {
+  id: string;
+  type: 'MESSAGE' | 'CTA' | 'FEATURED_STORY';
+  body: ValidatedGlobalBlockBody[];
+  mediaUrl: string | null;
+  mediaAlt: string | null;
+}
+
+/**
+ * The single visibility predicate, applied identically to a placement read and
+ * to an article-body reference (GB-02.10).
+ *
+ * A block renders publicly only when ALL of these hold:
+ *   enabled, not archived, has published content, inside its schedule window.
+ *
+ * The schedule bounds are evaluated in SQL rather than in JavaScript so an
+ * expired block cannot be returned and then filtered — and so the window cannot
+ * drift with a cached request's notion of "now".
+ */
+function publicWhere(now: Date) {
+  return {
+    enabled: true,
+    archivedAt: null,
+    AND: [
+      { OR: [{ startsAt: null }, { startsAt: { lte: now } }] },
+      { OR: [{ endsAt: null }, { endsAt: { gt: now } }] },
+    ],
+  };
+}
+
+function toPublic(r: DbBlock): PublicGlobalBlockData | null {
+  const view = publishedView(r);
+  // A managed row must have been published; a legacy row needs content.
+  if (!view.hasPublished || view.body.length === 0) return null;
+  return {
+    id: r.id,
+    type: r.type as PublicGlobalBlockData['type'],
+    body: view.body,
+    mediaUrl: r.mediaUrl,
+    mediaAlt: r.mediaAlt,
+  };
+}
+
+/**
+ * Blocks to render at `placement` on the page identified by `entityId`.
+ *
+ * ONE query per placement, as before GB-02. Targeting is applied in memory
+ * afterwards because the rules live in a JSON column and the candidate set is
+ * every enabled block — tens of rows, not thousands — so a JSON-path predicate
+ * would add query complexity for no measurable gain.
+ *
+ * Ordering is `priority` then `createdAt`, unchanged, which keeps it
+ * deterministic when several blocks share a placement.
+ */
+export async function getActiveBlocksForPlacement(
+  placement: GlobalBlockPlacement | string,
+  entityId?: string | null,
+): Promise<PublicGlobalBlockData[]> {
   const now = new Date();
   const rows = await prisma.globalBlock.findMany({
-    where: {
-      enabled: true,
-      placements: { has: placement },
-      OR: [{ startsAt: null }, { startsAt: { lte: now } }],
-      AND: [{ OR: [{ endsAt: null }, { endsAt: { gt: now } }] }],
-    },
-    orderBy: [{ priority: 'desc' }, { createdAt: 'desc' }],
+    where: publicWhere(now),
+    orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
   });
-  return rows.map(toRow);
+
+  const out: PublicGlobalBlockData[] = [];
+  for (const r of rows) {
+    const view = publishedView(r);
+    const rule = view.rules.find((x) => x.placement === placement);
+    if (!rule || !ruleMatches(rule, entityId)) continue;
+    const pub = toPublic(r);
+    if (pub) out.push(pub);
+  }
+  return out;
+}
+
+/**
+ * GB-02.05 — resolve article-body references, IN ONE QUERY.
+ *
+ * The renderer never fetches; it is handed this map. An id that resolves to
+ * nothing — deleted, unpublished, disabled, archived or outside its schedule —
+ * is simply absent from the map, and `ArticleBody` draws nothing for it. A
+ * reader sees a slightly shorter article; they never see an id, an error or a
+ * gap where private content would have been.
+ */
+export async function resolveGlobalBlockRefs(ids: readonly string[]): Promise<Map<string, PublicGlobalBlockData>> {
+  const unique = [...new Set(ids.filter((v): v is string => typeof v === 'string' && v.length > 0))].slice(0, 50);
+  if (unique.length === 0) return new Map();
+  const now = new Date();
+  const rows = await prisma.globalBlock.findMany({
+    where: { id: { in: unique }, ...publicWhere(now) },
+  });
+  const map = new Map<string, PublicGlobalBlockData>();
+  for (const r of rows) {
+    const pub = toPublic(r);
+    if (pub) map.set(r.id, pub);
+  }
+  return map;
+}
+
+/** Published blocks an article editor may insert, newest first. */
+export async function listPublishableBlocksForPicker(q?: string): Promise<
+  { id: string; internalName: string; status: GlobalBlockStatus; enabled: boolean }[]
+> {
+  const rows = await prisma.globalBlock.findMany({
+    where: {
+      archivedAt: null,
+      ...(q?.trim() ? { internalName: { contains: q.trim(), mode: 'insensitive' as const } } : {}),
+    },
+    orderBy: [{ updatedAt: 'desc' }],
+    take: 25,
+  });
+  return rows.map((r) => ({
+    id: r.id,
+    internalName: r.internalName,
+    status: statusOf(r),
+    enabled: r.enabled,
+  }));
 }

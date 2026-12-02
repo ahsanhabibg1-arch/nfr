@@ -91,21 +91,49 @@ describe('Batch 33 — Unified Site Experience', () => {
   describe('Global Block Service', () => {
     const src = read('lib/cms/globalBlockService.ts');
 
-    it('exports CRUD functions', () => {
+    /**
+     * GB-02 RENAMED ONE FUNCTION AND ADDED FIVE, DELIBERATELY.
+     *
+     * `updateGlobalBlock` became `saveGlobalBlockDraft`, because that is now
+     * what it does: owner decision D05 separates draft from published, and a
+     * save must NOT change the live block. Keeping the old name would have
+     * described the opposite of the behaviour.
+     *
+     * The lifecycle functions §12 requires are asserted alongside it.
+     */
+    it('exports the draft/publish lifecycle', () => {
       expect(src).toContain('export async function listGlobalBlocks');
       expect(src).toContain('export async function createGlobalBlock');
-      expect(src).toContain('export async function updateGlobalBlock');
+      expect(src).toContain('export async function saveGlobalBlockDraft');
+      expect(src).toContain('export async function publishGlobalBlock');
+      expect(src).toContain('export async function duplicateGlobalBlock');
+      expect(src).toContain('export async function setGlobalBlockArchived');
       expect(src).toContain('export async function deleteGlobalBlock');
       expect(src).toContain('export async function toggleGlobalBlockEnabled');
+    });
+
+    it('exports usage tracking and batched reference resolution', () => {
+      expect(src).toContain('export async function getGlobalBlockUsage');
+      expect(src).toContain('export async function resolveGlobalBlockRefs');
     });
 
     it('exports getActiveBlocksForPlacement', () => {
       expect(src).toContain('export async function getActiveBlocksForPlacement');
     });
 
-    it('defines all 7 allowed placements', () => {
-      const placements = ['homepage-top', 'homepage-bottom', 'article-end', 'rodeo-hub-top', 'event-detail', 'edition-detail', 'footer-top'];
-      for (const p of placements) expect(src).toContain(`'${p}'`);
+    /**
+     * The placement allowlist MOVED to `lib/cms/globalBlockContent.ts` in
+     * GB-02, so the service re-exports it rather than declaring it. It is
+     * asserted at its new home, and every pre-GB-02 key is asserted to have
+     * SURVIVED — a stored `placements` value must not change meaning.
+     */
+    it('keeps all 7 pre-GB-02 placements and adds the new families', () => {
+      const content = read('lib/cms/globalBlockContent.ts');
+      const original = ['homepage-top', 'homepage-bottom', 'article-end', 'rodeo-hub-top', 'event-detail', 'edition-detail', 'footer-top'];
+      for (const p of original) expect(content, p).toContain(`'${p}'`);
+      const added = ['article-top', 'section-top', 'category-top', 'subcategory-top', 'discipline-top', 'info-page-end'];
+      for (const p of added) expect(content, p).toContain(`'${p}'`);
+      expect(src).toContain("export { ALLOWED_PLACEMENTS } from './globalBlockContent'");
     });
 
     it('has 3 block types', () => {
@@ -114,8 +142,12 @@ describe('Batch 33 — Unified Site Experience', () => {
       expect(src).toContain("'FEATURED_STORY'");
     });
 
-    it('validates placements against allowlist', () => {
-      expect(src).toContain('validatePlacements');
+    it('validates placement rules, targets and content against allowlists', () => {
+      // `validatePlacements` became `validatePlacementRules`: a placement is a
+      // rule with a targeting mode now, not a bare string (owner decision D02).
+      expect(src).toContain('validatePlacementRules');
+      expect(src).toContain('validateGlobalBlockBody');
+      expect(src).toContain('isSafeCtaHref');
     });
   });
 
@@ -160,9 +192,15 @@ describe('Batch 33 — Unified Site Experience', () => {
     it('global block actions exist', () => {
       const src = read('app/admin/global-block-actions.ts');
       expect(src).toContain('createGlobalBlockAction');
-      expect(src).toContain('updateGlobalBlockAction');
+      // `updateGlobalBlockAction` became `saveGlobalBlockDraftAction` (D05).
+      expect(src).toContain('saveGlobalBlockDraftAction');
+      expect(src).toContain('publishGlobalBlockAction');
+      expect(src).toContain('duplicateGlobalBlockAction');
+      expect(src).toContain('archiveGlobalBlockAction');
       expect(src).toContain('deleteGlobalBlockAction');
       expect(src).toContain('toggleGlobalBlockAction');
+      // Every one of them is authorised server-side.
+      expect(src).toContain("requireActor('system.config')");
     });
 
     it('site config actions exist', () => {
@@ -193,13 +231,23 @@ describe('Batch 33 — Unified Site Experience', () => {
       expect(src).toContain('INFO');
     });
 
-    it('AdminGlobalBlocksEditor renders table with placements', () => {
+    it('AdminGlobalBlocksEditor renders the table, lifecycle and placement editor', () => {
       const src = read('views/admin/AdminGlobalBlocksEditor.tsx');
       expect(src).toContain('AdminModal');
-      expect(src).toContain('homepage-top');
+      // The placement list is no longer hand-copied into the view: GB-02 imports
+      // ALLOWED_PLACEMENTS from the registry, which is what stopped the admin
+      // from offering keys the renderer never fetched.
+      expect(src).toContain('ALLOWED_PLACEMENTS');
+      expect(src).not.toContain("'homepage-top'");
       expect(src).toContain('MESSAGE');
       expect(src).toContain('CTA');
       expect(src).toContain('FEATURED_STORY');
+      // The lifecycle controls §12 requires.
+      for (const label of ['Save Draft', 'Preview', 'Publish', 'Duplicate', 'Archive', 'Usage']) {
+        expect(src, label).toContain(label);
+      }
+      // The rich-content editor, reused rather than reimplemented.
+      expect(src).toContain('RichTextBodyEditor');
     });
 
     it('AdminFooterEditor has draft/publish controls', () => {

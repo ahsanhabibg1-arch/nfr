@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const mocks = vi.hoisted(() => ({
   findMany: vi.fn(),
@@ -29,8 +29,32 @@ const liveRedirect = {
   statusCode: 308,
 };
 
+/**
+ * The snapshot's freshness window, mirrored from `lib/redirects/snapshot.ts`.
+ *
+ * Deliberately not imported: `SNAPSHOT_TTL_MS` is module-private, and exporting
+ * it so a test could read it would make the constant part of the module's
+ * surface. A test that silently tracked a changed TTL would also stop proving
+ * anything about the boundary, so the value is stated here and the tests move
+ * the clock well past it.
+ */
+const SNAPSHOT_TTL_MS = 30_000;
+
+/**
+ * Move the clock past the freshness window without waiting 30 real seconds.
+ *
+ * Only `Date` is faked. The module measures freshness with `Date.now()` and
+ * schedules nothing, so faking timers wholesale would add no realism and would
+ * interfere with `vi.waitFor` in the race test below.
+ */
+function advanceBeyondTtl(): void {
+  vi.setSystemTime(Date.now() + SNAPSHOT_TTL_MS + 1_000);
+}
+
 describe('managed redirect snapshot cache', () => {
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-02T00:00:00Z'));
     vi.resetModules();
     mocks.findMany.mockReset();
     mocks.findFirst.mockReset();
@@ -39,7 +63,25 @@ describe('managed redirect snapshot cache', () => {
     mocks.report.mockReset();
   });
 
-  it('caches a bounded snapshot and reloads when the durable generation changes', async () => {
+  /**
+   * CACHE-01 CHANGED THE SECOND HALF OF THIS TEST, DELIBERATELY.
+   *
+   * It used to assert that a durable version written by ANOTHER process was
+   * detected on the very next request. That was true only because every request
+   * read `RedirectCacheState` before consulting the TTL — the behaviour
+   * CACHE-01 removes, measured at 100 version queries per 100 requests inside a
+   * fresh 30s window.
+   *
+   * The approved trade-off is that a cross-process change is detected at the
+   * next TTL-based version check. So the assertion is now the stronger,
+   * two-sided one: the change is NOT seen inside the window, and it IS seen
+   * once the window has passed. The propagation bound is asserted rather than
+   * assumed.
+   *
+   * Same-runtime invalidation is unaffected and still immediate; that is
+   * `clearManagedRedirectSnapshot`, covered separately below.
+   */
+  it('caches a bounded snapshot and reloads when the durable generation changes, at the TTL boundary', async () => {
     mocks.findMany.mockResolvedValue([liveRedirect]);
     mocks.resolveLiveCanonical.mockImplementation(async (path: string) =>
       path === '/articles/live/' ? path : null,
@@ -56,6 +98,20 @@ describe('managed redirect snapshot cache', () => {
 
     mocks.findMany.mockResolvedValue([]);
     mocks.findVersion.mockResolvedValue({ version: 1n });
+
+    // Inside the window: the snapshot already in memory is served, and the
+    // version is not re-read at all.
+    mocks.findVersion.mockClear();
+    await expect(snapshot.resolveManagedRedirectAtBoundary(liveRedirect.sourcePath)).resolves.toEqual({
+      targetPath: '/articles/live/',
+      statusCode: 308,
+    });
+    expect(mocks.findVersion).not.toHaveBeenCalled();
+    expect(mocks.findMany).toHaveBeenCalledTimes(1);
+
+    // Past the window: the version is re-read, the change is detected, and the
+    // rules are reloaded exactly once.
+    advanceBeyondTtl();
     await expect(snapshot.resolveManagedRedirectAtBoundary(liveRedirect.sourcePath)).resolves.toBeNull();
     expect(mocks.findMany).toHaveBeenCalledTimes(2);
   });
@@ -129,6 +185,10 @@ describe('managed redirect snapshot cache', () => {
     expect(mocks.findMany).toHaveBeenCalledTimes(2);
   });
 
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('keeps redirects beyond the memory bound available via a direct overflow lookup', async () => {
     const rows = Array.from({ length: 5_000 }, (_, i) => ({
       sourcePath: `/articles/cached-${i}/`,
@@ -171,6 +231,8 @@ describe('protected system routes at the redirect boundary', () => {
   const PROTECTED = ['/robots.txt', '/sitemap.xml', '/favicon.ico', '/manifest.json'];
 
   beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-02T00:00:00Z'));
     vi.resetModules();
     mocks.findMany.mockReset();
     mocks.findFirst.mockReset();
@@ -269,5 +331,9 @@ describe('protected system routes at the redirect boundary', () => {
     // And a public slug that merely resembles a reserved one is NOT bypassed.
     await expect(snapshot.resolveManagedRedirectAtBoundary('/administration/')).resolves.toBeNull();
     expect(mocks.findVersion).toHaveBeenCalled();
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
   });
 });

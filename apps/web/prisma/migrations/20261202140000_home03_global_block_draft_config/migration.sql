@@ -1,0 +1,41 @@
+-- HOME-03.01 — draft isolation for a Global Block's public-facing configuration.
+--
+-- THE DEFECT THIS CLOSES. GB-02 separated draft and published CONTENT and
+-- PLACEMENTS, but wrote presentation type, media, article reference, priority
+-- and both schedule bounds straight to the scalar columns on every draft save.
+-- A change to any of those seven therefore took effect on the LIVE block
+-- immediately, which the approved publication workflow forbids: shortening a
+-- campaign window or swapping a promotional image was published without anyone
+-- pressing Publish.
+--
+-- ONE COLUMN, NOT FOURTEEN. The seven values move into a single draft document
+-- rather than acquiring a `draft*`/`published*` pair each. The existing scalar
+-- columns keep their meaning as the PUBLISHED values — which is exactly what
+-- they already were for a legacy row — so only the draft side needs storage.
+--
+-- WHY THE PUBLISHED SIDE STAYS SCALAR. `getActiveBlocksForPlacement` filters
+-- `startsAt`/`endsAt` in SQL so an expired block is never returned and then
+-- filtered in JavaScript. Moving the published schedule into JSON would have
+-- forced that comparison into application code and made the window depend on a
+-- cached request's notion of "now".
+--
+-- PURELY ADDITIVE. One nullable column. No column is dropped, renamed or
+-- retyped; no row is written, deleted or backfilled; no default changes; the
+-- already-applied GB-02 migration is untouched.
+--
+-- NULL IS MEANINGFUL, which is why there is no default. A NULL `draftConfig`
+-- means "this block has no draft configuration yet", and the editor then reads
+-- the scalar columns — so every existing row, legacy or GB-02, opens showing
+-- exactly what is currently live. A default of '{}' would have presented every
+-- existing block as having an empty presentation and no schedule.
+--
+-- DEPLOYMENT ORDER. Forward-compatible with the currently deployed
+-- application, which does not know this column exists: applying it before the
+-- release changes nothing. The new code requires it, so the order remains
+-- MIGRATION FIRST, THEN APPLICATION.
+--
+-- LOCKING. `ADD COLUMN` with no default and no constraint is a catalogue-only
+-- change in PostgreSQL 11+ — no table rewrite and no full-table scan. It takes
+-- a brief ACCESS EXCLUSIVE lock on `GlobalBlock`, which holds tens of rows, so
+-- the pause is sub-millisecond and cannot block reads meaningfully.
+ALTER TABLE "GlobalBlock" ADD COLUMN "draftConfig" JSONB;

@@ -33,7 +33,17 @@ export type InsertableBlockType =
    * the union because stored content and `insertableBlock` lookups still use
    * it.
    */
-  | 'faq' | 'footnotes' | 'gallery' | 'video';
+  | 'faq' | 'footnotes' | 'gallery' | 'video'
+  /**
+   * GB-02.04 / GB-02.05 — the two reusable-content insertables.
+   *
+   * `ctaGroup` is self-contained: buttons that belong to this article and
+   * depend on no other record. `globalBlockRef` points at a centrally managed
+   * Global Block and needs the author to choose one, which is why it declares
+   * `requiresSetup: 'globalBlock'` below — inserting it blind would put an
+   * empty reference into the body.
+   */
+  | 'ctaGroup' | 'globalBlockRef';
 
 export interface InsertableBlockDef {
   /** Stable id used by the toolbar and the slash menu. */
@@ -50,12 +60,16 @@ export interface InsertableBlockDef {
    *   `image` — opens the Media Library, so the block arrives with a source and
    *     alt text rather than an empty frame the rights gate will later refuse;
    *   `video` — asks for the video reference, which is parsed and validated
-   *     into a provider and an id before anything is stored.
+   *     into a provider and an id before anything is stored;
+   *   `globalBlock` — opens the Global Block picker, so the reference arrives
+   *     with a real managed id. A `globalBlockRef` with an empty `blockId`
+   *     would fail schema validation on save, and would render nothing even if
+   *     it did not.
    *
    * `build()` still returns a saveable starting payload for both, so an insert
    * that is cancelled or completed later never leaves the article unsaveable.
    */
-  requiresSetup?: 'image' | 'video';
+  requiresSetup?: 'image' | 'video' | 'globalBlock';
   build: () => ContentBlock;
 }
 
@@ -78,6 +92,39 @@ const comparisonTable = (): ContentBlock => ({
 });
 
 export const INSERTABLE_BLOCKS: readonly InsertableBlockDef[] = [
+  {
+    key: 'ctaGroup',
+    label: 'Call-to-action buttons',
+    slash: ['cta', 'button', 'buttons', 'watch', 'link'],
+    hint: 'A row of up to four buttons — Watch Now, Buy Tickets, and so on',
+    /**
+     * Inserted with ONE button carrying a placeholder label and an internal
+     * `/` destination, because both fields are required by `ctaSchema` and an
+     * invalid block must never reach the document. The author then edits it in
+     * the block panel.
+     *
+     * The label is deliberately generic: "Watch Now" would be a campaign
+     * decision compiled into the product, and GB-02 forbids exactly that.
+     */
+    build: () => ({ type: 'ctaGroup', buttons: [{ label: 'Button', href: '/' }] }),
+  },
+  {
+    key: 'globalBlockRef',
+    label: 'Reusable global block',
+    slash: ['globalblock', 'global', 'block', 'reusable'],
+    hint: 'Insert a centrally managed block — it updates everywhere when republished',
+    requiresSetup: 'globalBlock',
+    /**
+     * A placeholder id that is deliberately NOT a valid uuid.
+     *
+     * The picker replaces it before the block is committed. If an insert is
+     * somehow abandoned with this value in place, `articleBlockSchema` refuses
+     * it on save with a clear error rather than storing a reference to nothing
+     * — which is better than an all-zero uuid that would validate and then
+     * silently resolve to nothing forever.
+     */
+    build: () => ({ type: 'globalBlockRef', blockId: '' }),
+  },
   {
     key: 'image',
     label: 'Image',

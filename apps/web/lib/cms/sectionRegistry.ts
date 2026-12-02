@@ -16,7 +16,62 @@ export interface SectionSlot {
 
 /* ── Property definitions ───────────────────────────────────────── */
 
-export type PropType = 'text' | 'textarea' | 'richtext' | 'number' | 'boolean' | 'select' | 'color' | 'url' | 'image' | 'featured';
+export type PropType = 'text' | 'textarea' | 'richtext' | 'number' | 'boolean' | 'select' | 'multiselect' | 'color' | 'url' | 'image' | 'featured';
+
+/**
+ * HOME-02.05 / HOME-02.06 — where a `select` / `multiselect` gets its options.
+ *
+ * The options are MANAGED DATA: categories, subcategories and article types all
+ * live in tables an administrator edits. Compiling a copy of them into this
+ * registry is exactly the defect HOME-01 found in Rodeo 101 (a hardcoded list
+ * that had drifted from the data), so the registry declares the SOURCE and the
+ * admin page fills `options` from the database on each request.
+ *
+ * Consequences, both deliberate:
+ *  - the compiled-in `options` array stays empty, so `validateOneProp` cannot
+ *    reject a legitimate value it has never heard of (its `select` branch skips
+ *    membership checking when no options are declared), and
+ *  - a renamed or deleted taxon shows up in the editor as soon as it changes,
+ *    with no release.
+ */
+export type PropOptionsSource = 'categories' | 'subcategories' | 'articleTypes';
+
+/**
+ * HOME-02.04 - presentation modes an article-driven section supports.
+ *
+ * It lives in the REGISTRY rather than in the resolver because both sides need
+ * it and only one of them may import the other: `lib/cms/homepageData.ts` is
+ * `server-only`, and the section components that read the layout are rendered
+ * through a client component (`components/blocks/registry.tsx`). The registry
+ * carries no `server-only` marker, so it is the one module both can share.
+ *
+ * `grid` is first, and it is the fallback `enumProp` returns for an absent or
+ * unrecognised stored value, which is what makes the new property safe to add
+ * to a registry whose layouts are already saved.
+ */
+/**
+ * HOME-02.08 - why an article-driven section ended up with nothing to show.
+ *
+ * Declared HERE, beside `SECTION_LAYOUTS` and for the same reason: the resolver
+ * that produces it is `server-only` and the five section components that
+ * consume it are not. Until now the union was written out by hand in the
+ * resolver and in four components, and adding a member meant finding all five -
+ * which is exactly the drift that left `learning` with no empty state at all.
+ */
+export type SectionEmptyReason =
+  /** Nothing eligible is published for this source. */
+  | 'no-eligible-content'
+  /** Eligible articles exist but are all shown elsewhere on the page. */
+  | 'allocated-elsewhere'
+  /** The article count is zero. */
+  | 'limited-by-configuration'
+  /** An explicitly configured category or subcategory no longer resolves. */
+  | 'invalid-source'
+  /** The module is pin-driven and none of its picks is currently available. */
+  | 'selection-unavailable';
+
+export const SECTION_LAYOUTS = ['grid', 'featured-sidebar'] as const;
+export type SectionLayout = (typeof SECTION_LAYOUTS)[number];
 
 export interface SelectOption { value: string; label: string; }
 
@@ -28,6 +83,8 @@ export interface PropDef {
   min?: number;
   max?: number;
   options?: SelectOption[];
+  /** Fill `options` from managed data at request time. See `PropOptionsSource`. */
+  optionsSource?: PropOptionsSource;
   tab?: 'content' | 'style' | 'layout' | 'advanced' | 'seo';
   helpText?: string;
   /**
@@ -338,18 +395,33 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     description: 'Watch schedule, streaming, and viewing guide',
     category: 'editorial',
     icon: 'Tv',
-    defaultProps: { articleCount: 4, kicker: 'Plan & Watch', title: 'NFR Plan & Watch', description: '', ctaText: '', ctaUrl: '' },
+    defaultProps: { articleCount: 4, kicker: 'Plan & Watch', title: 'NFR Plan & Watch', description: '', ctaText: '', ctaUrl: '', layout: 'grid' },
     editableProps: [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'content' },
-      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'content', helpText: 'Shown first, in this order. Remaining slots fill automatically from this section.' },
+      /**
+       * HOME-02.04 — the layout switch.
+       *
+       * `grid` is the stored default AND the value an absent property resolves
+       * to, so every layout saved before this shipped renders identically.
+       */
+      { key: 'layout', label: 'Layout', type: 'select', tab: 'layout', options: [{ value: 'grid', label: 'Equal card grid (default)' }, { value: 'featured-sidebar', label: 'Featured article + related sidebar' }], helpText: 'Featured + sidebar shows the first article large with the rest in a column beside it, stacking on mobile.' },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'content', helpText: 'In Featured + sidebar this is the TOTAL: 5 gives one featured article and four in the sidebar.' },
+      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'content', helpText: 'Shown first, in this order. In Featured + sidebar the FIRST pin becomes the large featured article and never repeats in the sidebar. Remaining slots fill automatically from the content source below.' },
       { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'content' },
       { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'content', requires: ['ctaText'] },
       { key: 'selectionPolicy', label: 'When content is used elsewhere', type: 'select', tab: 'content', options: [{ value: 'strict', label: 'Strict — never repeat an article' }, { value: 'smart-fallback', label: 'Smart fallback — repeat only to avoid an empty section' }, { value: 'independent', label: 'Independent — ignore what other sections used' }], helpText: 'Strict keeps every article on the page unique. Smart fallback re-shows one article only when this section would otherwise be empty.' },
       { key: 'fallbackMinimum', label: 'Fallback minimum cards (1–4)', type: 'number', max: 4, tab: 'content', requires: ['selectionPolicy'], helpText: 'How many articles Smart fallback may re-show. Default 1.' },
-      { key: 'categoryId', label: 'Category link (advanced)', type: 'text', tab: 'content', helpText: 'Stable category ID. Leave empty to match by section name — set it so renaming the category cannot empty this section.' },
+      /**
+       * HOME-02.05 — the content source, as managed taxonomy.
+       *
+       * All three NARROW and none widens: leaving them empty is the existing
+       * behaviour (this section's own category, any subcategory, any type).
+       */
+      { key: 'categoryId', label: 'Category', type: 'select', optionsSource: 'categories', tab: 'content', helpText: 'Leave empty to match by section name. Setting it means renaming the category cannot empty this section.' },
+      { key: 'subcategoryId', label: 'Subcategory', type: 'select', optionsSource: 'subcategories', tab: 'content', requires: ['categoryId'], helpText: 'Narrows the automatic fill to one subcategory — e.g. NFR TV & Streaming for a streaming shelf. Empty = any subcategory.' },
+      { key: 'articleTypes', label: 'Article types', type: 'multiselect', optionsSource: 'articleTypes', tab: 'content', helpText: 'Narrows the automatic fill to these types — e.g. How to Watch. None selected = any type.' },
     ],
   },
   {
@@ -418,9 +490,28 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
       { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'content' },
-      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'content', helpText: 'Shown first, in this order. Remaining slots fill automatically from this section.' },
+      { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'content', helpText: 'Shown first, in this order. Remaining slots fill automatically from the content source below.' },
       { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'content' },
       { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'content', requires: ['ctaText'] },
+      /**
+       * HOME-02.06 — Rodeo 101's own content source.
+       *
+       * Until now this section had NO content control: it took whatever the
+       * global `ArticleType.evergreen` flag happened to mark, which is a
+       * site-wide setting also read by the article editor and the
+       * structured-data path. Narrowing the section therefore meant changing
+       * something global, so a module about rules and history showed streaming,
+       * ticket, travel and performance-times articles.
+       *
+       * Leaving all three empty preserves exactly that evergreen behaviour, so
+       * the layout stored on the live site is unaffected until an editor
+       * configures it.
+       */
+      { key: 'categoryId', label: 'Category', type: 'select', optionsSource: 'categories', tab: 'content', helpText: 'Restrict to one category. Empty = draw from every category, as now.' },
+      { key: 'subcategoryId', label: 'Subcategory', type: 'select', optionsSource: 'subcategories', tab: 'content', requires: ['categoryId'], helpText: 'Restrict to one subcategory. Empty = any.' },
+      { key: 'articleTypes', label: 'Article types', type: 'multiselect', optionsSource: 'articleTypes', tab: 'content', helpText: 'Pick the educational types this module should show — e.g. Rules & Format, History, Records & Past Winners. None selected = the site-wide evergreen types, as before.' },
+      { key: 'selectionPolicy', label: 'When content is used elsewhere', type: 'select', tab: 'content', options: [{ value: 'strict', label: 'Strict — never repeat an article' }, { value: 'smart-fallback', label: 'Smart fallback — repeat only to avoid an empty section' }, { value: 'independent', label: 'Independent — ignore what other sections used' }], helpText: 'This module resolves after the others, so Strict can leave it short when the sections above have taken its articles. Smart fallback re-shows the minimum needed.' },
+      { key: 'fallbackMinimum', label: 'Fallback minimum cards (1–4)', type: 'number', max: 4, tab: 'content', requires: ['selectionPolicy'], helpText: 'How many articles Smart fallback may re-show. Default 1.' },
     ],
   },
   /* ── Premium blocks (homepage) ────────────────────────────────── */

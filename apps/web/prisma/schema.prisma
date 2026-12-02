@@ -24,11 +24,11 @@ model Author {
 
 /// One of the five approved primary sections (and future sub-sections).
 model Category {
-  id          String    @id @default(uuid())
-  slug        String    @unique
-  name        String    @unique
+  id          String  @id @default(uuid())
+  slug        String  @unique
+  name        String  @unique
   description String?
-  sortOrder   Int       @default(0)
+  sortOrder   Int     @default(0)
 
   /// The section landing page's hero photograph, chosen from the Media Library.
   ///
@@ -44,15 +44,15 @@ model Category {
   heroMediaId String?
   heroMedia   MediaAsset? @relation("CategoryHero", fields: [heroMediaId], references: [id], onDelete: SetNull)
 
+  articles      Article[]
+  /// Batch 04-B — the managed second level inside this primary section.
+  subcategories Subcategory[]
+
   /// Declared so the model matches the index the migration creates. Without it
   /// `prisma migrate diff` reports drift on every database and would propose
   /// dropping a perfectly good index. It also earns its keep: `ON DELETE SET
   /// NULL` makes PostgreSQL scan this column whenever a MediaAsset is deleted.
   @@index([heroMediaId])
-
-  articles    Article[]
-  /// Batch 04-B — the managed second level inside this primary section.
-  subcategories Subcategory[]
 }
 
 /// Batch 04-B — managed Subcategory taxonomy.
@@ -109,8 +109,8 @@ model Subcategory {
   createdAt   DateTime  @default(now())
   updatedAt   DateTime  @default(now()) @updatedAt
 
-  category    Category  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
-  articles    Article[] @relation("ArticleSubcategory")
+  category Category  @relation(fields: [categoryId], references: [id], onDelete: Restrict)
+  articles Article[] @relation("ArticleSubcategory")
 
   @@unique([categoryId, name])
   /// Not redundant: this is the TARGET of Article's composite foreign key
@@ -304,6 +304,11 @@ model ArticleBlock {
 
   @@unique([articleId, sortOrder])
   @@index([articleId])
+  /// GB-02.09 — the admin usage lookup asks "which articles reference this
+  /// Global Block?", which is a scan over `blockType = 'globalBlockRef'`.
+  /// Without this index that is a sequential scan of every block of every
+  /// article; with it the candidate set is the handful of reference rows.
+  @@index([blockType])
 }
 
 /// Per-article SEO payload (Master Reqs §5 / Batch 02 §4 ArticleSEO).
@@ -520,10 +525,10 @@ model ArticleMedia {
 /// The seven NFR disciplines. Rich evergreen guide body stored as JSON (`guide`)
 /// — a flexible nested structure that does not benefit from further tables yet.
 model Discipline {
-  id          String                 @id @default(uuid())
-  slug        String                 @unique
-  name        String
-  shortName   String?
+  id               String                    @id @default(uuid())
+  slug             String                    @unique
+  name             String
+  shortName        String?
   /// LEGACY classification text, deliberately preserved and never rewritten.
   ///
   /// Dynamic Discipline Classification replaced this as the source of truth with
@@ -531,7 +536,7 @@ model Discipline {
   /// row holds, what the full-text `searchVector` already indexes, and what the
   /// application reads if the classification table is absent. Exactly the
   /// transition shape Batch 04-B used for `Article.subcategory`.
-  category    String?
+  category         String?
   /// Batch 05 — the MANAGED classification. Nullable by design: a discipline
   /// need not be classified, and the backfill attaches rows without ever
   /// requiring one.
@@ -545,26 +550,26 @@ model Discipline {
   /// than only by the service: a classification that any discipline still
   /// references cannot be deleted, however the delete is attempted.
   classification   DisciplineClassification? @relation("DisciplineClassificationAssignment", fields: [classificationId], references: [id], onDelete: Restrict, onUpdate: Restrict)
-  tagline     String?
-  summary     String
-  image       String?
-  imageCredit String?
-  guide       Json?
-  sortOrder   Int                    @default(0)
-  articles    ArticleDiscipline[]
-  media       DisciplineMedia[]
-  events      EventDiscipline[]
-  competitors CompetitorDiscipline[]
-  compSessions CompetitionSession[]
-  compResults  CompetitionResult[]
-  compStandings CompetitionStanding[]
+  tagline          String?
+  summary          String
+  image            String?
+  imageCredit      String?
+  guide            Json?
+  sortOrder        Int                       @default(0)
+  articles         ArticleDiscipline[]
+  media            DisciplineMedia[]
+  events           EventDiscipline[]
+  competitors      CompetitorDiscipline[]
+  compSessions     CompetitionSession[]
+  compResults      CompetitionResult[]
+  compStandings    CompetitionStanding[]
   /// Archive lifecycle (owner-approved, Rodeo Coverage lifecycle workstream).
   /// Nullable with no default: every existing row reads as ACTIVE, so the
   /// migration rewrites nothing. Archiving sets a timestamp; reactivating sets
   /// it back to NULL. Archive is NOT publication state - an archived entity
   /// keeps its detail URL at HTTP 200 with noindex, and leaves active listings
   /// and the sitemap.
-  archivedAt  DateTime?
+  archivedAt       DateTime?
 
   @@index([archivedAt])
   @@index([classificationId])
@@ -634,7 +639,7 @@ model RodeoHub {
   /// it back to NULL. Archive is NOT publication state - an archived entity
   /// keeps its detail URL at HTTP 200 with noindex, and leaves active listings
   /// and the sitemap.
-  archivedAt  DateTime?
+  archivedAt        DateTime?
 
   @@index([archivedAt])
 }
@@ -661,7 +666,7 @@ model RodeoEvent {
   /// it back to NULL. Archive is NOT publication state - an archived entity
   /// keeps its detail URL at HTTP 200 with noindex, and leaves active listings
   /// and the sitemap.
-  archivedAt  DateTime?
+  archivedAt       DateTime?
 
   @@index([archivedAt])
 }
@@ -706,30 +711,30 @@ model RodeoEventEdition {
   /// it back to NULL. Archive is NOT publication state - an archived entity
   /// keeps its detail URL at HTTP 200 with noindex, and leaves active listings
   /// and the sitemap.
-  archivedAt  DateTime?
+  archivedAt     DateTime?
 
   @@unique([eventId, editionSlug])
   @@index([archivedAt])
 }
 
 model Venue {
-  id          String              @id @default(uuid())
-  slug        String              @unique
-  name        String
-  nickname    String?
-  summary     String?
-  description String?
-  websiteUrl  String?
-  capacity    Int?
-  openedYear  Int?
-  latitude    Float?
-  longitude   Float?
-  city        String?
-  state       String?
-  country     String?
-  sortOrder   Int                 @default(0)
-  editions    RodeoEventEdition[]
-  media       VenueMedia[]
+  id           String               @id @default(uuid())
+  slug         String               @unique
+  name         String
+  nickname     String?
+  summary      String?
+  description  String?
+  websiteUrl   String?
+  capacity     Int?
+  openedYear   Int?
+  latitude     Float?
+  longitude    Float?
+  city         String?
+  state        String?
+  country      String?
+  sortOrder    Int                  @default(0)
+  editions     RodeoEventEdition[]
+  media        VenueMedia[]
   compSessions CompetitionSession[]
   /// Archive lifecycle (owner-approved, Rodeo Coverage lifecycle workstream).
   /// Nullable with no default: every existing row reads as ACTIVE, so the
@@ -737,7 +742,7 @@ model Venue {
   /// it back to NULL. Archive is NOT publication state - an archived entity
   /// keeps its detail URL at HTTP 200 with noindex, and leaves active listings
   /// and the sitemap.
-  archivedAt  DateTime?
+  archivedAt   DateTime?
 
   @@index([archivedAt])
 }
@@ -999,31 +1004,31 @@ model SeoConfig {
 }
 
 model User {
-  id              String                     @id @default(uuid())
-  email           String                     @unique
-  name            String
-  status          UserAccountStatus          @default(INVITED)
-  createdAt       DateTime                   @default(now())
-  lastLoginAt     DateTime?
-  passwordHash    String?
+  id                 String                     @id @default(uuid())
+  email              String                     @unique
+  name               String
+  status             UserAccountStatus          @default(INVITED)
+  createdAt          DateTime                   @default(now())
+  lastLoginAt        DateTime?
+  passwordHash       String?
   // Reader identity (Batch 24). `emailVerifiedAt` records verification status; it is
   // NOT required for login (no email provider configured — see docs). Staff vs reader
   // is determined by assigned roles/permissions, never by these columns.
-  emailVerifiedAt DateTime?
-  createdArticles Article[]                  @relation("ArticleCreatedBy")
-  revisions       ArticleRevision[]
-  auditLogs       AuditLog[]
-  redirectsCreated ArticleRedirect[]         @relation("RedirectCreatedBy")
-  redirectsUpdated ArticleRedirect[]         @relation("RedirectUpdatedBy")
-  workflowEvents  EditorialWorkflowHistory[]
-  uploadedMedia   MediaAsset[]               @relation("MediaUploader")
-  passwordResets  PasswordResetToken[]
+  emailVerifiedAt    DateTime?
+  createdArticles    Article[]                  @relation("ArticleCreatedBy")
+  revisions          ArticleRevision[]
+  auditLogs          AuditLog[]
+  redirectsCreated   ArticleRedirect[]          @relation("RedirectCreatedBy")
+  redirectsUpdated   ArticleRedirect[]          @relation("RedirectUpdatedBy")
+  workflowEvents     EditorialWorkflowHistory[]
+  uploadedMedia      MediaAsset[]               @relation("MediaUploader")
+  passwordResets     PasswordResetToken[]
   emailVerifications EmailVerificationToken[]
-  comments        ArticleComment[]           @relation("CommentAuthor")
-  moderatedComments ArticleComment[]         @relation("CommentModerator")
-  sessions        Session[]
-  roles           UserRole[]
-  draftSnapshots  ArticleDraftSnapshot[]
+  comments           ArticleComment[]           @relation("CommentAuthor")
+  moderatedComments  ArticleComment[]           @relation("CommentModerator")
+  sessions           Session[]
+  roles              UserRole[]
+  draftSnapshots     ArticleDraftSnapshot[]
 }
 
 /// Email verification token (Batch 24). Mirrors PasswordResetToken: only the SHA-256
@@ -1977,35 +1982,33 @@ model InfoPage {
 
   /// SYSTEM pages own a route contract the application depends on; CUSTOM
   /// pages are operator-created and live under /info/<slug>/.
-  pageType        InfoPageType   @default(CUSTOM)
+  pageType    InfoPageType @default(CUSTOM)
   /// Blocks deletion and slug changes. Deliberately NOT the same thing as
   /// `NavigationItem.isSystem`, which locks a menu row: a page can be
   /// protected while its nav link is freely editable, and vice versa.
-  isProtected     Boolean        @default(false)
+  isProtected Boolean      @default(false)
   /// Soft delete. An archived page is withdrawn from the public site and the
   /// sitemap but keeps its row, its revisions and its audit trail.
-  archivedAt      DateTime?
+  archivedAt  DateTime?
   /// Optimistic lock on the DRAFT, incremented on every draft write. Two
   /// editors with the page open can no longer silently overwrite each other —
   /// the second save is refused rather than winning by arriving later.
-  version         Int            @default(1)
+  version     Int          @default(1)
 
   /**
    * The page's hero image, as a REFERENCE to a Media Library asset rather than
    * a URL plus copies of its metadata.
-   *
    * Alt text, caption, credit, rights status and dimensions all already live on
    * `MediaAsset`. Duplicating them here would mean a rights status corrected in
    * the Media Library stayed wrong on every page that had copied it — the kind
    * of divergence nobody notices until a licence question arrives. One
    * foreign key keeps a single source of truth.
-   *
    * `onDelete: SetNull`: removing an asset must not take the page with it.
    */
-  heroMediaId     String?
-  heroMedia       MediaAsset?    @relation("InfoPageHero", fields: [heroMediaId], references: [id], onDelete: SetNull)
+  heroMediaId String?
+  heroMedia   MediaAsset? @relation("InfoPageHero", fields: [heroMediaId], references: [id], onDelete: SetNull)
 
-  revisions       InfoPageRevision[]
+  revisions InfoPageRevision[]
 
   /// Declared so the schema matches the database: the hero-media migration
   /// created this index, and leaving it undeclared made every later
@@ -2037,7 +2040,7 @@ model InfoPageRevision {
   snapshot   Json
   createdAt  DateTime       @default(now())
 
-  page       InfoPage       @relation(fields: [pageId], references: [id], onDelete: Cascade)
+  page InfoPage @relation(fields: [pageId], references: [id], onDelete: Cascade)
 
   @@unique([pageId, revisionNo])
   @@index([pageId, createdAt])
@@ -2055,20 +2058,20 @@ enum InfoPageStatus {
 /// `draftSections` is the working copy; `publishedSections` is what the public site reads.
 /// Both store a JSON array of SectionSlot objects — see lib/cms/sectionRegistry.ts.
 model PageLayout {
-  id                  String    @id @default(uuid())
-  pageKey             String    @unique
-  draftSections       Json      @default("[]")
-  publishedSections   Json      @default("[]")
-  scheduledSections   Json?
-  scheduledAt         DateTime?
-  scheduledById       String?
-  publishedAt         DateTime?
-  publishedById       String?
-  updatedById         String?
-  version             Int       @default(1)
-  createdAt           DateTime  @default(now())
-  updatedAt           DateTime  @updatedAt
-  revisions           PageLayoutRevision[]
+  id                String               @id @default(uuid())
+  pageKey           String               @unique
+  draftSections     Json                 @default("[]")
+  publishedSections Json                 @default("[]")
+  scheduledSections Json?
+  scheduledAt       DateTime?
+  scheduledById     String?
+  publishedAt       DateTime?
+  publishedById     String?
+  updatedById       String?
+  version           Int                  @default(1)
+  createdAt         DateTime             @default(now())
+  updatedAt         DateTime             @updatedAt
+  revisions         PageLayoutRevision[]
 }
 
 /// Revision snapshot for Page Layouts. Created automatically on every publish
@@ -2114,25 +2117,83 @@ enum AnnouncementType {
 
 /// Global reusable blocks (Batch 33). A block may appear in multiple placements.
 /// Supports date-windowed visibility and CMS content references.
+/// Reusable editorial content and call-to-action blocks (Batch 33; extended in GB-02).
+///
+/// GB-02 ADDED SIX NULLABLE COLUMNS AND REMOVED NOTHING. Every pre-existing
+/// column below keeps its name, type and default, so a row written before the
+/// migration is still valid and still renders — see `legacyPublishedView` in
+/// lib/cms/globalBlockContent.ts for the compatibility rule.
 model GlobalBlock {
-  id          String          @id @default(uuid())
+  id           String          @id @default(uuid())
   internalName String
-  type        GlobalBlockType @default(MESSAGE)
-  enabled     Boolean         @default(false)
-  content     String          @default("")
-  mediaUrl    String?
-  mediaAlt    String?
-  ctaLabel    String?
-  ctaUrl      String?
-  articleId   String?
-  placements  String[]        @default([])
-  priority    Int             @default(0)
-  startsAt    DateTime?
-  endsAt      DateTime?
+  type         GlobalBlockType @default(MESSAGE)
+  enabled      Boolean         @default(false)
+  /// LEGACY plain-text body. Superseded by `publishedBody` but never removed:
+  /// it is the published content of every block created before GB-02.
+  content      String          @default("")
+  mediaUrl     String?
+  mediaAlt     String?
+  /// LEGACY single CTA. Rendered as a one-button group when `publishedBody` is
+  /// null; see `legacyCtaToGroup`.
+  ctaLabel     String?
+  ctaUrl       String?
+  articleId    String?
+  /// LEGACY / PUBLISHED placement keys. Kept as the published placement set so
+  /// existing rows keep their assignments with no backfill.
+  placements   String[]        @default([])
+  priority     Int             @default(0)
+  startsAt     DateTime?
+  endsAt       DateTime?
+
+  /// ── GB-02 additions ───────────────────────────────────────────────────
+  ///
+  /// Structured content, as an array validated by `globalBlockBodySchema` —
+  /// the article block union MINUS `globalBlockRef`, which is what makes a
+  /// recursive reusable block unrepresentable rather than merely refused.
+  ///
+  /// CTA buttons live INSIDE these arrays as `ctaGroup` nodes. They are
+  /// deliberately NOT a second column: one editable representation, one
+  /// ownership rule, no question about which copy wins.
+  ///
+  /// Draft and published are separate VERSIONS of the same block, not
+  /// competing sources. Public reads touch `published*` only.
+  draftBody           Json?
+  publishedBody       Json?
+  /// Placement rules with targeting, as an array of
+  /// `{ placement, mode: 'all' | 'specific', targets: [{ entityType, entityId }] }`.
+  /// `publishedPlacements` is null for a legacy row, where the flat
+  /// `placements` array above remains authoritative.
+  draftPlacements     Json?
+  publishedPlacements Json?
+  /// Set by the first successful publish. Null with a non-null `draftBody`
+  /// means "never published"; null with a null `draftBody` means a legacy row.
+  publishedAt         DateTime?
+  /// Archived blocks never render publicly and are retained for review.
+  archivedAt          DateTime?
+  /// HOME-03.01 — the DRAFT's public-facing configuration, as ONE document:
+  /// `{ type, mediaUrl, mediaAlt, articleId, priority, startsAt, endsAt }`.
+  ///
+  /// GB-02 wrote all seven straight to the scalar columns on every draft save,
+  /// so a changed schedule, priority, presentation or image took effect on the
+  /// LIVE block immediately — which the approved publication workflow forbids.
+  ///
+  /// They are NOT duplicated as fourteen columns. The scalar columns above
+  /// become the PUBLISHED values (which is what they already were for a legacy
+  /// row), and only the draft needs new storage. That also keeps
+  /// `startsAt`/`endsAt` filterable in SQL, which a JSON-only schedule would
+  /// have broken.
+  ///
+  /// NULL means "no draft configuration yet": the draft view then reads the
+  /// scalar columns, so a legacy row and an untouched GB-02 row both open in
+  /// the editor showing exactly what is live.
+  draftConfig         Json?
+
   createdById String?
   updatedById String?
-  createdAt   DateTime        @default(now())
-  updatedAt   DateTime        @updatedAt
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@index([archivedAt])
 }
 
 enum GlobalBlockType {
@@ -2144,16 +2205,17 @@ enum GlobalBlockType {
 /// Site-wide configuration (Batch 33). Stores draft/published JSON for
 /// footer, appearance, and other global settings as keyed documents.
 model SiteConfig {
-  key               String    @id
-  draft             Json      @default("{}")
-  published         Json      @default("{}")
-  publishedAt       DateTime?
-  publishedById     String?
-  updatedById       String?
-  version           Int       @default(1)
-  createdAt         DateTime  @default(now())
-  updatedAt         DateTime  @updatedAt
+  key           String    @id
+  draft         Json      @default("{}")
+  published     Json      @default("{}")
+  publishedAt   DateTime?
+  publishedById String?
+  updatedById   String?
+  version       Int       @default(1)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
 }
+
 /// RECOVERY SNAPSHOT of work in the article composer that has not been saved as
 /// an article yet.
 ///
@@ -2175,15 +2237,15 @@ model SiteConfig {
 /// It is PERSONAL to one editor: a snapshot is unfinished work, and scoping it
 /// to its author is what keeps one person's rough draft out of another's view.
 model ArticleDraftSnapshot {
-  id          String   @id @default(uuid())
-  userId      String
-  user        User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  id     String @id @default(uuid())
+  userId String
+  user   User   @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   /// The article being edited, when it already exists. NULL while composing a
   /// brand-new article that has never been saved — which is the case this table
   /// exists for, since there is nothing else to recover it from.
-  articleId   String?
-  article     Article? @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  articleId String?
+  article   Article? @relation(fields: [articleId], references: [id], onDelete: Cascade)
 
   /// One composer session. `article:<id>` when editing a stored article, or
   /// `new:<uuid>` for a new one, generated by the composer and kept for the
@@ -2193,12 +2255,12 @@ model ArticleDraftSnapshot {
 
   /// Denormalised for the recovery list, so it can be read without parsing
   /// every payload.
-  title       String
-  slug        String
+  title String
+  slug  String
 
-  payload     Json
-  createdAt   DateTime @default(now())
-  updatedAt   DateTime @updatedAt
+  payload   Json
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
 
   @@unique([userId, composerKey])
   @@index([userId, updatedAt])

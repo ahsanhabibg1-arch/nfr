@@ -1,7 +1,7 @@
 import 'server-only';
 import { WorkflowStatus } from '@prisma/client';
 import { prisma } from './db';
-import { publicArticleWhere } from './fixturePolicy';
+import { publicArticleWhere, isHiddenFixtureSlug } from './fixturePolicy';
 import { articleInclude, toArticle, toDiscipline } from './mappers';
 import { Article, Discipline, SearchIndexItem } from '../types';
 import { PRIMARY_SECTIONS, SectionMeta, categoryArchiveSlug } from '../config/routes';
@@ -212,6 +212,144 @@ export async function getPublishedArticlesBySection(
     ...(opts.limit ? { take: opts.limit } : {}),
   });
   return rows.map(toArticle);
+}
+
+/**
+ * HOME-02.05 / HOME-02.06 — a section's content source, expressed as the
+ * MANAGED taxonomy relationships an editor actually selects.
+ *
+ * Plan & Watch filtered by category alone, which is why ticket, travel and
+ * venue articles appeared in a module the administrator had in mind as a
+ * streaming shelf, and Rodeo 101 filtered by the GLOBAL evergreen article-type
+ * flag, which is why streaming and performance-times articles appeared under a
+ * heading about rules and history. Neither section could be narrowed without
+ * changing something global.
+ *
+ * Every field is optional and every omitted field widens nothing — an absent
+ * filter is simply not added to the `where`, so a stored layout that carries
+ * none of these behaves exactly as it did. There is no list of article-type
+ * names or subcategory slugs anywhere in this module: the values come from the
+ * managed tables through the layout's own props.
+ */
+export interface ArticleSourceFilter {
+  /** A resolved `Category.id`. */
+  categoryId?: string | null;
+  /** A resolved `Subcategory.id`. Must belong to `categoryId` when both are set. */
+  subcategoryId?: string | null;
+  /** Exact `ArticleType.value` strings. Empty / absent means "any type". */
+  articleTypes?: readonly string[];
+}
+
+/** Whether a filter actually narrows anything. */
+export function hasArticleSourceFilter(f: ArticleSourceFilter): boolean {
+  return Boolean(
+    (f.categoryId ?? '').trim() ||
+    (f.subcategoryId ?? '').trim() ||
+    (f.articleTypes ?? []).length > 0,
+  );
+}
+
+/**
+ * Published articles matching a managed-taxonomy filter, newest first.
+ *
+ * ONE query, whatever combination is configured. `publicArticleWhere()` is
+ * applied first and unchanged, so publication status and fixture filtering keep
+ * their existing behaviour and no draft, scheduled or archived article can be
+ * returned regardless of how the filter is set.
+ */
+export async function getPublishedArticlesByFilter(
+  filter: ArticleSourceFilter,
+  opts: { limit?: number; excludeIds?: string[] } = {},
+): Promise<Article[]> {
+  const categoryId = (filter.categoryId ?? '').trim();
+  const subcategoryId = (filter.subcategoryId ?? '').trim();
+  const types = (filter.articleTypes ?? []).map((t) => t.trim()).filter(Boolean);
+
+  const rows = await prisma.article.findMany({
+    where: {
+      ...publicArticleWhere(),
+      ...(categoryId ? { categoryId } : {}),
+      ...(subcategoryId ? { subcategoryId } : {}),
+      ...(types.length ? { articleType: { in: types } } : {}),
+      ...(opts.excludeIds?.length ? { id: { notIn: opts.excludeIds } } : {}),
+    },
+    include: articleInclude,
+    orderBy: { publishedAt: 'desc' },
+    ...(opts.limit ? { take: opts.limit } : {}),
+  });
+  return rows.map(toArticle);
+}
+
+/**
+ * Whether a configured `Subcategory.id` still exists, and under which category.
+ *
+ * Mirrors `resolveSectionCategoryResult`'s FC-01 rule: explicit configuration is
+ * authoritative in BOTH directions. A subcategory that has been deleted must
+ * empty the section and report itself as a broken source, never silently widen
+ * back to the whole category — that would publish unrelated articles under a
+ * heading the editor narrowed on purpose.
+ */
+export async function resolveSubcategoryRef(
+  subcategoryId: string | null | undefined,
+): Promise<{ ok: true; subcategory: { id: string; name: string; slug: string; categoryId: string } } | { ok: false }> {
+  const id = (subcategoryId ?? '').trim();
+  if (!id) return { ok: false };
+  const row = await prisma.subcategory.findUnique({
+    where: { id },
+    select: { id: true, name: true, slug: true, categoryId: true },
+  });
+  return row ? { ok: true, subcategory: row } : { ok: false };
+}
+
+/**
+ * HOME-02.01 — the publication state of a set of hand-picked article ids.
+ *
+ * The Page Builder could not tell an administrator the difference between "this
+ * pin points at an article that was never published" and "this pin points at
+ * nothing at all": `getPublishedArticlesByIds` drops both silently, which is
+ * correct for rendering and useless for repair. The live homepage carried three
+ * placeholder ids for that reason, displayed as truncated strings.
+ *
+ * Returned in the ORDER ASKED, one entry per requested id, in ONE query — the
+ * editor panel and the publish-time check both need every id at once, and a
+ * per-id lookup would be an N+1 over a list that can hold 50 references.
+ *
+ * No id is interpreted, matched against a pattern or special-cased. "Invalid"
+ * here means only "no row has this id", which is what makes the check outlive
+ * the particular placeholder values that prompted it.
+ */
+export type ArticleRefState = 'published' | 'unpublished' | 'missing';
+
+export interface ArticleRefStatus {
+  id: string;
+  state: ArticleRefState;
+  /** Present for any row that exists, whatever its workflow status. */
+  title?: string;
+  slug?: string;
+  /** The stored workflow status, for an article that exists but is not public. */
+  workflowStatus?: string;
+}
+
+export async function getArticleRefStatuses(ids: readonly string[]): Promise<ArticleRefStatus[]> {
+  const unique = [...new Set(ids.map((i) => (typeof i === 'string' ? i.trim() : '')).filter(Boolean))].slice(0, 50);
+  if (unique.length === 0) return [];
+  const rows = await prisma.article.findMany({
+    where: { id: { in: unique } },
+    select: { id: true, title: true, slug: true, workflowStatus: true },
+  });
+  const byId = new Map(rows.map((r) => [r.id, r]));
+  return unique.map((id) => {
+    const row = byId.get(id);
+    if (!row) return { id, state: 'missing' as const };
+    const publicly = row.workflowStatus === PUBLISHED && !isHiddenFixtureSlug(row.slug);
+    return {
+      id,
+      state: publicly ? ('published' as const) : ('unpublished' as const),
+      title: row.title,
+      slug: row.slug,
+      workflowStatus: row.workflowStatus,
+    };
+  });
 }
 
 /**
@@ -542,27 +680,44 @@ export async function getPublishedArticleSlugs(): Promise<string[]> {
 
 // ---- Homepage feeds --------------------------------------------------------
 
-export async function getHeroArticle(): Promise<Article | null> {
+/**
+ * HOME-02.02 — the hero's automatic fallback now honours an exclude list.
+ *
+ * It did not before, and that was the one hole left in the editorial
+ * reservation pass: an article another section had explicitly pinned could
+ * still be taken here, because this function had no way to be told about it.
+ * The parameter is optional, so the public homepage's own `getHeroArticle()`
+ * call (app/(public)/page.tsx, for metadata) is unchanged.
+ */
+export async function getHeroArticle(excludeIds: string[] = []): Promise<Article | null> {
+  const not = excludeIds.length ? { id: { notIn: excludeIds } } : {};
   const lead = await prisma.article.findFirst({
-    where: { ...publicArticleWhere(), isLeadHero: true },
+    where: { ...publicArticleWhere(), isLeadHero: true, ...not },
     include: articleInclude,
     orderBy: { publishedAt: 'desc' },
   });
   if (lead) return toArticle(lead);
   const latest = await prisma.article.findFirst({
-    where: { ...publicArticleWhere() },
+    where: { ...publicArticleWhere(), ...not },
     include: articleInclude,
     orderBy: { publishedAt: 'desc' },
   });
   return latest ? toArticle(latest) : null;
 }
 
-export async function getSecondaryHeroStories(limit = 2, excludeId?: string): Promise<Article[]> {
+export async function getSecondaryHeroStories(
+  limit = 2,
+  excludeId?: string,
+  excludeIds: string[] = [],
+): Promise<Article[]> {
+  // One `notIn` covers both parameters, so the lead and any reserved article
+  // are excluded by the same predicate rather than two that could disagree.
+  const blocked = [...new Set([...(excludeId ? [excludeId] : []), ...excludeIds])];
   const rows = await prisma.article.findMany({
     where: {
       ...publicArticleWhere(),
       isFeatured: true,
-      ...(excludeId ? { id: { not: excludeId } } : {}),
+      ...(blocked.length ? { id: { notIn: blocked } } : {}),
     },
     include: articleInclude,
     orderBy: { publishedAt: 'desc' },
@@ -604,7 +759,7 @@ export async function getLatestArticles(limit = 6, excludeIds: string[] = []): P
  */
 export const EVERGREEN_ARTICLE_TYPES: readonly string[] = EVERGREEN_ARTICLE_TYPE_VALUES;
 
-export async function getEvergreenArticles(limit = 4): Promise<Article[]> {
+export async function getEvergreenArticles(limit = 4, excludeIds: string[] = []): Promise<Article[]> {
   /**
    * Batch 04-E — eligibility comes from the managed registry.
    *
@@ -620,7 +775,15 @@ export async function getEvergreenArticles(limit = 4): Promise<Article[]> {
   const rows = await prisma.article.findMany({
     // `publicArticleWhere()` is applied first and unchanged, so publication,
     // visibility and fixture filtering keep their existing behaviour.
-    where: { ...publicArticleWhere(), articleType: { in: evergreenValues } },
+    where: {
+      ...publicArticleWhere(),
+      articleType: { in: evergreenValues },
+      // HOME-02.02: exclusion in the QUERY, not after it. The caller used to
+      // over-fetch `limit + excluded.length` and filter in JavaScript, which
+      // under-fills whenever two excluded articles share a position in the
+      // ordering — the database can simply be told.
+      ...(excludeIds.length ? { id: { notIn: excludeIds } } : {}),
+    },
     include: articleInclude,
     orderBy: { publishedAt: 'desc' },
     take: limit,

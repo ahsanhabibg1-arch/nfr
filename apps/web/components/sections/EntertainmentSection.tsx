@@ -4,6 +4,7 @@ import { SectionHeading } from '../SectionHeading';
 import { HomeArticleFeed } from './HomeArticleFeed';
 import { ROUTES } from '../../config/routes';
 import { type SectionCopy, copyOr } from './sectionCopy';
+import type { SectionEmptyReason } from '../../lib/cms/sectionRegistry';
 
 interface EntertainmentSectionProps {
   /** Published NFR Entertainment articles (database). */
@@ -11,7 +12,7 @@ interface EntertainmentSectionProps {
   /** Page Builder copy overrides. */
   copy?: SectionCopy;
   /** Why the section is empty, so the feed can say something true. */
-  emptyReason?: 'no-eligible-content' | 'allocated-elsewhere' | 'limited-by-configuration' | 'invalid-source';
+  emptyReason?: SectionEmptyReason;
 }
 
 export const EntertainmentSection: React.FC<EntertainmentSectionProps> = ({ articles, copy = {}, emptyReason }) => {

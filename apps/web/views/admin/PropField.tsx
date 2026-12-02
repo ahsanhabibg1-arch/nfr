@@ -133,14 +133,83 @@ export function SimplePropField({ blockId, slot, prop, def, onChange }: SimpleFi
   }
 
   if (prop.type === 'select') {
+    /**
+     * HOME-02.05 - an options-SOURCED select needs an explicit empty choice.
+     *
+     * Its options come from managed data, and "no filter" is a legitimate and
+     * common value for every one of them. Without a blank option a native
+     * select would DISPLAY the first category while the stored value is '',
+     * i.e. show a filter that is not applied - and an editor who then saved
+     * without touching the field would be saving a state they never chose.
+     *
+     * A hand-authored `select` (layout, selectionPolicy) always has a real
+     * default and is unaffected.
+     */
+    const options = prop.options ?? [];
+    const withEmpty = prop.optionsSource
+      ? [{ value: '', label: '— Any —' }, ...options]
+      : options;
     return (
       <PropFieldShell blockId={blockId} prop={prop} unmet={unmet}>
         <select id={id} value={strVal} aria-describedby={described} className={base}
           onChange={(e) => onChange(prop.key, e.target.value)}>
-          {(prop.options ?? []).map((opt: SelectOption) => (
+          {withEmpty.map((opt: SelectOption) => (
             <option key={opt.value} value={opt.value}>{opt.label}</option>
           ))}
         </select>
+      </PropFieldShell>
+    );
+  }
+
+  /**
+   * HOME-02.05 / HOME-02.06 - several managed values, stored as one
+   * comma-joined string.
+   *
+   * A checkbox list rather than a native multiple-select: the values are
+   * article-type LABELS an editor recognises ("Rules & Format", "How to
+   * Watch"), a multi-select needs ctrl-click to deselect and gives no hint that
+   * it is multi, and this panel is narrow. The stored shape is the same one
+   * `featuredIds` uses, so `idListProp` - the resolvers' own reader - reads it
+   * with no new parsing anywhere.
+   *
+   * An EMPTY selection is meaningful, not missing: it means "do not narrow by
+   * this field". The help text on each property says what that implies.
+   */
+  if (prop.type === 'multiselect') {
+    const selected = strVal.split(',').map((v) => v.trim()).filter(Boolean);
+    const options = prop.options ?? [];
+    const toggle = (value: string) => {
+      const next = selected.includes(value) ? selected.filter((v) => v !== value) : [...selected, value];
+      onChange(prop.key, next.join(','));
+    };
+    return (
+      <PropFieldShell blockId={blockId} prop={prop} unmet={unmet}>
+        {options.length === 0 ? (
+          <p className="text-[10px] text-stone-400 italic">No options available.</p>
+        ) : (
+          <div
+            id={id}
+            role="group"
+            aria-describedby={described}
+            className="max-h-40 overflow-y-auto space-y-1 p-2 bg-stone-50 border border-stone-200 rounded"
+          >
+            {options.map((opt: SelectOption) => {
+              const optId = `${id}-${opt.value.replace(/[^a-zA-Z0-9]+/g, '-')}`;
+              return (
+                <div key={opt.value} className="flex items-center gap-2">
+                  <input
+                    id={optId}
+                    type="checkbox"
+                    checked={selected.includes(opt.value)}
+                    className="rounded border-stone-300"
+                    onChange={() => toggle(opt.value)}
+                  />
+                  <label htmlFor={optId} className="text-xs text-stone-700">{opt.label}</label>
+                </div>
+              );
+            })}
+          </div>
+        )}
       </PropFieldShell>
     );
   }

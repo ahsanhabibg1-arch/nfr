@@ -8,13 +8,25 @@ import { alignmentClass } from '../../lib/content/articleBlockStyle';
 import { videoEmbedUrl, videoWatchUrl, VIDEO_PROVIDER_LABEL } from '../../lib/content/articleEmbeds';
 import { completeFaqItems } from '../../lib/content/articleFaq';
 import { FaqAccordionRows } from '../FaqAccordion';
+import { CtaGroup } from '../ui/CtaButton';
+import type { Cta, CtaAlignment } from '../../lib/content/ctaSchema';
+import { GlobalBlockShell, type PublicGlobalBlock } from '../public/GlobalBlockRenderer';
 
 interface ArticleBodyProps {
   article: Article;
   className?: string;
+  /**
+   * GB-02.05 — Global Blocks referenced by this body, ALREADY RESOLVED.
+   *
+   * The renderer never queries. The page resolves every `globalBlockRef` on it
+   * in one batched lookup and hands the results down, which is what keeps a
+   * page with six references at one query instead of six. An id missing from
+   * the map renders nothing at all.
+   */
+  resolvedBlocks?: ReadonlyMap<string, PublicGlobalBlock>;
 }
 
-export const ArticleBody: React.FC<ArticleBodyProps> = ({ article, className = '' }) => {
+export const ArticleBody: React.FC<ArticleBodyProps> = ({ article, className = '', resolvedBlocks }) => {
   const blocks = article.structuredBody;
 
   // Fallback to classic content paragraphs if no structuredBody exists
@@ -30,8 +42,44 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({ article, className = '
     );
   }
 
+  return <ArticleBlocks blocks={blocks} className={className} resolvedBlocks={resolvedBlocks} />;
+};
+
+/** The article column's prose rhythm — the default, and the only one before GB-02. */
+export const ARTICLE_PROSE_CLASS = 'space-y-7 text-stone-800 font-sans text-base sm:text-lg leading-[1.8]';
+
+export interface ArticleBlocksProps {
+  blocks: ContentBlock[];
+  className?: string;
+  /**
+   * REPLACES the article prose rhythm instead of adding to it.
+   *
+   * A promotional plate is not an article column, and appending a second
+   * `space-y-*` and a second `text-*` leaves two conflicting utilities on one
+   * element whose winner depends on CSS source order rather than on class
+   * order — which is a coin flip, not a layout. A caller that wants a different
+   * rhythm replaces the base rather than fighting it.
+   */
+  baseClassName?: string;
+  resolvedBlocks?: ReadonlyMap<string, PublicGlobalBlock>;
+}
+
+/**
+ * GB-02 — THE block renderer, extracted so a Global Block body draws through
+ * exactly the same code an article body does.
+ *
+ * It was the inside of `ArticleBody` and is unchanged apart from two new cases.
+ * Extracting it is what let `GlobalBlockBody` exist without being a second
+ * implementation of headings, lists, tables, callouts and images — a second
+ * renderer is how two surfaces come to disagree about what a quote looks like,
+ * and GB-01 found the project already carrying four different buttons for
+ * exactly that reason.
+ */
+export const ArticleBlocks: React.FC<ArticleBlocksProps> = ({
+  blocks, className = '', baseClassName = ARTICLE_PROSE_CLASS, resolvedBlocks,
+}) => {
   return (
-    <div className={`space-y-7 text-stone-800 font-sans text-base sm:text-lg leading-[1.8] ${className}`}>
+    <div className={`${baseClassName} ${className}`.trim()}>
       {blocks.map((block, index) => {
         switch (block.type) {
           case 'heading': {
@@ -254,6 +302,53 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({ article, className = '
                 className="my-6 p-3.5 bg-stone-100 border border-stone-200 rounded-sm text-xs font-sans text-stone-600 italic"
               >
                 {block.text}
+              </div>
+            );
+          }
+
+          /**
+           * GB-02.04 — a row of CTA buttons inside the article body.
+           *
+           * Drawn by the shared `CtaGroup`, so an article's buttons and a
+           * Global Block's buttons are the same component with the same
+           * focus ring, the same `rel` policy and the same URL re-check.
+           *
+           * `not-prose`-style isolation is unnecessary: the group is a flex
+           * row of anchors and inherits nothing from the prose rhythm that
+           * would move it.
+           */
+          case 'ctaGroup': {
+            const buttons = (block as { buttons?: Cta[] }).buttons ?? [];
+            if (buttons.length === 0) return null;
+            return (
+              <CtaGroup
+                key={index}
+                buttons={buttons}
+                align={(block as { align?: CtaAlignment }).align ?? 'left'}
+                fullWidth={(block as { fullWidth?: boolean }).fullWidth === true}
+                className="my-2"
+              />
+            );
+          }
+
+          /**
+           * GB-02.05 — a reference to a centrally managed Global Block.
+           *
+           * Resolution happened upstream, in one batch. An id with no entry
+           * here is one that is missing, unpublished, disabled, archived or
+           * outside its schedule — and in every one of those cases the right
+           * public output is NOTHING. No id, no placeholder, no error: a
+           * reader sees a slightly shorter article, and the administrator sees
+           * the problem in the Global Blocks usage panel, which is where it can
+           * actually be fixed.
+           */
+          case 'globalBlockRef': {
+            const id = (block as { blockId?: string }).blockId;
+            const resolved = id ? resolvedBlocks?.get(id) : undefined;
+            if (!resolved) return null;
+            return (
+              <div key={index} className="my-8 -mx-4 sm:-mx-6">
+                <GlobalBlockShell block={resolved} />
               </div>
             );
           }

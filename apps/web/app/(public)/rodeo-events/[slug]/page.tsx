@@ -10,6 +10,8 @@ import { RodeoHubView, RodeoEventView } from '@/views/RodeoViews';
 import { ViewBeacon } from '@/components/analytics/ViewBeacon';
 import { isStaffDraftPreview } from '@/lib/cms/previewGuard';
 import { resolveRodeoHubTemplateSlots } from '@/lib/cms/detailTemplateData';
+import { getActiveBlocksForPlacement } from '@/lib/cms/globalBlockService';
+import { GlobalBlockRenderer } from '@/components/public/GlobalBlockRenderer';
 import { ArticleAppendageSlots } from '@/views/ArticleAppendageSlots';
 import { resolveRodeoRedirect } from '@/lib/cms/rodeoSlugs';
 
@@ -68,11 +70,17 @@ export default async function Page({ params }: Params) {
   if (r.kind === 'event') {
     const e = await getPublicEventBySlug(slug);
     if (!e) notFound();
-    const [associations, seo, faqs, appendageSlots] = await Promise.all([
+    /*
+      GB-02.06 / D03 — `event-detail` was offered in the admin UI and fetched by
+      NOTHING: an administrator could tick it, save successfully, and the block
+      rendered nowhere. This is the call site that was missing.
+    */
+    const [associations, seo, faqs, appendageSlots, eventBlocks] = await Promise.all([
       getEntityCommercialAssociations('RODEO_EVENT', e.id),
       getEntitySeo('RODEO_EVENT', e.id),
       listPublicFaqs('RODEO_EVENT', e.id),
       resolveRodeoHubTemplateSlots(e.id, { draft }),
+      getActiveBlocksForPlacement('event-detail', e.id),
     ]);
     const crumb = breadcrumbJsonLd([{ name: 'Home', path: '/' }, { name: MORE_RODEO_NAME, path: ROUTES.MORE_RODEO }, { name: e.name, path: ROUTES.RODEO_EVENT(e.slug) }]);
     const faqLd = faqPageJsonLd(faqs);
@@ -80,6 +88,7 @@ export default async function Page({ params }: Params) {
       <>
         <JsonLd data={faqLd ? [crumb, faqLd] : crumb} />
         <RodeoEventView event={e} associations={associations} extras={{ intro: seo?.intro, faqs }} />
+        <GlobalBlockRenderer blocks={eventBlocks} />
         <ArticleAppendageSlots slots={appendageSlots} />
         <ViewBeacon entityType="RODEO_EVENT" entityId={e.id} path={ROUTES.RODEO_EVENT(e.slug)} />
       </>
@@ -88,16 +97,20 @@ export default async function Page({ params }: Params) {
 
   const h = await getPublicHubBySlug(slug);
   if (!h) notFound();
-  const [seo, faqs, appendageSlots] = await Promise.all([
+  // GB-02.06 / D03 — `rodeo-hub-top`, the second of the three dead placements.
+  const [seo, faqs, appendageSlots, hubBlocks] = await Promise.all([
     getEntitySeo('RODEO_HUB', h.id),
     listPublicFaqs('RODEO_HUB', h.id),
     resolveRodeoHubTemplateSlots(h.id, { draft }),
+    getActiveBlocksForPlacement('rodeo-hub-top', h.id),
   ]);
   const crumb = breadcrumbJsonLd([{ name: 'Home', path: '/' }, { name: MORE_RODEO_NAME, path: ROUTES.MORE_RODEO }, { name: h.title, path: ROUTES.RODEO_HUB(h.slug) }]);
   const faqLd = faqPageJsonLd(faqs);
   return (
     <>
       <JsonLd data={faqLd ? [crumb, faqLd] : crumb} />
+      {/* `rodeo-hub-top`: above the hub content, as the key says. */}
+      <GlobalBlockRenderer blocks={hubBlocks} />
       <RodeoHubView hub={h} extras={{ intro: seo?.intro, faqs }} />
       <ArticleAppendageSlots slots={appendageSlots} />
       <ViewBeacon entityType="RODEO_HUB" entityId={h.id} path={ROUTES.RODEO_HUB(h.slug)} />

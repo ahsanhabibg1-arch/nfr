@@ -233,6 +233,36 @@ export const EXEMPTIONS: Record<string, Exemption> = {
   'entertainment.categoryId': { reason: 'BY_DESIGN', note: 'Stage 06-R (R-01). A STABLE category reference, not rendered copy: it names which managed Category the section draws from, so `resolveSectionCategory` can survive an admin renaming the category display name or changing its archive slug. It reaches output only by changing WHICH articles are selected, so a sentinel string cannot appear in the HTML — an unknown id resolves to no category and the section correctly renders its empty state. Behaviour is covered by tests/stage06r-allocation-policy.test.ts instead.' },
   'events-shopping.categoryId': { reason: 'BY_DESIGN', note: 'Stage 06-R (R-01). A STABLE category reference, not rendered copy: it names which managed Category the section draws from, so `resolveSectionCategory` can survive an admin renaming the category display name or changing its archive slug. It reaches output only by changing WHICH articles are selected, so a sentinel string cannot appear in the HTML — an unknown id resolves to no category and the section correctly renders its empty state. Behaviour is covered by tests/stage06r-allocation-policy.test.ts instead.' },
 
+  /**
+   * ── HOME-02.05 / HOME-02.06: resolver-level content-source filters ──
+   *
+   * The same category of property as the three `categoryId` entries above, and
+   * exempt for the same reason: each one changes WHICH articles the resolver
+   * selects and never produces a rendered string, so no component-level
+   * sentinel can appear in the HTML. Setting one to a nonsense value is
+   * correctly indistinguishable, at component level, from a section whose
+   * query matched nothing.
+   *
+   * Their behaviour is proven where it actually happens — against a real
+   * database, through `resolveHomepageSlots` — in
+   * tests/home02-editorial-selection.test.ts.
+   */
+  'plan-and-watch.subcategoryId': { reason: 'BY_DESIGN', note: 'HOME-02.05. A stable managed Subcategory reference that narrows the automatic fill (e.g. to NFR TV & Streaming for a streaming shelf). It reaches output only by changing which articles are selected; a subcategory that no longer resolves empties the section and reports `invalid-source` rather than widening back to the whole category. Proven in tests/home02-editorial-selection.test.ts.' },
+  'plan-and-watch.articleTypes': { reason: 'BY_DESIGN', note: 'HOME-02.05. Managed ArticleType values that narrow the automatic fill (e.g. How to Watch). Stored as a comma-joined list and read by `idListProp`, the resolvers\u2019 own reader. It changes which articles are selected and renders no string of its own; an empty selection deliberately means "do not narrow by type". Proven in tests/home02-editorial-selection.test.ts.' },
+  'learning.categoryId': { reason: 'BY_DESIGN', note: 'HOME-02.06. Rodeo 101 previously had NO content control at all — it took whatever the global ArticleType.evergreen flag marked, which is why streaming and performance-times articles appeared under a heading about rules and history. This is a stable managed Category reference that restricts it. Empty preserves the historical evergreen behaviour exactly. Proven in tests/home02-editorial-selection.test.ts.' },
+  'learning.subcategoryId': { reason: 'BY_DESIGN', note: 'HOME-02.06. As learning.categoryId, one level narrower. Resolver-level: it selects articles rather than rendering text, and a deleted subcategory empties the section with `invalid-source` instead of silently widening. Proven in tests/home02-editorial-selection.test.ts.' },
+  'learning.articleTypes': { reason: 'BY_DESIGN', note: 'HOME-02.06. The educational article types this module should show (e.g. Rules & Format, History, Records & Past Winners), chosen per section instead of by changing the site-wide ArticleType.evergreen flags that the article editor and the structured-data path also read. None selected keeps the evergreen source, so a stored layout is unaffected. Proven in tests/home02-editorial-selection.test.ts.' },
+  /**
+   * HOME-02.04: the layout switch. A `select`, so it is already exempt by
+   * prop type, and registered anyway because its exemption has a different
+   * cause from the other selects and is worth stating: it changes the
+   * ARRANGEMENT of the cards, not any string in them, so a sentinel value
+   * cannot appear in the HTML. What it does IS asserted structurally — the
+   * featured/sidebar column spans and the featured article\u2019s absence from the
+   * sidebar — in tests/home02-featured-sidebar.test.ts.
+   */
+  'plan-and-watch.layout': { reason: 'BY_DESIGN', note: 'HOME-02.04. Selects the presentation (equal card grid, or featured article plus related sidebar). It changes the arrangement of the cards rather than any rendered string, so a component-level sentinel cannot appear in the HTML. Asserted structurally in tests/home02-featured-sidebar.test.ts, including that `grid` remains the behaviour for a layout that stores no value.' },
+
   // ── NO_RENDERER: 6 declared types absent from blockRegistry ──
   // ── RETIRED: newsletter-signup, owner decision D-11 (Stage 05) ──
   'newsletter-signup': { reason: 'RETIRED', note: 'Retired by owner decision D-11. The block rendered a styled email form whose input was readOnly and whose button had no handler — it collected nothing, but promised a subscription the site cannot deliver. Removed from blockRegistry so a legacy slot renders nothing; the definition is kept marked `retired` so a stored layout stays valid and editable. No subscription backend was created.' },
@@ -283,4 +313,4 @@ export const EXEMPTIONS: Record<string, Exemption> = {
  * component-level sentinel cannot prove them. These are covered by the causation
  * suite instead and are exempt by type rather than needing a register entry each.
  */
-export const RESOLVER_LEVEL_PROP_TYPES = new Set(['featured', 'number']);
+export const RESOLVER_LEVEL_PROP_TYPES = new Set(['featured', 'number', 'multiselect']);

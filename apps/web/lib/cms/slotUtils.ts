@@ -38,10 +38,32 @@ export interface SelectionContext {
   excluded(): string[];
   /** Whether an id has already been placed. */
   has(id: string): boolean;
+  /**
+   * HOME-02.02 — record that `ids` are explicitly pinned by `slotId`.
+   *
+   * FIRST RESERVATION WINS, exactly as claiming does, so the two rules agree.
+   * A second slot pinning the same article does not take it away; the caller
+   * reads `reservedBy` to report that conflict instead of resolving it silently.
+   */
+  reserve(slotId: string, ids: Iterable<string | null | undefined>): void;
+  /** Which slot, if any, holds an explicit reservation on this id. */
+  reservedBy(id: string): string | undefined;
+  /**
+   * The exclude list for `slotId`'s AUTOMATIC fill: everything already placed,
+   * plus everything reserved for a DIFFERENT slot.
+   *
+   * This is the whole of the fix. Automatic fill used to exclude only what had
+   * already rendered, so a generic feed resolving earlier could consume an
+   * article a later section had pinned, and the pin then vanished — a manual
+   * editorial decision overridden by an automatic one, with no diagnostic.
+   */
+  excludedFor(slotId: string): string[];
 }
 
 export function createSelectionContext(initial?: Iterable<string | null | undefined>): SelectionContext {
   const shown = new Set<string>();
+  /** articleId -> the slot that pinned it first. */
+  const reservations = new Map<string, string>();
   const add = (ids: Iterable<string | null | undefined>) => {
     for (const id of ids) if (typeof id === 'string' && id.length > 0) shown.add(id);
   };
@@ -51,6 +73,18 @@ export function createSelectionContext(initial?: Iterable<string | null | undefi
     claim: add,
     excluded: () => [...shown],
     has: (id) => shown.has(id),
+    reserve: (slotId, ids) => {
+      for (const id of ids) {
+        if (typeof id !== 'string' || id.length === 0) continue;
+        if (!reservations.has(id)) reservations.set(id, slotId);
+      }
+    },
+    reservedBy: (id) => reservations.get(id),
+    excludedFor: (slotId) => {
+      const out = new Set(shown);
+      for (const [id, owner] of reservations) if (owner !== slotId) out.add(id);
+      return [...out];
+    },
   };
 }
 
@@ -77,11 +111,45 @@ export async function pickedThenAuto(
   count: number,
   auto: (need: number, excludeIds: string[]) => Promise<Article[]>,
   ctx?: SelectionContext,
+  /**
+   * HOME-02.02 — the slot asking, so its own reservations are not excluded
+   * from its own automatic fill while every other slot's are.
+   *
+   * Optional: without it the exclude list is `ctx.excluded()` exactly as
+   * before, so callers that have not been migrated behave identically.
+   */
+  slotId?: string,
+  /**
+   * Already-resolved pins for this slot, from the one batched lookup the
+   * reservation pass performs. Supplying them is what keeps a page with eight
+   * article slots at one pin query instead of eight.
+   */
+  prefetchedPicks?: readonly Article[],
+  /**
+   * HOME-03.03 — whether a HAND-PICKED article belongs to this slot's
+   * configured content source.
+   *
+   * THE DEFECT THIS CLOSES. Pins were resolved by `getPublishedArticlesByIds`,
+   * which checks publication and nothing else, while automatic fill went
+   * through the slot's taxonomy filter. So a section narrowed to
+   * "NFR TV & Streaming / How to Watch" would honour that for the articles it
+   * chose itself and ignore it completely for the ones an editor pinned — a
+   * travel guide or a ticket guide could sit in a streaming shelf purely
+   * because someone pinned it.
+   *
+   * Omitted means "no filter configured", and then every published pin is
+   * eligible, which is the pre-existing behaviour for an unconfigured slot.
+   */
+  isEligible?: (article: Article) => boolean,
 ): Promise<Article[]> {
   if (count <= 0) return [];
 
   const requestedIds = idListProp(props, 'featuredIds');
-  const resolved = await getPublishedArticlesByIds(requestedIds);
+  const resolved = prefetchedPicks
+    ? requestedIds
+        .map((id) => prefetchedPicks.find((a) => a.id === id))
+        .filter((a): a is Article => Boolean(a))
+    : await getPublishedArticlesByIds(requestedIds);
 
   // De-duplicate within the pick list and against anything already placed.
   const seenHere = new Set<string>();
@@ -89,6 +157,16 @@ export async function pickedThenAuto(
   for (const a of resolved) {
     if (seenHere.has(a.id)) continue;
     if (ctx?.has(a.id)) continue;
+    /**
+     * HOME-03.03 — a pin that does not belong to the configured source is
+     * DROPPED rather than rendered.
+     *
+     * Dropped, not substituted: the position falls through to automatic fill,
+     * which draws from the configured source, so the section stays coherent.
+     * The editor is told separately — `analyzeLayoutSelections` reports an
+     * incompatible pin as an actionable issue, so this is never silent.
+     */
+    if (isEligible && !isEligible(a)) continue;
     seenHere.add(a.id);
     picked.push(a);
     if (picked.length === count) break;
@@ -100,7 +178,8 @@ export async function pickedThenAuto(
     return picked;
   }
 
-  const exclude = ctx ? [...new Set([...ctx.excluded(), ...picked.map((a) => a.id)])] : picked.map((a) => a.id);
+  const base = ctx ? (slotId ? ctx.excludedFor(slotId) : ctx.excluded()) : [];
+  const exclude = ctx ? [...new Set([...base, ...picked.map((a) => a.id)])] : picked.map((a) => a.id);
   const fill = await auto(need, exclude);
 
   // Guard the auto path too: a resolver that ignores its exclude list must not

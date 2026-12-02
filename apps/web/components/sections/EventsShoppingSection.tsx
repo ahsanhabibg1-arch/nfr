@@ -4,6 +4,7 @@ import { SectionHeading } from '../SectionHeading';
 import { HomeArticleFeed } from './HomeArticleFeed';
 import { ROUTES } from '../../config/routes';
 import { type SectionCopy, copyOr } from './sectionCopy';
+import type { SectionEmptyReason } from '../../lib/cms/sectionRegistry';
 
 interface EventsShoppingSectionProps {
   /** Published NFR Events & Shopping articles (database). */
@@ -11,7 +12,7 @@ interface EventsShoppingSectionProps {
   /** Page Builder copy overrides. */
   copy?: SectionCopy;
   /** Why the section is empty, so the feed can say something true. */
-  emptyReason?: 'no-eligible-content' | 'allocated-elsewhere' | 'limited-by-configuration' | 'invalid-source';
+  emptyReason?: SectionEmptyReason;
 }
 
 export const EventsShoppingSection: React.FC<EventsShoppingSectionProps> = ({ articles, copy = {}, emptyReason }) => {

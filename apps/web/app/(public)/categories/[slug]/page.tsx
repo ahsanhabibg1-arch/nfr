@@ -16,6 +16,8 @@ import { FaqAccordion } from '@/components/FaqAccordion';
 import { EntityIntro } from '@/components/editorial/EntityIntro';
 import { isStaffDraftPreview } from '@/lib/cms/previewGuard';
 import { resolveCategoryTemplateSlots } from '@/lib/cms/detailTemplateData';
+import { getActiveBlocksForPlacement } from '@/lib/cms/globalBlockService';
+import { GlobalBlockRenderer } from '@/components/public/GlobalBlockRenderer';
 import { ArticleAppendageSlots } from '@/views/ArticleAppendageSlots';
 
 type Params = { params: Promise<{ slug: string }> };
@@ -109,6 +111,18 @@ export default async function CategoryPage({ params }: Params) {
     ? await Promise.all([getEntitySeo('CATEGORY', identity.categoryId), listPublicFaqs('CATEGORY', identity.categoryId)])
     : [null, []];
   const appendageSlots = await resolveCategoryTemplateSlots(slug, { draft });
+  /**
+   * GB-02.06 — Global Blocks for this category page.
+   *
+   * `identity.categoryId` is the stable managed id a `specific` placement
+   * names, so an assignment survives a rename or a slug change. A category
+   * with no id (a legacy alias route) matches only `all`-mode rules, which is
+   * the correct, conservative reading.
+   */
+  const [categoryTopBlocks, categoryBottomBlocks] = await Promise.all([
+    getActiveBlocksForPlacement('category-top', identity.categoryId),
+    getActiveBlocksForPlacement('category-bottom', identity.categoryId),
+  ]);
   // Batch 04-E — managed labels for the archive's type filter, resolved here so
   // the client view needs no database access.
   const articleTypes = await getArticleTypeSnapshot();
@@ -121,6 +135,7 @@ export default async function CategoryPage({ params }: Params) {
   return (
     <>
       <JsonLd data={faqLd ? [crumb, faqLd] : crumb} />
+      <GlobalBlockRenderer blocks={categoryTopBlocks} />
       <CategoryArchiveView
         articles={articles}
         categoryName={categoryName}
@@ -134,6 +149,7 @@ export default async function CategoryPage({ params }: Params) {
           <FaqAccordion faqs={faqs} />
         </div>
       )}
+      <GlobalBlockRenderer blocks={categoryBottomBlocks} />
       <ArticleAppendageSlots slots={appendageSlots} />
     </>
   );

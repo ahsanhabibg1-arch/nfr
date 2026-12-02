@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { INLINE_MARKS, isSafeHref, reconcileInline, type InlineRun } from './articleInline';
 import { BLOCK_ALIGNMENTS, storableAlignment } from './articleBlockStyle';
 import { VIDEO_PROVIDERS, isVideoId } from './articleEmbeds';
+import { ctaGroupSchema } from './ctaSchema';
 
 /**
  * The server-side contract for article body blocks.
@@ -283,12 +284,82 @@ export const ARTICLE_BLOCK_TYPES = [
   'faq', 'footnotes', 'gallery', 'video',
 ] as const;
 
+/**
+ * GB-02.04 — a row of call-to-action buttons, inside the article body.
+ *
+ * Declared in `lib/content/ctaSchema.ts` and merely admitted here, so the
+ * article body and a Global Block validate a CTA against the SAME object. A
+ * second definition would be a second set of defaults and a second idea of
+ * which URLs are safe, which is the divergence GB-02 exists to remove.
+ *
+ * It carries no Global Block id and needs no Global Block record: an author who
+ * wants two buttons under a paragraph inserts this and is done. The reusable
+ * path is `globalBlockRef`, below, and the two are deliberately separate — one
+ * is content that belongs to this article, the other is a pointer to content
+ * that does not.
+ */
+const ctaGroup = ctaGroupSchema;
+
+/**
+ * GB-02.05 — a REFERENCE to a centrally managed Global Block.
+ *
+ * It stores an id and nothing else. That is the whole design: republishing the
+ * block updates every article that points at it, because no article holds a
+ * copy. A snapshot would have been easier to render and would have meant the
+ * owner editing a streaming URL in twelve places.
+ *
+ * DEPTH ONE, STRUCTURALLY. A Global Block's own body is validated by
+ * `globalBlockBodySchema` (lib/cms/globalBlockContent.ts), which is this union
+ * MINUS this member. So a Global Block cannot contain a reference to a Global
+ * Block, and recursion is not prevented by a depth counter or a visited-set at
+ * render time — it is unrepresentable. A cycle cannot be stored, so it cannot
+ * be rendered.
+ *
+ * The renderer never fetches: `ArticleBody` receives blocks already resolved by
+ * one batched lookup, and an id it was given no content for simply draws
+ * nothing. A missing, unpublished, disabled, archived or expired reference is
+ * therefore invisible to a reader and never an error on the page.
+ */
+const globalBlockRef = z.object({
+  type: z.literal('globalBlockRef'),
+  blockId: z.string().uuid(),
+  /**
+   * The block's internal name at insertion time, for the EDITOR only.
+   *
+   * Never rendered publicly and never trusted as content — it exists so the
+   * author sees "NFR 2026 Live Streaming" on the card in the editor instead of
+   * a bare uuid, including before the batched resolution has run. The public
+   * renderer ignores it entirely and uses the resolved record.
+   */
+  label: z.string().max(200).optional(),
+}).passthrough();
+
 export const articleBlockSchema = z.discriminatedUnion('type', [
   heading, paragraph, quote, list, table, callout, image, sourceLink, disclosure, divider,
   faq, footnotes, gallery, video,
+  ctaGroup, globalBlockRef,
 ]);
 
 export type ValidatedArticleBlock = z.infer<typeof articleBlockSchema>;
+
+/**
+ * GB-02.05 — the block types a GLOBAL BLOCK's own body may contain.
+ *
+ * Everything an article may contain EXCEPT `globalBlockRef`. This is the
+ * recursion guard, expressed as a type rather than as a runtime check: a
+ * Global Block body carrying a reference fails validation at the service
+ * boundary, so no cycle can reach storage and none can reach a renderer.
+ *
+ * `ctaGroup` is included, because CTA buttons inside a reusable block are the
+ * primary use case this whole feature exists for.
+ */
+export const globalBlockBodySchema = z.discriminatedUnion('type', [
+  heading, paragraph, quote, list, table, callout, image, sourceLink, disclosure, divider,
+  faq, footnotes, gallery, video,
+  ctaGroup,
+]);
+
+export type ValidatedGlobalBlockBody = z.infer<typeof globalBlockBodySchema>;
 
 /**
  * Enforces the `text` = concatenation-of-`runs` projection on a validated

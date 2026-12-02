@@ -15,10 +15,29 @@ type Snapshot = { rows: Map<string, ManagedRedirectSnapshotRow>; overflow: boole
 const EMPTY_SNAPSHOT: Snapshot = { rows: new Map(), overflow: false };
 type SnapshotState = {
   expiresAt: number;
+  /**
+   * The durable version this snapshot was PROVEN against, or null when there is
+   * no validated snapshot (cold start, after an explicit invalidation, or after
+   * a failed refresh).
+   *
+   * CACHE-01: it is now also the freshness gate. `expiresAt` alone is not
+   * enough, because a failed refresh and an invalidation both leave a timestamp
+   * behind; requiring a non-null version means the TTL fast path can only ever
+   * serve a snapshot that a successful version check actually validated.
+   */
   databaseVersion: bigint | null;
   current: Snapshot;
   generation: number;
-  refresh: { generation: number; databaseVersion: bigint; promise: Promise<Snapshot> } | null;
+  /**
+   * The single in-flight refresh, keyed on the generation it started in.
+   *
+   * CACHE-01.02: it is NO LONGER keyed on the database version as well. It had
+   * to be, because the version was read before the flight was joined — which is
+   * precisely what forced every concurrent request to issue its own version
+   * query. The version read now happens INSIDE the flight, so twenty concurrent
+   * requests at expiry share one version check instead of twenty.
+   */
+  refresh: { generation: number; promise: Promise<Snapshot> } | null;
 };
 const state: SnapshotState = {
   expiresAt: 0,
@@ -46,7 +65,89 @@ async function loadSnapshot(): Promise<Snapshot> {
   return { rows, overflow };
 }
 
+/**
+ * CACHE-01.01 — THE FRESHNESS DECISION, AHEAD OF ANY DATABASE WORK.
+ *
+ * WHAT WAS WRONG. `snapshot()` opened with an unconditional
+ * `redirectCacheState.findUnique` and only then compared `expiresAt`. The TTL
+ * therefore saved the *rule reload* but never the *version read*: measured
+ * against the mocked repository, 100 requests inside a fresh 30s window issued
+ * 100 version queries and 0 rule loads. Every non-reserved public request
+ * carried a database round trip, on a connection pool configured at
+ * `connection_limit=2`.
+ *
+ * It is NOT asserted here that this caused the historical Search Console
+ * connectivity failures; that causal link was never established. What is
+ * asserted is the query count, which is measured.
+ *
+ * WHAT THIS CHANGES, AND WHAT IT DOES NOT. Only *when* the version is read.
+ * Matching, precedence, status codes, the liveness re-proof, the overflow
+ * lookup and the reserved-path guard are all untouched. A validated snapshot
+ * inside its window is returned directly; everything else goes down the same
+ * refresh path as before.
+ *
+ * WHY `databaseVersion !== null` IS PART OF THE GATE. A failed refresh and an
+ * explicit invalidation both leave a timestamp in `expiresAt`. Gating on the
+ * version as well means the fast path can only return a snapshot some version
+ * check actually proved, so neither of those states can be served as "fresh".
+ */
+function isFresh(): boolean {
+  return state.databaseVersion !== null && Date.now() < state.expiresAt;
+}
+
 async function snapshot(): Promise<Snapshot> {
+  if (isFresh()) return state.current;
+  return refresh();
+}
+
+/**
+ * CACHE-01.02 — one refresh per runtime instance at a time.
+ *
+ * Single-flight already existed, but the version read sat outside it. Joining
+ * the flight BEFORE any query is what collapses a concurrent expiry from one
+ * version check per request to one for the whole cycle.
+ *
+ * The flight is keyed on `generation`, so an explicit invalidation (which
+ * increments it) is never answered by a refresh that started beforehand: the
+ * caller that arrives after the invalidation sees a mismatched key and starts
+ * its own. `finally` clears the slot on success AND on failure, so a rejected
+ * refresh cannot leave a permanently occupied flight.
+ */
+function refresh(): Promise<Snapshot> {
+  if (state.refresh && state.refresh.generation === state.generation) return state.refresh.promise;
+
+  const refreshGeneration = state.generation;
+  const pending = performRefresh(refreshGeneration, 0).finally(() => {
+    if (state.refresh?.promise === pending) state.refresh = null;
+  });
+  state.refresh = { generation: refreshGeneration, promise: pending };
+  return pending;
+}
+
+/**
+ * How many times one refresh cycle may restart because the world moved under
+ * it — a redirect written, or an explicit invalidation, while the rules were
+ * being read.
+ *
+ * The previous implementation recursed into `snapshot()` on that mismatch with
+ * no bound at all. One retry is what the race actually needs (the second read
+ * sees the settled state), and a bound is what stops a write-heavy moment from
+ * turning a refresh into an unbounded chain of loads against a two-connection
+ * pool.
+ */
+const MAX_REFRESH_ATTEMPTS = 2;
+
+/**
+ * The refresh cycle: prove the version, reload the rules only if it moved,
+ * re-prove it, then publish.
+ *
+ * CACHE-01.01 — the "unchanged version" case now costs ONE query. It used to
+ * fall through to a full reload whenever `expiresAt` had passed, because the
+ * version comparison was entangled with the TTL comparison in a single
+ * condition. Renewing the window on a proven-unchanged version is the whole of
+ * Scenario B.
+ */
+async function performRefresh(refreshGeneration: number, attempt: number): Promise<Snapshot> {
   let versionRow: { version: bigint } | null;
   try {
     versionRow = await prisma.redirectCacheState.findUnique({
@@ -55,53 +156,102 @@ async function snapshot(): Promise<Snapshot> {
     });
   } catch (error) {
     report('database', error, { fields: { operation: 'redirect_cache_generation_read' } });
-    return EMPTY_SNAPSHOT;
+    return lastKnownGood(refreshGeneration);
   }
   if (!versionRow) {
     report('database', new Error('Redirect cache generation row is missing.'), {
       fields: { operation: 'redirect_cache_generation_read' },
     });
-    return EMPTY_SNAPSHOT;
+    return lastKnownGood(refreshGeneration);
   }
   const databaseVersion = versionRow.version;
-  if (state.databaseVersion === databaseVersion && Date.now() < state.expiresAt) return state.current;
-  if (
-    !state.refresh ||
-    state.refresh.generation !== state.generation ||
-    state.refresh.databaseVersion !== databaseVersion
-  ) {
-    const refreshGeneration = state.generation;
-    let pending: Promise<Snapshot>;
-    pending = loadSnapshot()
-      .then(async (next) => {
-        const latest = await prisma.redirectCacheState.findUnique({ where: { id: 1 }, select: { version: true } });
-        if (!latest) throw new Error('Redirect cache generation row is missing.');
-        if (latest.version !== databaseVersion || state.generation !== refreshGeneration) return snapshot();
-        state.current = next;
-        state.databaseVersion = databaseVersion;
-        state.expiresAt = Date.now() + SNAPSHOT_TTL_MS;
-        return next;
-      })
-      .catch((error) => {
-        report('database', error, { fields: { operation: 'redirect_snapshot_refresh' } });
-        if (state.generation === refreshGeneration) {
-          state.current = EMPTY_SNAPSHOT;
-          state.databaseVersion = null;
-          state.expiresAt = Date.now() + 1_000;
-        }
-        return EMPTY_SNAPSHOT;
-      })
-      .finally(() => {
-        if (state.refresh?.promise === pending) state.refresh = null;
-      });
-    state.refresh = { generation: refreshGeneration, databaseVersion, promise: pending };
+
+  /**
+   * The version is unchanged, so the rules in memory are still the rules in the
+   * database. Renew the window and reload NOTHING.
+   *
+   * The generation check is what keeps an explicit invalidation authoritative:
+   * after `clearManagedRedirectSnapshot` the version is null, so this cannot
+   * match and the rules are genuinely re-read.
+   */
+  if (state.generation === refreshGeneration && state.databaseVersion === databaseVersion) {
+    state.expiresAt = Date.now() + SNAPSHOT_TTL_MS;
+    return state.current;
   }
-  const pending = state.refresh;
-  if (!pending) return snapshot();
-  const result = await pending.promise;
-  return pending.generation === state.generation && pending.databaseVersion === databaseVersion
-    ? result
-    : snapshot();
+
+  let next: Snapshot;
+  try {
+    next = await loadSnapshot();
+  } catch (error) {
+    report('database', error, { fields: { operation: 'redirect_snapshot_refresh' } });
+    return lastKnownGood(refreshGeneration);
+  }
+
+  /**
+   * Re-prove the version AFTER the load, exactly as before.
+   *
+   * A redirect deleted while the rules were being read must not be published as
+   * live, and a refresh that started before an explicit invalidation must not
+   * restore what the invalidation discarded. Both are detected here, and
+   * neither publishes.
+   */
+  let latest: { version: bigint } | null;
+  try {
+    latest = await prisma.redirectCacheState.findUnique({ where: { id: 1 }, select: { version: true } });
+  } catch (error) {
+    report('database', error, { fields: { operation: 'redirect_snapshot_refresh' } });
+    return lastKnownGood(refreshGeneration);
+  }
+  if (!latest) {
+    report('database', new Error('Redirect cache generation row is missing.'), {
+      fields: { operation: 'redirect_snapshot_refresh' },
+    });
+    return lastKnownGood(refreshGeneration);
+  }
+
+  if (latest.version !== databaseVersion || state.generation !== refreshGeneration) {
+    // The world moved mid-load. Do not publish what was read, and do not claim
+    // it validated. Retry once; beyond that, serve what is already proven and
+    // let the next request try again.
+    if (attempt + 1 < MAX_REFRESH_ATTEMPTS) return performRefresh(state.generation, attempt + 1);
+    return lastKnownGood(refreshGeneration);
+  }
+
+  state.current = next;
+  state.databaseVersion = databaseVersion;
+  state.expiresAt = Date.now() + SNAPSHOT_TTL_MS;
+  return next;
+}
+
+/**
+ * CACHE-01.04 — what a failed refresh returns.
+ *
+ * A temporary database fault must not cost the site its redirects. The previous
+ * implementation answered every failure with `EMPTY_SNAPSHOT` and, for a load
+ * failure, also OVERWROTE `state.current` with it — so a single blip turned a
+ * populated snapshot into no redirects at all, and measurably did: with a valid
+ * snapshot in memory and the version read failing, the request resolved to
+ * `null` rather than to its 308.
+ *
+ * The last proven snapshot is now retained and served. Three properties hold:
+ *
+ *  - the failure is NEVER marked validated. `databaseVersion` and `expiresAt`
+ *    are left exactly as they were, so the window does not advance and the next
+ *    request past it retries rather than coasting on a fault.
+ *  - a snapshot an explicit invalidation discarded is never resurrected, because
+ *    that path sets `databaseVersion` to null and this returns `EMPTY_SNAPSHOT`
+ *    whenever the version is null or the generation has moved.
+ *  - cold start is unchanged: with nothing proven yet, the answer is still
+ *    `EMPTY_SNAPSHOT`, which is "no managed redirect" — fail-open, never a
+ *    redirect invented from partial data.
+ *
+ * Errors are reported by the caller before this is reached; nothing is
+ * suppressed. Concurrent retry storms are held off by the single flight rather
+ * than by a timer, so there is no polling and no backoff clock to get wrong.
+ */
+function lastKnownGood(refreshGeneration: number): Snapshot {
+  if (state.generation !== refreshGeneration) return EMPTY_SNAPSHOT;
+  return state.databaseVersion === null ? EMPTY_SNAPSHOT : state.current;
 }
 
 async function findOverflowRow(sourcePath: string): Promise<ManagedRedirectSnapshotRow | null> {

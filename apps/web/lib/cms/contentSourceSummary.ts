@@ -18,7 +18,8 @@
  * with what the page renders.
  */
 
-import { numProp, idListProp } from './slotProps';
+import { numProp, idListProp, stringProp, enumProp } from './slotProps';
+import { SECTION_LAYOUTS } from './sectionRegistry';
 
 export type ContentSourceMode =
   /** No article feed on this block. */
@@ -49,6 +50,8 @@ interface MinimalPropDef {
   key: string;
   min?: number;
   max?: number;
+  /** HOME-02.05 — so the summary can say WHICH managed value is selected. */
+  options?: readonly { value: string; label: string }[];
 }
 
 export interface MinimalSectionDef {
@@ -66,7 +69,7 @@ const SOURCE_PHRASES: Record<string, string> = {
   'plan-and-watch': 'the Plan & Watch section',
   entertainment: 'the Entertainment section',
   'events-shopping': 'the Events & Shopping section',
-  learning: 'evergreen explainer articles',
+  learning: 'evergreen explainer articles (or the article types this block selects)',
   'landing-featured': 'the newest article in this section',
   'landing-grid': "this section's articles, newest first",
   'detail-related': 'articles related to this record',
@@ -77,7 +80,61 @@ const DEDUP_NOTE =
   'An article already shown by another section on this page is skipped here, so fewer items can appear than the count asks for. ' +
   'That is deliberate: the same article is never shown twice on one page.';
 
-const PICK_INTEGRITY_NOTE = 'A pick that is unpublished, scheduled or deleted is skipped automatically.';
+const PICK_INTEGRITY_NOTE =
+  'A pick that is unpublished, scheduled or deleted is skipped automatically, and the warning panel above the Publish button names it.';
+
+/**
+ * HOME-02.05 / HOME-02.06 — describe the taxonomy filters in force.
+ *
+ * It names them by their LABEL, not their id, because an id is what the editor
+ * is trying to avoid having to think about. The labels come from the same
+ * managed options the selector was rendered from, so the two cannot disagree.
+ *
+ * Returns `[]` when nothing is configured, which is what keeps every existing
+ * block's summary byte-identical.
+ */
+function filterNotes(props: Record<string, unknown>, editable: readonly MinimalPropDef[]): string[] {
+  const labelOf = (key: string, value: string): string =>
+    editable.find((p) => p.key === key)?.options?.find((o) => o.value === value)?.label ?? value;
+
+  const notes: string[] = [];
+  const categoryId = stringProp(props, 'categoryId');
+  const subcategoryId = stringProp(props, 'subcategoryId');
+  const types = idListProp(props, 'articleTypes');
+
+  if (categoryId) notes.push(`Automatic fill is limited to the category "${labelOf('categoryId', categoryId)}".`);
+  if (subcategoryId) notes.push(`Automatic fill is limited to the subcategory "${labelOf('subcategoryId', subcategoryId)}".`);
+  if (types.length > 0) {
+    notes.push(
+      `Automatic fill is limited to ${types.length === 1 ? 'the article type' : 'these article types'}: ` +
+        `${types.map((t) => labelOf('articleTypes', t)).join(', ')}.`,
+    );
+  }
+  if (notes.length > 0) {
+    notes.push('A filter is never widened to reach the requested count: fewer, relevant articles is the intended outcome.');
+  }
+  return notes;
+}
+
+/**
+ * HOME-02.04 — the layout a section will present its list in.
+ *
+ * Worth a sentence because the SAME count means two different things: in
+ * Featured + sidebar the first article is the large one, so a count of 5 is
+ * "one featured and four beside it", and an editor who reads "5 articles" and
+ * expects five equal cards has been misled by a field they cannot see the
+ * effect of until they preview.
+ */
+function layoutNote(props: Record<string, unknown>, editable: readonly MinimalPropDef[], count: number | null): string[] {
+  if (!editable.some((p) => p.key === 'layout')) return [];
+  const layout = enumProp(props, 'layout', SECTION_LAYOUTS, 'grid');
+  if (layout !== 'featured-sidebar') return [];
+  const sidebar = count === null ? null : Math.max(0, count - 1);
+  return [
+    `Featured + sidebar: the first article is shown large and the ${sidebar === null ? 'rest' : sidebar} after it fill the sidebar beside it. ` +
+      'The first pinned article becomes the featured one, and it is never repeated in the sidebar.',
+  ];
+}
 
 function sourcePhrase(sectionType: string): string {
   return SOURCE_PHRASES[sectionType] ?? 'published articles';
@@ -117,6 +174,12 @@ export function describeContentSource(
   }
 
   const phrase = sourcePhrase(sectionType);
+  /**
+   * Appended to every feed description below rather than replacing any of
+   * them, so the existing wording for an unconfigured block is unchanged and
+   * the new sentences appear only when the new properties are actually set.
+   */
+  const configNotes = [...filterNotes(props, editable)];
 
   /* ── A feed with no count property: a single-item block (hero, featured) ── */
   if (requestedCount === null) {
@@ -125,7 +188,7 @@ export function describeContentSource(
         configurable: true,
         mode: 'automatic',
         headline: `On automatic — showing ${phrase}.`,
-        notes: [DEDUP_NOTE],
+        notes: [...configNotes, DEDUP_NOTE],
         requestedCount: null,
         pickedCount: 0,
       };
@@ -137,7 +200,7 @@ export function describeContentSource(
         picked === 1
           ? 'Showing the article you picked.'
           : `Showing your ${picked} picks, in the order listed — the first is the lead.`,
-      notes: [PICK_INTEGRITY_NOTE, DEDUP_NOTE],
+      notes: [...configNotes, PICK_INTEGRITY_NOTE, DEDUP_NOTE],
       requestedCount: null,
       pickedCount: picked,
     };
@@ -160,14 +223,14 @@ export function describeContentSource(
       configurable: true,
       mode: 'automatic',
       headline: `On automatic — showing the ${requestedCount} newest ${plural(requestedCount, 'article', 'articles')} from ${phrase}.`,
-      notes: [DEDUP_NOTE],
+      notes: [...layoutNote(props, editable, requestedCount), ...configNotes, DEDUP_NOTE],
       requestedCount,
       pickedCount: 0,
     };
   }
 
   if (picked >= requestedCount) {
-    const notes = [PICK_INTEGRITY_NOTE, DEDUP_NOTE];
+    const notes = [...layoutNote(props, editable, requestedCount), ...configNotes, PICK_INTEGRITY_NOTE, DEDUP_NOTE];
     if (picked > requestedCount) {
       notes.unshift(
         `You have pinned ${picked} articles but the count is ${requestedCount}, so only the first ${requestedCount} will appear. ` +
@@ -191,7 +254,7 @@ export function describeContentSource(
     headline:
       `Mixed — your ${picked} pinned ${plural(picked, 'article', 'articles')} first, ` +
       `then ${auto} more chosen automatically from ${phrase}.`,
-    notes: [PICK_INTEGRITY_NOTE, DEDUP_NOTE],
+    notes: [...layoutNote(props, editable, requestedCount), ...configNotes, PICK_INTEGRITY_NOTE, DEDUP_NOTE],
     requestedCount,
     pickedCount: picked,
   };

@@ -265,12 +265,26 @@ describe('Stage 03 Task A — exemption register integrity', () => {
      * recorded reason. Their behaviour is covered by
      * tests/stage06r-allocation-policy.test.ts.
      */
+    /**
+     * HOME-02 added five content-source filters and one layout switch, all of
+     * the same kind: resolver-level properties that change WHICH articles are
+     * selected, or HOW they are arranged, and never produce a rendered string.
+     * The register is the deliberate gate on that — a new exemption cannot
+     * appear without this list being updated and a reason being written — so
+     * the list grows rather than the rule relaxing.
+     */
     const byDesign = Object.entries(EXEMPTIONS).filter(([, e]) => e.reason === 'BY_DESIGN').map(([k]) => k).sort();
     expect(byDesign).toEqual([
       'entertainment.categoryId',
       'events-shopping.categoryId',
       'landing-stat-pills',
+      'learning.articleTypes',
+      'learning.categoryId',
+      'learning.subcategoryId',
+      'plan-and-watch.articleTypes',
       'plan-and-watch.categoryId',
+      'plan-and-watch.layout',
+      'plan-and-watch.subcategoryId',
     ]);
     for (const [key, entry] of Object.entries(EXEMPTIONS)) {
       expect(entry.note.length, `${key} needs a substantive note`).toBeGreaterThan(20);

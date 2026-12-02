@@ -12,6 +12,8 @@ import { CoverageNav } from '@/components/editorial/CoverageNav';
 import { editionCoverageSummary } from '@/lib/cms/competitionService';
 import { isStaffDraftPreview } from '@/lib/cms/previewGuard';
 import { resolveRodeoEditionTemplateSlots } from '@/lib/cms/detailTemplateData';
+import { getActiveBlocksForPlacement } from '@/lib/cms/globalBlockService';
+import { GlobalBlockRenderer } from '@/components/public/GlobalBlockRenderer';
 import { ArticleAppendageSlots } from '@/views/ArticleAppendageSlots';
 import { resolveRodeoRedirect } from '@/lib/cms/rodeoSlugs';
 
@@ -61,12 +63,14 @@ export default async function Page({ params }: Params) {
     notFound();
   }
   const draft = await isStaffDraftPreview();
-  const [associations, seo, faqs, coverage, appendageSlots] = await Promise.all([
+  const [associations, seo, faqs, coverage, appendageSlots, editionBlocks] = await Promise.all([
     getEntityCommercialAssociations('RODEO_EDITION', ed.id),
     getEntitySeo('RODEO_EDITION', ed.id),
     listPublicFaqs('RODEO_EDITION', ed.id),
     editionCoverageSummary(ed.id),
     resolveRodeoEditionTemplateSlots(ed.id, { draft }),
+    // GB-02.06 / D03 - `edition-detail`, the third dead placement, now wired.
+    getActiveBlocksForPlacement('edition-detail', ed.id),
   ]);
   const url = `${SITE_URL}${ROUTES.RODEO_EDITION(ed.event.slug, ed.editionSlug)}`;
   const eventLd = rodeoEditionJsonLd({ name: `${ed.event.name}: ${ed.label}`, startAt: ed.startAt, endAt: ed.endAt, url, venue: ed.venue });
@@ -88,6 +92,7 @@ export default async function Page({ params }: Params) {
         </div>
       )}
       <RodeoEditionView edition={ed} associations={associations} extras={{ intro: seo?.intro, faqs }} />
+      <GlobalBlockRenderer blocks={editionBlocks} />
       <ArticleAppendageSlots slots={appendageSlots} />
       <ViewBeacon entityType="RODEO_EDITION" entityId={ed.id} path={ROUTES.RODEO_EDITION(ed.event.slug, ed.editionSlug)} />
     </>

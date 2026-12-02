@@ -66,6 +66,31 @@ export const RESERVED_PATH_PREFIXES: readonly string[] = Object.freeze([
 export const RESERVED_EXACT_PATHS: readonly string[] = Object.freeze([
   '/robots.txt',
   '/sitemap.xml',
+  /**
+   * HOME-03.04 - RESERVATION IS NOT THE SAME AS EXISTENCE.
+   *
+   * This application serves ONE sitemap (`app/sitemap.ts` -> `/sitemap.xml`)
+   * and has no sitemap-index route, so `/sitemap-index.xml` legitimately
+   * returns 404. Listing it here does not create a route and does not change
+   * that 404: nothing in this module routes anything.
+   *
+   * What it does is make the path UNCAPTURABLE by the managed redirect engine,
+   * which is the whole of the historical protection requirement. Three things
+   * follow, and each is a real exposure closed:
+   *
+   *   - `validateRedirectSource` / `validateRedirectDestinationShape` refuse
+   *     it, so no administrator or import can create a redirect FROM or TO it;
+   *   - `resolveManagedRedirectAtBoundary` returns before any cache read or
+   *     database query, so a crawler probing it costs nothing even if a row
+   *     somehow existed;
+   *   - a legacy or hand-inserted row naming it is filtered out of the snapshot
+   *     as well, so the guard holds from both directions.
+   *
+   * Without this entry a redirect could be pointed at a path search engines
+   * probe by convention, and the first anyone would know is a 308 in a crawl
+   * report. A reserved path with no route is a deliberate, cheap guarantee.
+   */
+  '/sitemap-index.xml',
   '/favicon.ico',
   '/manifest.json',
 ]);

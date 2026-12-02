@@ -4,6 +4,7 @@ import { Article } from '../../types';
 import { ImageWithCredit } from '../ImageWithCredit';
 import { IMAGE_SIZES } from '../../lib/media/imageMeta';
 import { ROUTES, articleUrl } from '../../config/routes';
+import type { SectionEmptyReason } from '../../lib/cms/sectionRegistry';
 
 /**
  * Card grid of PUBLISHED articles for a homepage module (Requirements v2.0 §3.1).
@@ -26,7 +27,16 @@ interface HomeArticleFeedProps {
    * tells the owner their CMS lost their work. Omitted means the caller does
    * not know, and the original wording is kept.
    */
-  emptyReason?: 'no-eligible-content' | 'allocated-elsewhere' | 'limited-by-configuration' | 'invalid-source';
+  emptyReason?: SectionEmptyReason;
+  /**
+   * HOME-02.07 - whether this feed renders its own "More from ..." link.
+   *
+   * Default TRUE, so every existing consumer is untouched. Rodeo 101 turns it
+   * off when it is already showing a header CTA to the same destination: two
+   * links to one place, one of them named after a section the articles may not
+   * be from, is what HOME-01 found here.
+   */
+  footerLink?: boolean;
 }
 
 export const HomeArticleFeed: React.FC<HomeArticleFeedProps> = ({
@@ -36,6 +46,7 @@ export const HomeArticleFeed: React.FC<HomeArticleFeedProps> = ({
   sectionName,
   columns = 3,
   emptyReason,
+  footerLink = true,
 }) => {
   const dark = theme === 'dark';
 
@@ -53,8 +64,17 @@ export const HomeArticleFeed: React.FC<HomeArticleFeedProps> = ({
             : emptyReason === 'limited-by-configuration'
               ? `This ${sectionName} module is configured to show no articles.`
               : emptyReason === 'invalid-source'
-                ? `This ${sectionName} module points at a category that no longer exists. An editor needs to reselect its content source.`
-                : `No ${sectionName} articles have been published yet.`}
+                ? `This ${sectionName} module points at a content source that no longer exists. An editor needs to reselect it.`
+                : emptyReason === 'selection-unavailable'
+                  /*
+                    HOME-02.08 - the module is driven by hand-picked articles and
+                    none of them is currently available. It names no id, no
+                    workflow status and no section key: the public page is not the
+                    place for a diagnostic, and the Page Builder now says exactly
+                    which reference is at fault to the person who can fix it.
+                  */
+                  ? `The articles selected for this ${sectionName} module are not currently available.`
+                  : `No ${sectionName} articles have been published yet.`}
         </p>
         <Link href={sectionPath} className={`mt-3 inline-block text-xs font-semibold ${dark ? 'text-[#D4A757]' : 'text-[#8B5E3C]'} hover:underline`}>
           Visit {sectionName} &rarr;
@@ -114,11 +134,13 @@ export const HomeArticleFeed: React.FC<HomeArticleFeedProps> = ({
           </article>
         ))}
       </div>
-      <div className="mt-6 text-right">
-        <Link href={sectionPath} className={`text-xs font-semibold uppercase tracking-wider ${dark ? 'text-[#D4A757]' : 'text-[#8B5E3C]'} hover:underline`}>
-          More from {sectionName} &rarr;
-        </Link>
-      </div>
+      {footerLink && (
+        <div className="mt-6 text-right">
+          <Link href={sectionPath} className={`text-xs font-semibold uppercase tracking-wider ${dark ? 'text-[#D4A757]' : 'text-[#8B5E3C]'} hover:underline`}>
+            More from {sectionName} &rarr;
+          </Link>
+        </div>
+      )}
     </>
   );
 };

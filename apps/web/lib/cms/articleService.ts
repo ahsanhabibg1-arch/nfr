@@ -9,6 +9,7 @@ import { resolveBlocks } from '../content/articleBlockGrandfather';
 import { safeHref } from '../url';
 import { productionCanonicalUrl } from '../seo/canonical';
 import { writeMoveRedirect, claimCanonicalPath, invalidateRedirectCache } from '../redirects/write';
+import { lockGlobalBlockReferences } from './globalBlockIntegrity';
 
 /**
  * Authenticated, RBAC-enforced CMS article operations (Batch 03 §6/§7/§8).
@@ -431,6 +432,37 @@ async function writeChildren(
       `Article body block ${first.index + 1} ("${first.type}") cannot be saved: ${first.reason}`,
       { blocks: decision.errors },
     );
+  }
+
+  /**
+   * HOME-03.08 — a JSON reference cannot carry a database foreign key, so
+   * article saves and permanent Global Block deletion take the same advisory
+   * transaction lock.  Whichever operation wins is authoritative: deletion
+   * sees and refuses an already-created reference, while a save that follows a
+   * deletion fails this existence check instead of storing a dangling id.
+   */
+  const globalBlockIds = [...new Set(
+    decision.value.blocks
+      .filter((block) => (block as { type?: unknown }).type === 'globalBlockRef')
+      .map((block) => (block as { blockId?: unknown }).blockId)
+      .filter((id): id is string => typeof id === 'string' && id.length > 0),
+  )];
+  if (globalBlockIds.length > 0) {
+    await lockGlobalBlockReferences(tx, globalBlockIds);
+    const existing = await tx.globalBlock.findMany({
+      where: { id: { in: globalBlockIds } },
+      select: { id: true },
+    });
+    const existingIds = new Set(existing.map((block) => block.id));
+    const missing = globalBlockIds.filter((id) => !existingIds.has(id));
+    if (missing.length > 0) {
+      throw new ServiceError(
+        'validation',
+        `Article body references ${missing.length === 1 ? 'a Global Block that no longer exists' : 'Global Blocks that no longer exist'}. ` +
+        'Remove the missing reference and save again.',
+        { missingGlobalBlockIds: missing },
+      );
+    }
   }
 
   /**

@@ -12,6 +12,8 @@ import { EntityIntro } from '@/components/editorial/EntityIntro';
 import { FaqAccordion } from '@/components/FaqAccordion';
 import { isStaffDraftPreview } from '@/lib/cms/previewGuard';
 import { resolveDisciplineTemplateSlots } from '@/lib/cms/detailTemplateData';
+import { getActiveBlocksForPlacement } from '@/lib/cms/globalBlockService';
+import { GlobalBlockRenderer } from '@/components/public/GlobalBlockRenderer';
 import { ArticleAppendageSlots } from '@/views/ArticleAppendageSlots';
 import { getPublicSiteName } from '@/lib/cms/settingsService';
 import { resolveRodeoRedirect } from '@/lib/cms/rodeoSlugs';
@@ -58,7 +60,8 @@ export default async function DisciplinePage({ params }: Params) {
     notFound();
   }
   const draft = await isStaffDraftPreview();
-  const [seo, faqs, appendageSlots, publisherName, publisherLogo] = await Promise.all([
+  // GB-02.06 — discipline placements, targeted by the discipline's managed id.
+  const [seo, faqs, appendageSlots, publisherName, publisherLogo, topBlocks, bottomBlocks] = await Promise.all([
     getEntitySeo('DISCIPLINE', d.id),
     listPublicFaqs('DISCIPLINE', d.id),
     resolveDisciplineTemplateSlots(d.id, { draft }),
@@ -67,6 +70,8 @@ export default async function DisciplinePage({ params }: Params) {
     // FC-03: published primary logo for the publisher Organization node.
     // Theme-independent by design — see TH-01 §7.
     resolvePublisherLogo(),
+    getActiveBlocksForPlacement('discipline-top', d.id),
+    getActiveBlocksForPlacement('discipline-bottom', d.id),
   ]);
   const faqLd = faqPageJsonLd(faqs);
 
@@ -83,6 +88,7 @@ export default async function DisciplinePage({ params }: Params) {
           ...(faqLd ? [faqLd] : []),
         ]}
       />
+      <GlobalBlockRenderer blocks={topBlocks} />
       <DisciplineGuideView slug={slug} />
       {(seo?.intro || faqs.length > 0) && (
         <div className="max-w-3xl mx-auto px-4 sm:px-6 pb-10">
@@ -90,6 +96,7 @@ export default async function DisciplinePage({ params }: Params) {
           <FaqAccordion faqs={faqs} />
         </div>
       )}
+      <GlobalBlockRenderer blocks={bottomBlocks} />
       <ArticleAppendageSlots slots={appendageSlots} />
       <ViewBeacon entityType="DISCIPLINE" entityId={d.id} path={ROUTES.DISCIPLINE(d.slug)} />
     </>
