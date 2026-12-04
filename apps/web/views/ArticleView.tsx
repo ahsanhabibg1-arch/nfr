@@ -8,8 +8,9 @@ import { AuthorBio } from '../components/editorial/AuthorBio';
 import { SourceList } from '../components/editorial/SourceList';
 import { DisclosureBanner } from '../components/editorial/DisclosureBanner';
 import { categoryArchiveSlug, categoryArchiveUrl } from '../config/routes';
-import { getActiveBlocksForPlacement, resolveGlobalBlockRefs } from '../lib/cms/globalBlockService';
-import { GlobalBlockRenderer } from '../components/public/GlobalBlockRenderer';
+import { getActiveBlocksForPlacement, getActiveMidArticleBlock, resolveGlobalBlockRefs } from '../lib/cms/globalBlockService';
+import { GlobalBlockRenderer, GlobalBlockShell } from '../components/public/GlobalBlockRenderer';
+import { midInsertIndex } from '../lib/content/articleMidInsert';
 import { collectGlobalBlockRefIds } from '../lib/cms/globalBlockRefs';
 import { resolveArticleTemplateSlots } from '../lib/cms/detailTemplateData';
 import { ArticleAppendageSlots } from './ArticleAppendageSlots';
@@ -24,11 +25,18 @@ export async function ArticleView({ article, draft }: { article: Article; draft?
    * rather than six. The renderer is then handed the resolved map and never
    * touches the database itself (GB-02.11).
    */
-  const [appendageSlots, articleTopBlocks, articleEndBlocks, resolvedBlocks] = await Promise.all([
+  const [appendageSlots, articleTopBlocks, articleEndBlocks, resolvedBlocks, midBlock] = await Promise.all([
     resolveArticleTemplateSlots(article.id, { draft }),
     getActiveBlocksForPlacement('article-top', article.id),
     getActiveBlocksForPlacement('article-end', article.id),
     resolveGlobalBlockRefs(collectGlobalBlockRefIds(article.structuredBody)),
+    /*
+      MON-01-PRO (mid-article) — ONE block for the middle of the text, fetched
+      in the SAME parallel batch as the other three placements. It is a fifth
+      member of an existing `Promise.all`, so an article with a mid-content
+      promotion costs no extra round trip.
+    */
+    getActiveMidArticleBlock(article.id),
   ]);
 
   /**
@@ -44,6 +52,35 @@ export async function ArticleView({ article, draft }: { article: Article; draft?
    * is suppressed in the before/after placements, never the other way round.
    */
   const inBodyIds = new Set([...resolvedBlocks.keys()]);
+
+  /**
+   * MON-01-PRO (mid-article) — resolve the operator's instruction to a position
+   * in THIS article, and accept that there may not be one.
+   *
+   * `midInsertIndex` returns null for an article too short to have a middle, for
+   * a paragraph count the article does not reach, and for a section count past
+   * its last heading. Null means the placement is skipped silently, which is
+   * the required behaviour: a promotion that cannot be placed safely is not
+   * placed at all, and a reader sees an ordinary article.
+   *
+   * THE PRECEDENCE RULE APPLIES HERE TOO. A block the author inserted into the
+   * body by reference wins over the standing placement, exactly as it does for
+   * the before/after slots, so the same promotional card cannot appear twice in
+   * one piece.
+   */
+  const midIndex = midBlock && !inBodyIds.has(midBlock.id)
+    ? midInsertIndex(article.structuredBody ?? [], midBlock.insert)
+    : null;
+  const midInsert = midBlock && midIndex !== null
+    ? {
+      index: midIndex,
+      node: (
+        <div key={`mid-${midBlock.id}`} className="my-9 not-prose">
+          <GlobalBlockShell block={midBlock} inline />
+        </div>
+      ),
+    }
+    : null;
 
   /*
     THE CONTENTS LIST IS h2 AND h3 ONLY.
@@ -113,7 +150,7 @@ export async function ArticleView({ article, draft }: { article: Article; draft?
             )}
 
             {/* Article Body (Safe Structured Blocks) */}
-            <ArticleBody article={article} className="mt-8" resolvedBlocks={resolvedBlocks} />
+            <ArticleBody article={article} className="mt-8" resolvedBlocks={resolvedBlocks} midInsert={midInsert} />
 
             {/* Disclosure Notice */}
             <div className="mt-10">

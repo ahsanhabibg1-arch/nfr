@@ -7,7 +7,7 @@ import { Actor, audit } from './guard';
 import { roleHasPermission } from '../auth/rbac';
 import { ServiceError } from './articleService';
 import { getStorage, buildKey } from '../media/storage';
-import { validateUpload, DEFAULT_MAX_BYTES, MediaValidationError } from '../media/validation';
+import { validateUpload, DEFAULT_MAX_BYTES, DEFAULT_MAX_VIDEO_BYTES, MediaValidationError } from '../media/validation';
 import { processImage } from '../media/processing';
 import { report } from '../logger';
 
@@ -34,8 +34,33 @@ export interface MediaRow {
   usageRestrictions: string | null; sourceAttribution: string | null;
   width: number | null; height: number | null; bytes: number | null;
   mimeType: string | null; visibility: MediaVisibility; processingStatus: string;
+  /**
+   * MON-01-PRO — `image` or `video`, derived from the recorded MIME type.
+   *
+   * Derived rather than stored: `mimeType` is already the authority and a
+   * second column would be a second thing to keep in step. It is on the row
+   * because the Media Library picker must be able to offer only videos when a
+   * banner's media type is video, and a picker that re-derives it from a string
+   * prefix is a picker that will disagree with the uploader one day.
+   */
+  kind: 'image' | 'video';
   licenseType: MediaLicenseType; rightsConfirmed: boolean; credit: string | null;
   storageProvider: string; uploadedAt: string; uploadedById: string | null; usageCount: number;
+}
+
+/**
+ * MON-01-PRO — is this asset an image or a video?
+ *
+ * From the recorded MIME type, with the stored extension as a fallback for the
+ * `legacy-local` rows that predate MIME recording. Defaults to `image`, which
+ * is what every asset in the library was before video upload existed, so an
+ * unrecognised row behaves exactly as it did yesterday rather than disappearing
+ * from the picker.
+ */
+function mediaKindOf(mimeType: string | null, extension: string | null): 'image' | 'video' {
+  if (mimeType?.startsWith('video/')) return 'video';
+  if (extension && ['mp4', 'm4v', 'webm'].includes(extension.toLowerCase())) return 'video';
+  return 'image';
 }
 
 function thumbUrl(provider: string, url: string, derivatives: unknown): string {
@@ -45,14 +70,23 @@ function thumbUrl(provider: string, url: string, derivatives: unknown): string {
 }
 
 // ---------------------------------------------------------------- Upload
-export interface UploadInput { buffer: Buffer; originalName: string; declaredMime?: string | null; maxBytes?: number; }
+export interface UploadInput {
+  buffer: Buffer; originalName: string; declaredMime?: string | null;
+  maxBytes?: number;
+  /** MON-01-PRO — the separate video ceiling. See `lib/media/validation.ts`. */
+  maxVideoBytes?: number;
+}
 export interface UploadResult { id: string; duplicate: boolean; }
 
 export async function uploadMedia(actor: Actor, input: UploadInput): Promise<UploadResult> {
   need(actor, 'media.upload');
   let v;
   try {
-    v = validateUpload(input.buffer, input.originalName, input.declaredMime, input.maxBytes ?? DEFAULT_MAX_BYTES);
+    v = validateUpload(
+      input.buffer, input.originalName, input.declaredMime,
+      input.maxBytes ?? DEFAULT_MAX_BYTES,
+      input.maxVideoBytes ?? DEFAULT_MAX_VIDEO_BYTES,
+    );
   } catch (e) {
     if (e instanceof MediaValidationError) throw new ServiceError('validation', e.message, { reason: e.code });
     throw e;
@@ -66,10 +100,36 @@ export async function uploadMedia(actor: Actor, input: UploadInput): Promise<Upl
     return { id: existing.id, duplicate: true };
   }
 
+  /**
+   * MON-01-PRO — A VIDEO IS NEVER HANDED TO `sharp`.
+   *
+   * `validateUpload` has already decided, from the file's magic bytes, which
+   * pipeline this upload belongs to. An image goes through `processImage`
+   * exactly as before and gains its WebP derivatives; a video is STORED AS
+   * UPLOADED, with:
+   *
+   *   - no transcoding and no `ffmpeg`, because §4 asks for "the smallest
+   *     secure, reusable extension required" and a transcoder is neither;
+   *   - no derivatives, because there is nothing to resize without one;
+   *   - no width or height, because reading them means parsing an MP4 atom
+   *     tree, and §6 is explicit that metadata must not be invented when it
+   *     cannot be determined. The editor shows "not recorded" and the
+   *     operator sets the poster and focal point by eye.
+   *
+   * Everything else about the upload is unchanged: the same RBAC check, the
+   * same checksum de-duplication, the same storage adapter, the same DRAFT +
+   * rights-unconfirmed starting state, the same audit entry, the same
+   * partial-write cleanup. There is no second storage service and no second
+   * upload route.
+   */
+  const isVideo = v.type.kind === 'video';
+
   // Process first (throws on corrupt/unsupported) — nothing stored yet.
-  let processed;
+  let processed: { width: number | null; height: number | null; derivatives: Awaited<ReturnType<typeof processImage>>['derivatives'] };
   try {
-    processed = await processImage(input.buffer);
+    processed = isVideo
+      ? { width: null, height: null, derivatives: [] }
+      : await processImage(input.buffer);
   } catch (e) {
     // Same reasoning as the storage catch below: "it may be corrupt" is the
     // right message for an operator, but a deployment where `sharp` itself is
@@ -130,7 +190,8 @@ export async function uploadMedia(actor: Actor, input: UploadInput): Promise<Upl
           id, storageProvider: storage.provider, storageKey: originalKey, url: storage.publicUrl(originalKey),
           filename: input.originalName.slice(0, 255), safeFilename: `${v.safeStem}.${v.type.ext}`, extension: v.type.ext,
           mimeType: v.type.mime, bytes: v.bytes, width: processed.width, height: processed.height,
-          dimensions: `${processed.width} × ${processed.height}`, checksum, format: v.type.format,
+          dimensions: processed.width && processed.height ? `${processed.width} × ${processed.height}` : null,
+          checksum, format: v.type.format,
           licenseType: 'UNCONFIRMED', rightsStatus: 'UNRESOLVED', rightsConfirmed: false,
           processingStatus: 'READY', visibility: 'DRAFT', derivatives: derivatives as Prisma.InputJsonValue,
           uploadedById: actor.id,
@@ -138,7 +199,12 @@ export async function uploadMedia(actor: Actor, input: UploadInput): Promise<Upl
         select: { id: true },
       });
       await tx.auditLog.create({
-        data: { actorId: actor.id, action: 'media.upload', entityType: 'media', entityId: created.id, detail: `${input.originalName} (${processed.width}x${processed.height})` },
+        data: {
+          actorId: actor.id, action: 'media.upload', entityType: 'media', entityId: created.id,
+          detail: processed.width && processed.height
+            ? `${input.originalName} (${processed.width}x${processed.height})`
+            : `${input.originalName} (${v.type.format}, ${v.bytes} bytes)`,
+        },
       });
       return created;
     });
@@ -198,6 +264,7 @@ export async function listMedia(actor: Actor, params: MediaListParams = {}): Pro
       usageRestrictions: r.usageRestrictions, sourceAttribution: r.sourceAttribution,
       width: r.width, height: r.height, bytes: r.bytes, mimeType: r.mimeType,
       visibility: r.visibility, processingStatus: r.processingStatus, licenseType: r.licenseType,
+      kind: mediaKindOf(r.mimeType, r.extension),
       rightsConfirmed: r.rightsConfirmed, credit: r.credit, storageProvider: r.storageProvider,
       uploadedAt: r.uploadedAt.toISOString(), uploadedById: r.uploadedById,
       usageCount: r._count.articles + r._count.hubs + r._count.events + r._count.editions + r._count.disciplines + r._count.venues,

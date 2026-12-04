@@ -50,11 +50,21 @@ describe('FIX-01 — the field offers the Media Library', () => {
   });
 
   it('[structural] the Global Blocks editor mounts MediaField and no longer declares an Image URL input', () => {
-    const src = read('views/admin/AdminGlobalBlocksEditor.tsx');
-    expect(src).toContain('MediaField');
-    expect(src).toContain("from '@/components/admin/editor/MediaField'");
+    /*
+      MON-01-PRO moved the editor's CONTROLS into `GlobalBlockWorkspace`, which
+      `AdminGlobalBlocksEditor` renders; the list and the save/publish actions
+      stayed behind. So the mount is asserted where the field now lives, and the
+      absence of a hand-rolled URL input is asserted across BOTH files, which is
+      the fact FIX-01 exists to protect.
+    */
+    const workspace = read('views/admin/GlobalBlockWorkspace.tsx');
+    expect(workspace).toContain('MediaField');
+    expect(workspace).toContain("from '@/components/admin/editor/MediaField'");
+    expect(workspace).toContain('idPrefix="gb-media"');
     // The replaced control, by the id it used to carry.
-    expect(src).not.toContain('id="gb-media"');
+    for (const src of [workspace, read('views/admin/AdminGlobalBlocksEditor.tsx')]) {
+      expect(src).not.toContain('id="gb-media"');
+    }
   });
 
   it('[structural] MediaField composes the existing MediaPickerModal rather than a second picker', () => {

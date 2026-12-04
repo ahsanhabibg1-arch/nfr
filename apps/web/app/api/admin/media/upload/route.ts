@@ -3,7 +3,7 @@ import { getActor } from '@/lib/cms/guard';
 import { roleHasPermission } from '@/lib/auth/rbac';
 import { uploadMedia } from '@/lib/cms/mediaService';
 import { ServiceError } from '@/lib/cms/articleService';
-import { DEFAULT_MAX_BYTES } from '@/lib/media/validation';
+import { DEFAULT_MAX_BYTES, DEFAULT_MAX_VIDEO_BYTES } from '@/lib/media/validation';
 import { checkDurableRateLimit } from '@/lib/auth/durableRateLimit';
 import { log, correlationIdFrom } from '@/lib/logger';
 
@@ -50,7 +50,16 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   // Multipart framing adds a small amount beyond the file itself. Reject grossly
   // oversized requests before parsing them into memory; uploadMedia enforces the
   // exact file limit after signature validation.
-  if (declaredLength > DEFAULT_MAX_BYTES + 1024 * 1024) {
+  /**
+   * MON-01-PRO — the pre-parse ceiling is now the LARGER of the two limits.
+   *
+   * This check exists to reject a grossly oversized request before it is parsed
+   * into memory; the exact, per-kind limit is enforced by `validateUpload`
+   * after the signature is known. Leaving it at the image limit would have
+   * rejected every legitimate promotional video at the door with a message
+   * about images, before anything had looked at what the file actually was.
+   */
+  if (declaredLength > Math.max(DEFAULT_MAX_BYTES, DEFAULT_MAX_VIDEO_BYTES) + 1024 * 1024) {
     return NextResponse.json({ ok: false, error: 'Upload exceeds the configured size limit.' }, { status: 413 });
   }
 

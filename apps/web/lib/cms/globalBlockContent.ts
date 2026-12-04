@@ -59,6 +59,23 @@ export const ALLOWED_PLACEMENTS = [
    * one reliable way to render the banner twice.
    */
   'site-promo',
+  /**
+   * MON-01-PRO — INSIDE the article, near the middle of the content.
+   *
+   * It is a placement and not a new feature for the same reason `site-promo`
+   * is: scheduling, enable/disable, draft isolation, archiving and targeting
+   * already belong to a Global Block, and the requirement asks explicitly for
+   * the existing renderer and targeting to be reused rather than duplicated.
+   *
+   * It targets ARTICLES, exactly like `article-top` and `article-end`, so "all
+   * articles" and "these articles" already mean what they mean everywhere else.
+   * WHERE inside the article it lands is the one genuinely new question, and it
+   * is answered by `insert` on the rule below rather than by three more
+   * placement keys — because "after 3 paragraphs" and "after 2 sections" are
+   * the same placement with a different offset, and three keys would have been
+   * three ways to render two banners in one article.
+   */
+  'article-mid',
 ] as const;
 export type GlobalBlockPlacement = (typeof ALLOWED_PLACEMENTS)[number];
 
@@ -105,6 +122,7 @@ export type TargetEntityType = (typeof TARGET_ENTITY_TYPES)[number];
  */
 export const PLACEMENT_TARGETS: Partial<Record<GlobalBlockPlacement, readonly TargetEntityType[]>> = {
   'article-top': ['article'],
+  'article-mid': ['article'],
   'article-end': ['article'],
   'section-top': ['section'],
   'section-bottom': ['section'],
@@ -140,6 +158,169 @@ export function placementLabel(placement: string): string {
   return PLACEMENT_LABELS[placement as GlobalBlockPlacement] ?? placement;
 }
 
+/* ── MON-01-PRO §11: placements as an operator reads them ────────── */
+
+/**
+ * A HUMAN NAME and a sentence for every placement, plus the group it belongs
+ * to — so the admin can stop printing `subcategory-bottom` at someone and
+ * asking them to infer where their promotion will appear.
+ *
+ * THE KEYS ARE UNCHANGED AND THIS IS DISPLAY ONLY. §11 requires the stored
+ * identifiers and the targeting semantics to be preserved exactly; nothing here
+ * is written to the database, nothing is renamed, and a placement missing from
+ * this table still works — `placementDisplay` falls back to its key, which is
+ * what the admin showed before. Adding a placement without touching this file
+ * therefore degrades to the old behaviour rather than breaking.
+ *
+ * The nine names §11 lists verbatim are used verbatim. The rest follow the same
+ * pattern, because half a list translated is harder to read than none of it.
+ *
+ * `reach` is the one piece of information an operator choosing a placement for
+ * a PROMOTIONAL BANNER actually needs, and the one the previous UI never gave
+ * them: whether the banner becomes a sitewide band under the navigation, a
+ * block inside one page region, or a card inside the article text. Every
+ * placement renders a promotional banner — they all go through the same
+ * `GlobalBlockShell` — so there is no such thing as an unsupported placement
+ * here, and claiming otherwise would have been a false warning.
+ */
+export interface PlacementInfo {
+  label: string;
+  group: string;
+  description: string;
+  reach: 'sitewide' | 'page-region' | 'in-article';
+}
+
+export const PLACEMENT_INFO: Record<GlobalBlockPlacement, PlacementInfo> = {
+  'site-promo': {
+    label: 'Below Navigation',
+    group: 'Site-wide',
+    description: 'Directly under the masthead on every public page, above the page content. The only placement that produces a site-wide promotional band.',
+    reach: 'sitewide',
+  },
+  'footer-top': {
+    label: 'Above the Footer',
+    group: 'Site-wide',
+    description: 'The last thing on every public page, immediately above the footer.',
+    reach: 'sitewide',
+  },
+  'homepage-top': {
+    label: 'Homepage Top',
+    group: 'Homepage',
+    description: 'At the top of the homepage, above the editorial hero.',
+    reach: 'page-region',
+  },
+  'homepage-bottom': {
+    label: 'Homepage Bottom',
+    group: 'Homepage',
+    description: 'At the foot of the homepage, after the last editorial section.',
+    reach: 'page-region',
+  },
+  'article-top': {
+    label: 'Start of Articles',
+    group: 'Articles',
+    description: 'Above the headline of an article, before the reading column begins.',
+    reach: 'page-region',
+  },
+  'article-mid': {
+    label: 'Inside Article — Mid Content',
+    group: 'Articles',
+    description: 'Inside the article text, at a safe boundary between blocks. Choose the middle of the article, a paragraph count, or a section count.',
+    reach: 'in-article',
+  },
+  'article-end': {
+    label: 'End of Articles',
+    group: 'Articles',
+    description: 'After the article body, above the disclosure and author card.',
+    reach: 'page-region',
+  },
+  'section-top': {
+    label: 'Section Page Top',
+    group: 'Sections & categories',
+    description: 'At the top of a section landing page.',
+    reach: 'page-region',
+  },
+  'section-bottom': {
+    label: 'Section Page Bottom',
+    group: 'Sections & categories',
+    description: 'At the foot of a section landing page.',
+    reach: 'page-region',
+  },
+  'category-top': {
+    label: 'Category Page Top',
+    group: 'Sections & categories',
+    description: 'At the top of a category archive.',
+    reach: 'page-region',
+  },
+  'category-bottom': {
+    label: 'Category Page Bottom',
+    group: 'Sections & categories',
+    description: 'At the foot of a category archive.',
+    reach: 'page-region',
+  },
+  'subcategory-top': {
+    label: 'Subcategory Page Top',
+    group: 'Sections & categories',
+    description: 'At the top of a subcategory archive.',
+    reach: 'page-region',
+  },
+  'subcategory-bottom': {
+    label: 'Subcategory Page Bottom',
+    group: 'Sections & categories',
+    description: 'At the foot of a subcategory archive.',
+    reach: 'page-region',
+  },
+  'discipline-top': {
+    label: 'Discipline Page Top',
+    group: 'Rodeo',
+    description: 'At the top of a discipline guide.',
+    reach: 'page-region',
+  },
+  'discipline-bottom': {
+    label: 'Discipline Page Bottom',
+    group: 'Rodeo',
+    description: 'At the foot of a discipline guide.',
+    reach: 'page-region',
+  },
+  'rodeo-hub-top': {
+    label: 'Rodeo Hub Top',
+    group: 'Rodeo',
+    description: 'At the top of a rodeo hub page.',
+    reach: 'page-region',
+  },
+  'event-detail': {
+    label: 'Rodeo Event Pages',
+    group: 'Rodeo',
+    description: 'Inside a rodeo event page.',
+    reach: 'page-region',
+  },
+  'edition-detail': {
+    label: 'Event Edition Pages',
+    group: 'Rodeo',
+    description: 'Inside a specific edition of a rodeo event.',
+    reach: 'page-region',
+  },
+  'info-page-end': {
+    label: 'Information Page Bottom',
+    group: 'Information pages',
+    description: 'At the foot of an information page.',
+    reach: 'page-region',
+  },
+};
+
+/** The groups, in the order an operator should read them. */
+export const PLACEMENT_GROUP_ORDER = [
+  'Site-wide', 'Homepage', 'Articles', 'Sections & categories', 'Rodeo', 'Information pages',
+] as const;
+
+/** The human name, falling back to the stored key for an unlisted placement. */
+export function placementDisplay(placement: string): string {
+  return PLACEMENT_INFO[placement as GlobalBlockPlacement]?.label ?? placement;
+}
+
+export function placementInfo(placement: string): PlacementInfo | null {
+  return PLACEMENT_INFO[placement as GlobalBlockPlacement] ?? null;
+}
+
 /** Whether a placement supports naming individual pages at all. */
 export function placementAcceptsTargets(placement: string): boolean {
   return (PLACEMENT_TARGETS[placement as GlobalBlockPlacement] ?? []).length > 0;
@@ -161,10 +342,42 @@ const targetSchema = z.object({
  * it to the named entities, and a `specific` rule with no targets matches
  * NOTHING: an unfinished assignment must not silently become site-wide.
  */
+/**
+ * MON-01-PRO — WHERE inside the article text an `article-mid` rule lands.
+ *
+ * `middle` is the default and needs no number: it is the requirement's "insert
+ * the banner near the middle of the article". The other two take a count, and
+ * the count is a COUNT OF CONTENT, not an index into an array — "after 3
+ * paragraphs" means after the third paragraph an author wrote, so headings,
+ * images and tables in between do not shift it.
+ *
+ * `n` is optional even for the counted modes, because an operator who picks
+ * "after N paragraphs" and has not yet typed N must not have their rule
+ * refused mid-edit; an absent count falls back to the middle, which is the
+ * safe reading of an unfinished choice and never a surprise insertion at
+ * position zero.
+ */
+export const MID_INSERT_MODES = ['middle', 'paragraphs', 'sections'] as const;
+export type MidInsertMode = (typeof MID_INSERT_MODES)[number];
+
+export const midInsertSchema = z.object({
+  at: z.enum(MID_INSERT_MODES).default('middle'),
+  n: z.number().int().min(1).max(50).optional(),
+}).strict();
+
+export type MidInsert = z.infer<typeof midInsertSchema>;
+
 export const placementRuleSchema = z.object({
   placement: z.enum(ALLOWED_PLACEMENTS),
   mode: z.enum(['all', 'specific']).default('all'),
   targets: z.array(targetSchema).max(50).default([]),
+  /**
+   * Only meaningful for `article-mid`. Normalised away for every other
+   * placement by `validatePlacementRules`, so a stored rule can never carry an
+   * insertion point the renderer would have to ignore — the same rule that
+   * already forces a non-targetable placement to `all` with no targets.
+   */
+  insert: midInsertSchema.optional(),
 }).strict();
 
 export type PlacementRule = z.infer<typeof placementRuleSchema>;
@@ -186,8 +399,22 @@ export function validatePlacementRules(raw: unknown): PlacementRule[] {
     }
     seen.add(rule.placement);
 
+    /**
+     * An insertion point belongs to `article-mid` and nowhere else.
+     *
+     * Dropped rather than refused: an operator who configured "after 3
+     * paragraphs" and then changed the placement to `article-end` has made a
+     * reasonable edit, and refusing to save it would be unhelpful. What must
+     * not happen is the value surviving on a rule nothing reads.
+     */
+    const insert = rule.placement === 'article-mid'
+      ? (rule.insert ?? { at: 'middle' as const })
+      : undefined;
+
     const allowed = PLACEMENT_TARGETS[rule.placement] ?? [];
-    if (allowed.length === 0) return { placement: rule.placement, mode: 'all' as const, targets: [] };
+    if (allowed.length === 0) {
+      return { placement: rule.placement, mode: 'all' as const, targets: [], ...(insert ? { insert } : {}) };
+    }
 
     for (const t of rule.targets) {
       if (!allowed.includes(t.entityType)) {
@@ -196,7 +423,12 @@ export function validatePlacementRules(raw: unknown): PlacementRule[] {
         );
       }
     }
-    return rule;
+    if (!insert) {
+      if (!rule.insert) return rule;
+      const { insert: _dropped, ...rest } = rule;
+      return rest;
+    }
+    return { ...rule, insert };
   });
 }
 

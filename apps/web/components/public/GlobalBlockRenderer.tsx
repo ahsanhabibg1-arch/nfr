@@ -2,7 +2,7 @@ import React from 'react';
 import { staticResponsiveSource } from '@/lib/media/staticVariants';
 import { GlobalBlockBody } from '../editorial/GlobalBlockBody';
 import { PromoBanner } from './PromoBanner';
-import { findPromoBanner } from '@/lib/content/promoBannerSchema';
+import { findPromoBanner, type PromoResponsiveSources } from '@/lib/content/promoBannerSchema';
 import type { ValidatedGlobalBlockBody } from '@/lib/content/articleBlockSchema';
 
 /**
@@ -31,6 +31,12 @@ export interface PublicGlobalBlock {
   body: ValidatedGlobalBlockBody[];
   mediaUrl?: string | null;
   mediaAlt?: string | null;
+  /**
+   * MON-01-PRO — responsive sources for a promotional banner's media, when the
+   * server data layer was able to resolve them. Absent serves the original,
+   * which is what every caller did before this field existed.
+   */
+  responsive?: PromoResponsiveSources;
 }
 
 interface Props {
@@ -44,7 +50,15 @@ interface Props {
 }
 
 /** One block, without the outer list — used for an in-article reference too. */
-export const GlobalBlockShell: React.FC<{ block: PublicGlobalBlock }> = ({ block }) => {
+export const GlobalBlockShell: React.FC<{
+  block: PublicGlobalBlock;
+  /**
+   * MON-01-PRO — draw a promotional banner as a card inside the article
+   * measure rather than as a band across the page. Only a promotional body
+   * reads it; every other block is laid out by its own shell as before.
+   */
+  inline?: boolean;
+}> = ({ block, inline = false }) => {
   /**
    * MON-01 — a PROMOTIONAL BANNER is drawn before the three shells, not inside
    * one of them.
@@ -62,7 +76,16 @@ export const GlobalBlockShell: React.FC<{ block: PublicGlobalBlock }> = ({ block
    * admin preview correct for free: it already renders this component.
    */
   const promo = findPromoBanner(block.body);
-  if (promo) return <PromoBanner promo={promo} blockId={block.id} />;
+  if (promo) {
+    return (
+      <PromoBanner
+        promo={promo}
+        blockId={block.id}
+        inline={inline}
+        responsive={block.responsive}
+      />
+    );
+  }
 
   switch (block.type) {
     case 'MESSAGE':

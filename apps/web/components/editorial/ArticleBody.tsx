@@ -24,9 +24,20 @@ interface ArticleBodyProps {
    * the map renders nothing at all.
    */
   resolvedBlocks?: ReadonlyMap<string, PublicGlobalBlock>;
+  /**
+   * MON-01-PRO (mid-article) — a block to draw INSIDE the body, and the index
+   * to draw it before.
+   *
+   * Both or neither: an index with no node and a node with no index are the two
+   * states this must not have, so they arrive as one object. The index is
+   * computed by `midInsertIndex` from these same blocks, and a `null` from that
+   * function means "this article has no middle" — in which case the caller
+   * passes nothing and the body renders exactly as it did before.
+   */
+  midInsert?: { index: number; node: React.ReactNode } | null;
 }
 
-export const ArticleBody: React.FC<ArticleBodyProps> = ({ article, className = '', resolvedBlocks }) => {
+export const ArticleBody: React.FC<ArticleBodyProps> = ({ article, className = '', resolvedBlocks, midInsert }) => {
   const blocks = article.structuredBody;
 
   // Fallback to classic content paragraphs if no structuredBody exists
@@ -42,7 +53,7 @@ export const ArticleBody: React.FC<ArticleBodyProps> = ({ article, className = '
     );
   }
 
-  return <ArticleBlocks blocks={blocks} className={className} resolvedBlocks={resolvedBlocks} />;
+  return <ArticleBlocks blocks={blocks} className={className} resolvedBlocks={resolvedBlocks} midInsert={midInsert} />;
 };
 
 /** The article column's prose rhythm — the default, and the only one before GB-02. */
@@ -62,6 +73,8 @@ export interface ArticleBlocksProps {
    */
   baseClassName?: string;
   resolvedBlocks?: ReadonlyMap<string, PublicGlobalBlock>;
+  /** See `ArticleBodyProps.midInsert`. */
+  midInsert?: { index: number; node: React.ReactNode } | null;
 }
 
 /**
@@ -76,11 +89,21 @@ export interface ArticleBlocksProps {
  * exactly that reason.
  */
 export const ArticleBlocks: React.FC<ArticleBlocksProps> = ({
-  blocks, className = '', baseClassName = ARTICLE_PROSE_CLASS, resolvedBlocks,
+  blocks, className = '', baseClassName = ARTICLE_PROSE_CLASS, resolvedBlocks, midInsert,
 }) => {
-  return (
-    <div className={`${baseClassName} ${className}`.trim()}>
-      {blocks.map((block, index) => {
+  /**
+   * MON-01-PRO — the mid-content block is SPLICED BETWEEN two rendered blocks.
+   *
+   * Splicing the rendered list rather than rendering a wrapper around each
+   * block is what guarantees the requirement's "insert only at safe
+   * content-block boundaries": there is no code path by which the node can end
+   * up inside a paragraph, a table, a list or a figure, because it is a sibling
+   * of them in the same flow container. The bounds check is belt and braces —
+   * `midInsertIndex` already refuses the first and last positions — and it is
+   * here as well so a caller that computes an index some other way still cannot
+   * put a promotion above the first sentence.
+   */
+  const children: React.ReactNode[] = blocks.map((block, index) => {
         switch (block.type) {
           case 'heading': {
             /*
@@ -555,7 +578,11 @@ export const ArticleBlocks: React.FC<ArticleBlocksProps> = ({
           default:
             return null;
         }
-      })}
-    </div>
-  );
+  });
+
+  if (midInsert && midInsert.index > 0 && midInsert.index < children.length) {
+    children.splice(midInsert.index, 0, midInsert.node);
+  }
+
+  return <div className={`${baseClassName} ${className}`.trim()}>{children}</div>;
 };

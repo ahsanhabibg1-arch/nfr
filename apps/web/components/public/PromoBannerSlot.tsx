@@ -88,5 +88,5 @@ export const PromoBannerSlot: React.FC<{ banners: PublicPromoBanner[] }> = ({ ba
    */
   if (!promo) return null;
 
-  return <PromoBanner promo={promo} blockId={chosen.id} />;
+  return <PromoBanner promo={promo} blockId={chosen.id} responsive={chosen.responsive} />;
 };

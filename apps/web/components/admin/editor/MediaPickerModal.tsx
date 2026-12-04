@@ -21,6 +21,22 @@ export interface SelectedMediaData {
   caption: string;
   credit: string;
   rightsStatus: 'Staff Photo' | 'Editorial Pool' | 'PRCA Archive' | 'Licensed Creative' | 'Unresolved';
+  /**
+   * MON-01-PRO — what the asset IS, and what is known about it.
+   *
+   * `kind` lets a caller that asked for a video refuse an image without
+   * re-deriving the answer from a URL extension. The four metadata fields are
+   * what §6 needs to show the actual dimensions and file size beside its
+   * recommendation — and they are OPTIONAL because a custom URL has no record
+   * behind it, which §6 requires be reported as unknown rather than guessed.
+   *
+   * Existing callers read only `url` and `altText` and are unaffected.
+   */
+  kind?: 'image' | 'video';
+  width?: number;
+  height?: number;
+  bytes?: number;
+  mimeType?: string;
 }
 
 interface MediaPickerModalProps {
@@ -28,6 +44,16 @@ interface MediaPickerModalProps {
   onClose: () => void;
   onSelect: (media: SelectedMediaData) => void;
   publishedOnly?: boolean;
+  /**
+   * MON-01-PRO — restrict the library to one kind of asset.
+   *
+   * `'image'` (the default) is EXACTLY the previous behaviour, because every
+   * asset in the library was an image until video upload existed. A caller
+   * configuring a video banner passes `'video'` and sees only videos, which is
+   * what stops an operator selecting a JPEG for a `<video>` element and then
+   * wondering why the banner is blank.
+   */
+  kind?: 'image' | 'video' | 'any';
 }
 
 // Map the asset's confirmed license to the article's image-rights field. An asset
@@ -43,7 +69,7 @@ function toRights(row: MediaRow): SelectedMediaData['rightsStatus'] {
   }
 }
 
-export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({ isOpen, onClose, onSelect, publishedOnly = false }) => {
+export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({ isOpen, onClose, onSelect, publishedOnly = false, kind = 'image' }) => {
   const [assets, setAssets] = useState<MediaRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -57,11 +83,19 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({ isOpen, onCl
   const load = async (q: string) => {
     setLoading(true); setError(null);
     const r = await listMediaForPickerAction(q, publishedOnly);
-    if (r.ok) { setAssets(r.rows); setSelectedId((currentId) => r.rows.some((row) => row.id === currentId) ? currentId : (r.rows[0]?.id ?? null)); }
-    else setError(r.error);
+    if (r.ok) {
+      /*
+        Filtered in the browser rather than in the query: the picker already
+        fetches one page of at most sixty rows, and adding a parameter to the
+        shared server action would change a function three other editors call.
+      */
+      const rows = kind === 'any' ? r.rows : r.rows.filter((row) => row.kind === kind);
+      setAssets(rows);
+      setSelectedId((currentId) => rows.some((row) => row.id === currentId) ? currentId : (rows[0]?.id ?? null));
+    } else setError(r.error);
     setLoading(false);
   };
-  useEffect(() => { if (isOpen) load(''); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isOpen]);
+  useEffect(() => { if (isOpen) load(''); /* eslint-disable-next-line react-hooks/exhaustive-deps */ }, [isOpen, kind]);
 
   if (!isOpen) return null;
   const current = assets.find((a) => a.id === selectedId) || null;
@@ -80,19 +114,31 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({ isOpen, onCl
 
   const apply = () => {
     if (!publishedOnly && useCustom && customUrl.trim()) {
-      onSelect({ url: customUrl.trim(), seoTitle: 'Editorial Image', altText: '', caption: '', credit: '', rightsStatus: 'Unresolved' });
+      /*
+        §6 — a hand-typed URL carries NO metadata, and none is invented. The
+        editor reports the dimensions as unknown rather than printing a zero.
+      */
+      onSelect({
+        url: customUrl.trim(), seoTitle: 'Editorial Image', altText: '', caption: '', credit: '',
+        rightsStatus: 'Unresolved', kind: kind === 'video' ? 'video' : 'image',
+      });
     } else if (current) {
       onSelect({
         id: current.id,
         url: current.url, seoTitle: current.seoTitle || current.title || '', altText: current.altText || '',
         caption: current.caption || '', credit: current.credit || '', rightsStatus: toRights(current),
+        kind: current.kind,
+        ...(current.width ? { width: current.width } : {}),
+        ...(current.height ? { height: current.height } : {}),
+        ...(current.bytes ? { bytes: current.bytes } : {}),
+        ...(current.mimeType ? { mimeType: current.mimeType } : {}),
       });
     }
     onClose();
   };
 
   return (
-    <AdminModal isOpen title={publishedOnly ? 'Choose a published image' : 'Select Featured Editorial Media & Verify Rights'} onClose={onClose} maxWidth="3xl"
+    <AdminModal isOpen title={publishedOnly ? 'Choose a published image' : kind === 'video' ? 'Select promotional video' : 'Select Featured Editorial Media & Verify Rights'} onClose={onClose} maxWidth="3xl"
       footerActions={<div className="flex gap-2"><button onClick={onClose} className="px-3 py-1.5 border border-stone-300 rounded-xs text-xs">Cancel</button><button onClick={apply} disabled={(publishedOnly || !useCustom) && !current} className="px-3.5 py-1.5 bg-[#0F1115] text-[#D4A757] text-xs font-semibold rounded-xs disabled:opacity-50">Use this image</button></div>}>
       <div className="space-y-4 font-sans text-xs">
         <div className="p-3 bg-stone-50 border border-stone-200 rounded-xs text-stone-600">
@@ -105,7 +151,7 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({ isOpen, onCl
           <button onClick={() => load(search)} className="px-3 py-2 border border-stone-300 rounded-xs">Search</button>
           {!publishedOnly && <>
             <button onClick={() => fileRef.current?.click()} disabled={uploading} className="px-3 py-2 bg-[#0F1115] text-[#D4A757] rounded-xs font-semibold disabled:opacity-50">{uploading ? 'Uploading…' : '+ Upload'}</button>
-            <input ref={fileRef} type="file" accept="image/jpeg,image/png,image/webp" multiple hidden onChange={(e) => e.target.files && onUpload(e.target.files)} />
+            <input ref={fileRef} type="file" accept={kind === 'video' ? 'video/mp4,video/webm' : kind === 'any' ? 'image/jpeg,image/png,image/webp,video/mp4,video/webm' : 'image/jpeg,image/png,image/webp'} multiple hidden onChange={(e) => e.target.files && onUpload(e.target.files)} />
           </>}
         </div>
 
@@ -124,7 +170,7 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({ isOpen, onCl
           <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
             <div className="md:col-span-7 grid min-w-0 self-start content-start grid-cols-2 lg:grid-cols-3 auto-rows-max gap-2.5 max-h-64 sm:max-h-[26rem] overflow-y-auto p-1 pr-2">
               {loading && <div className="col-span-full text-center text-stone-400 py-10">Loading…</div>}
-              {!loading && assets.length === 0 && <div className="col-span-full text-center text-stone-400 py-10">{publishedOnly ? 'No published images found.' : 'No assets. Upload one above.'}</div>}
+              {!loading && assets.length === 0 && <div className="col-span-full text-center text-stone-400 py-10">{publishedOnly ? 'No published images found.' : kind === 'video' ? 'No videos in the library yet. Upload an MP4 or WebM above.' : 'No assets. Upload one above.'}</div>}
               {assets.map((a) => {
                 const isSelected = selectedId === a.id;
                 return (
@@ -139,13 +185,28 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({ isOpen, onCl
                     }`}
                   >
                     <div className="h-28 w-full bg-stone-900 overflow-hidden relative">
-                      {/* eslint-disable-next-line @next/next/no-img-element */}
-                      <img
-                        src={a.thumbUrl}
-                        alt={a.altText ?? a.filename}
-                        className="block w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
-                        loading="lazy"
-                      />
+                      {/*
+                        MON-01-PRO — a VIDEO has no thumbnail, and none is
+                        fabricated. The upload pipeline does not extract a frame
+                        (that would need a transcoder), so the tile says what the
+                        asset is instead of showing a broken image. The operator
+                        chooses a poster separately, which is the control that
+                        actually decides what a reader sees first.
+                      */}
+                      {a.kind === 'video' ? (
+                        <span className="flex h-full w-full flex-col items-center justify-center gap-1 text-[#D4A757]">
+                          <svg viewBox="0 0 24 24" aria-hidden="true" className="h-7 w-7" fill="currentColor"><path d="M8 5v14l11-7z" /></svg>
+                          <span className="font-mono text-[9px] uppercase tracking-wider">{a.mimeType?.replace('video/', '') ?? 'video'}</span>
+                        </span>
+                      ) : (
+                        /* eslint-disable-next-line @next/next/no-img-element */
+                        <img
+                          src={a.thumbUrl}
+                          alt={a.altText ?? a.filename}
+                          className="block w-full h-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                          loading="lazy"
+                        />
+                      )}
                       {!a.rightsConfirmed && a.storageProvider !== 'legacy-local' && (
                         <span className="absolute top-1 left-1 text-[9px] font-mono px-1 bg-rose-600 text-white rounded">RIGHTS?</span>
                       )}
@@ -165,10 +226,30 @@ export const MediaPickerModal: React.FC<MediaPickerModalProps> = ({ isOpen, onCl
             <div className="min-w-0 md:col-span-5">
               {current ? (
                 <div className="space-y-2">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={current.thumbUrl} alt={current.altText ?? current.filename} className="h-48 w-full rounded-xs border border-stone-200 bg-stone-100 object-contain" />
+                  {current.kind === 'video' ? (
+                    <video
+                      src={current.url}
+                      muted
+                      loop
+                      playsInline
+                      controls
+                      preload="metadata"
+                      className="h-48 w-full rounded-xs border border-stone-200 bg-stone-900 object-contain"
+                    />
+                  ) : (
+                    /* eslint-disable-next-line @next/next/no-img-element */
+                    <img src={current.thumbUrl} alt={current.altText ?? current.filename} className="h-48 w-full rounded-xs border border-stone-200 bg-stone-100 object-contain" />
+                  )}
                   <p className="wrap-anywhere text-[11px] text-stone-600"><strong>{current.title || current.filename}</strong></p>
-                  <p className="text-[11px] text-stone-500">{current.width}×{current.height} · {current.licenseType.replace('_', ' ')} · {current.rightsConfirmed ? 'rights confirmed' : 'rights unconfirmed'}</p>
+                  <p className="text-[11px] text-stone-500">
+                    {/*
+                      §6 — "do not pretend metadata is available when it cannot
+                      be determined". A video upload records no dimensions, so
+                      this says so rather than printing `null×null`.
+                    */}
+                    {current.width && current.height ? `${current.width}×${current.height}` : 'dimensions not recorded'}
+                    {' · '}{current.licenseType.replace('_', ' ')} · {current.rightsConfirmed ? 'rights confirmed' : 'rights unconfirmed'}
+                  </p>
                   {current.credit && <p className="text-[11px] text-stone-500">Credit: {current.credit}</p>}
                 </div>
               ) : <div className="text-stone-400 text-center py-8">Select an asset</div>}

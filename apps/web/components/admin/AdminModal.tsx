@@ -9,8 +9,21 @@ interface AdminModalProps {
   subtitle?: string;
   children: React.ReactNode;
   footerActions?: React.ReactNode;
-  maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl';
+  maxWidth?: 'sm' | 'md' | 'lg' | 'xl' | '2xl' | '3xl' | 'workspace';
   className?: string;
+  /**
+   * MON-01-PRO — let the dialog's content own its own layout.
+   *
+   * The body is normally a padded, vertically scrolling column, which is right
+   * for a form and wrong for a three-column workspace: the workspace needs each
+   * of its columns to scroll independently, and a scroll container around all
+   * three is exactly what made the Global Blocks editor an endless single
+   * scroll. Passing a body class REPLACES that padded column, so the caller can
+   * make the body a flex row of its own height.
+   *
+   * Omitted everywhere else, so every existing dialog is unchanged.
+   */
+  bodyClassName?: string;
 }
 
 export const AdminModal: React.FC<AdminModalProps> = ({
@@ -22,6 +35,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
   footerActions,
   maxWidth = 'lg',
   className = '',
+  bodyClassName,
 }) => {
   const titleId = useId();
   const subtitleId = useId();
@@ -59,6 +73,14 @@ export const AdminModal: React.FC<AdminModalProps> = ({
     xl: 'max-w-xl',
     '2xl': 'max-w-2xl',
     '3xl': 'max-w-3xl',
+    /**
+     * §2 — "approximately 95% viewport width and height".
+     *
+     * A width, not a `max-w-*` step: the workspace is a three-column editor and
+     * a 48rem dialog cannot hold one. `max-w-[1800px]` keeps it from stretching
+     * absurdly on an ultrawide display.
+     */
+    workspace: 'w-[95vw] max-w-[1800px]',
   }[maxWidth];
 
   return (
@@ -72,7 +94,7 @@ export const AdminModal: React.FC<AdminModalProps> = ({
       <div
         ref={panelRef}
         tabIndex={-1}
-        className={`relative w-full ${maxWidthClass} ${className} max-h-[90vh] bg-white border border-stone-300 rounded-sm shadow-2xl flex flex-col text-stone-900 overflow-hidden`}
+        className={`relative ${maxWidth === 'workspace' ? 'h-[95vh] max-h-[95vh]' : 'w-full max-h-[90vh]'} ${maxWidthClass} ${className} bg-white border border-stone-300 rounded-sm shadow-2xl flex flex-col text-stone-900 overflow-hidden`}
         onClick={(e) => e.stopPropagation()}
       >
         {/* Header */}
@@ -97,8 +119,8 @@ export const AdminModal: React.FC<AdminModalProps> = ({
           </button>
         </div>
 
-        {/* Scrollable Body */}
-        <div className="p-5 overflow-y-auto space-y-4 text-xs font-sans text-stone-700">
+        {/* Body — a padded scrolling column by default; the caller may replace it. */}
+        <div className={bodyClassName ?? 'p-5 overflow-y-auto space-y-4 text-xs font-sans text-stone-700'}>
           {children}
         </div>
 

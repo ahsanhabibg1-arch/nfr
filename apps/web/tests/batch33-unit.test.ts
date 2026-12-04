@@ -232,7 +232,18 @@ describe('Batch 33 — Unified Site Experience', () => {
     });
 
     it('AdminGlobalBlocksEditor renders the table, lifecycle and placement editor', () => {
-      const src = read('views/admin/AdminGlobalBlocksEditor.tsx');
+      /*
+        MON-01-PRO split this ONE SCREEN across two files: the list, the
+        lifecycle actions and the save/publish calls stayed in
+        `AdminGlobalBlocksEditor`, while the configuration controls moved into
+        the `GlobalBlockWorkspace` modal it renders. Every fact below is still
+        true of the screen, so the source read here is the pair — reading only
+        the first file would report the reorganisation as a lost feature.
+      */
+      const src = [
+        read('views/admin/AdminGlobalBlocksEditor.tsx'),
+        read('views/admin/GlobalBlockWorkspace.tsx'),
+      ].join('\n');
       expect(src).toContain('AdminModal');
       // The placement list is no longer hand-copied into the view: GB-02 imports
       // ALLOWED_PLACEMENTS from the registry, which is what stopped the admin

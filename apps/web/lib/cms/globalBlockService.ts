@@ -7,8 +7,10 @@ import { roleHasPermission } from '../auth/rbac';
 import { ServiceError } from './articleService';
 import { isSafeCtaHref } from '../content/ctaSchema';
 import {
-  promoCtas, isHexColor,
+  promoCtas, isHexColor, isSafeMediaUrl,
   stripBlankPromoCtasFromBody, describeIncompletePromoCta,
+  describeInvalidPromoClick, promoMediaUrls, promoColorFields,
+  findPromoBanner, resolvePromoMedia,
 } from '../content/promoBannerSchema';
 import { lockGlobalBlockReferences } from './globalBlockIntegrity';
 import type { ValidatedGlobalBlockBody } from '../content/articleBlockSchema';
@@ -29,7 +31,10 @@ import {
   ruleMatches,
   auditLegacyCtaUrl,
   promoPathsOf,
+  type MidInsert,
 } from './globalBlockContent';
+import { resolveResponsiveImages } from '../media/responsiveUrls';
+import type { PromoResponsiveSources } from '../content/promoBannerSchema';
 
 export { ALLOWED_PLACEMENTS } from './globalBlockContent';
 export type { GlobalBlockPlacement } from './globalBlockContent';
@@ -157,16 +162,37 @@ function validateBody(raw: unknown): ValidatedGlobalBlockBody[] {
        * get: a future relaxation of the schema still cannot let a CSS
        * expression through this service and into the DOM.
        */
-      const colours: Array<[string, unknown]> = [
-        ['surface colour', b.surfaceColor],
-        ['second gradient colour', b.surfaceColor2],
-        ['accent colour', b.accentColor],
-        ...promoCtas(b).flatMap((c, i): Array<[string, unknown]> => [
-          [`button ${i + 1} background`, c.bg],
-          [`button ${i + 1} text colour`, c.fg],
-        ]),
-      ];
-      for (const [what, value] of colours) {
+      /**
+       * MON-01-PRO — EVERY media URL is re-checked here too.
+       *
+       * A media URL reaches `src` on an element that FETCHES, which is a
+       * stronger reason to re-check it than a destination an anchor merely
+       * points at. The schema has already refused anything that is not an
+       * internal path or an `https://` address; this is the same
+       * defence-in-depth pass, so a future relaxation of the schema still
+       * cannot put `javascript:` or a `data:` payload into the DOM.
+       */
+      for (const [what, value] of promoMediaUrls(b as never)) {
+        if (value !== undefined && value !== null && value !== '' && !isSafeMediaUrl(value)) {
+          throw new ServiceError(
+            'validation',
+            `The promotional banner's ${what} must be an internal /path or an https:// address.`,
+          );
+        }
+      }
+
+      /**
+       * §8 — an entire-banner configuration with no destination is REFUSED.
+       *
+       * "If no valid destination exists, prevent enabling or publishing an
+       * invalid clickable configuration." Refusing here rather than quietly
+       * ignoring the flag is the difference between an operator being told
+       * their banner is not clickable and an operator believing it is.
+       */
+      const clickProblem = describeInvalidPromoClick(b as never);
+      if (clickProblem) throw new ServiceError('validation', clickProblem);
+
+      for (const [what, value] of promoColorFields(b as never)) {
         if (value !== undefined && value !== null && value !== '' && !isHexColor(value)) {
           throw new ServiceError(
             'validation',
@@ -771,6 +797,53 @@ export async function getActiveBlocksForPlacement(
  */
 export interface PublicPromoBanner extends PublicGlobalBlockData {
   paths: string[] | null;
+  /**
+   * MON-01-PRO §14 — responsive sources for the banner's media, resolved from
+   * the derivatives the upload pipeline already recorded.
+   *
+   * Resolved HERE rather than in the renderer because `resolveResponsiveImages`
+   * is `server-only` and the banner renders in the admin's client preview too.
+   * Absent whenever the media is a video, a hand-typed URL, or an asset with no
+   * stored derivatives — in which case the original is served, exactly as
+   * before this field existed.
+   */
+  responsive?: PromoResponsiveSources;
+}
+
+/**
+ * Attach responsive sources to one published promotional block, if it has an
+ * image to attach them to.
+ *
+ * A SINGLE BATCHED LOOKUP for a list of blocks: the desktop source and the
+ * phone's own source of every banner go into one `resolveResponsiveImages`
+ * call, which is one query for the whole page rather than one per banner. A
+ * banner with no media, a video banner and a hand-typed URL all contribute
+ * nothing to the batch and get nothing back.
+ */
+async function withResponsiveMedia<T extends PublicGlobalBlockData>(
+  blocks: T[],
+): Promise<Array<T & { responsive?: PromoResponsiveSources }>> {
+  const urls: string[] = [];
+  const perBlock = blocks.map((b) => {
+    const promo = findPromoBanner(b.body);
+    const media = promo ? resolvePromoMedia(promo) : null;
+    if (!media || media.kind !== 'image') return null;
+    const mobile = media.mobile.mode === 'own' && media.mobile.kind === 'image' ? media.mobile.url : null;
+    urls.push(media.url);
+    if (mobile) urls.push(mobile);
+    return { url: media.url, mobile };
+  });
+  if (urls.length === 0) return blocks;
+
+  const resolved = await resolveResponsiveImages(urls);
+  return blocks.map((b, i) => {
+    const hit = perBlock[i];
+    if (!hit) return b;
+    const srcSet = resolved.get(hit.url)?.srcSet;
+    const mobileSrcSet = hit.mobile ? resolved.get(hit.mobile)?.srcSet : undefined;
+    if (!srcSet && !mobileSrcSet) return b;
+    return { ...b, responsive: { ...(srcSet ? { srcSet } : {}), ...(mobileSrcSet ? { mobileSrcSet } : {}) } };
+  });
 }
 
 /**
@@ -804,7 +877,49 @@ export async function getActivePromoBanners(): Promise<PublicPromoBanner[]> {
     if (!pub) continue;
     out.push({ ...pub, paths });
   }
-  return out;
+  return withResponsiveMedia(out);
+}
+
+/* ── MON-01-PRO: the mid-article slot ───────────────────────────── */
+
+/**
+ * The ONE block to draw inside this article's text, with the insertion point
+ * its rule asked for — or null.
+ *
+ * THE FIRST MATCH ONLY, which is the whole of "prevent unintended duplicate
+ * insertion". The candidates are ordered by priority then creation date exactly
+ * as every other placement read is, and only the first is returned: two
+ * overlapping `article-mid` rules — one for all articles, one naming this
+ * article — produce ONE card in the middle of the piece, not two. A page-region
+ * placement can legitimately stack several blocks; a position inside somebody's
+ * prose cannot.
+ *
+ * The caller still resolves the index, because only the caller has the article's
+ * blocks. This returns the operator's INSTRUCTION; `midInsertIndex` turns it
+ * into a position and may decide there is none.
+ */
+export interface PublicMidArticleBlock extends PublicGlobalBlockData {
+  insert: MidInsert;
+  responsive?: PromoResponsiveSources;
+}
+
+export async function getActiveMidArticleBlock(articleId: string): Promise<PublicMidArticleBlock | null> {
+  const now = new Date();
+  const rows = await prisma.globalBlock.findMany({
+    where: publicWhere(now),
+    orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
+  });
+
+  for (const r of rows) {
+    const view = publishedView(r);
+    const rule = view.rules.find((x) => x.placement === 'article-mid');
+    if (!rule || !ruleMatches(rule, articleId)) continue;
+    const pub = toPublic(r);
+    if (!pub) continue;
+    const [withMedia] = await withResponsiveMedia([pub]);
+    return { ...withMedia, insert: rule.insert ?? { at: 'middle' } };
+  }
+  return null;
 }
 
 /**
