@@ -42,6 +42,23 @@ export const ALLOWED_PLACEMENTS = [
   'subcategory-top', 'subcategory-bottom',
   'discipline-top', 'discipline-bottom',
   'info-page-end',
+  /**
+   * MON-01 — the PROMOTIONAL ANNOUNCEMENT slot, immediately below the public
+   * masthead and navigation and before the main content of the page.
+   *
+   * It is a placement rather than a separate advertising module because
+   * everything that makes a promotion safe to run — draft/published isolation,
+   * the schedule window, enable/disable, archiving, the publication record —
+   * already belongs to a Global Block, and §3 asks for the existing system to
+   * be extended rather than duplicated.
+   *
+   * ONE placement covers all three targeting modes §3 requires. `all` is
+   * sitewide; `specific` with `page-path` targets is selected-pages, and
+   * homepage-only is the single target `/`. A second homepage-specific
+   * placement key would have been a second way to say the same thing and the
+   * one reliable way to render the banner twice.
+   */
+  'site-promo',
 ] as const;
 export type GlobalBlockPlacement = (typeof ALLOWED_PLACEMENTS)[number];
 
@@ -58,6 +75,22 @@ export type GlobalBlockPlacement = (typeof ALLOWED_PLACEMENTS)[number];
 export const TARGET_ENTITY_TYPES = [
   'category', 'subcategory', 'discipline', 'article',
   'rodeo-hub', 'rodeo-event', 'rodeo-edition', 'info-page', 'section',
+  /**
+   * MON-01 — a PUBLIC PATH, for a placement that is rendered by the shared
+   * public layout rather than by one page's own route.
+   *
+   * It is the one target type whose `entityId` is not a managed row id, and
+   * that is a consequence of where the promotional slot lives: the layout above
+   * every public page has no single entity to be the id of. A path is the only
+   * identifier such a slot can match on.
+   *
+   * It is still not free text in the admin — the editor picks from
+   * `listLinkTargets()`, the same catalogue of real routes the navigation
+   * editor uses, so a path that 404s cannot be assigned. And it is normalised
+   * on both sides by `normalizePagePath`, so `/venues`, `/venues/` and
+   * `/Venues/` are one target rather than three near-misses.
+   */
+  'page-path',
 ] as const;
 export type TargetEntityType = (typeof TARGET_ENTITY_TYPES)[number];
 
@@ -85,7 +118,27 @@ export const PLACEMENT_TARGETS: Partial<Record<GlobalBlockPlacement, readonly Ta
   'event-detail': ['rodeo-event'],
   'edition-detail': ['rodeo-edition'],
   'info-page-end': ['info-page'],
+  'site-promo': ['page-path'],
 };
+
+/**
+ * MON-01 — an editor-facing label for a placement whose key does not explain
+ * itself.
+ *
+ * Only placements that need one have an entry; everything else falls back to
+ * its key, which is what the admin already displayed. The map exists because
+ * `site-promo` is the first placement whose position ("below the navigation, on
+ * every public page") is not derivable from a `<family>-<position>` key, and an
+ * operator choosing it from a list of twenty needs to know that before they
+ * publish a sitewide band.
+ */
+export const PLACEMENT_LABELS: Partial<Record<GlobalBlockPlacement, string>> = {
+  'site-promo': 'site-promo — promotional banner below the navigation',
+};
+
+export function placementLabel(placement: string): string {
+  return PLACEMENT_LABELS[placement as GlobalBlockPlacement] ?? placement;
+}
 
 /** Whether a placement supports naming individual pages at all. */
 export function placementAcceptsTargets(placement: string): boolean {
@@ -158,6 +211,41 @@ export function ruleMatches(rule: PlacementRule, entityId: string | null | undef
   if (rule.mode === 'all') return true;
   if (!entityId) return false;
   return rule.targets.some((t) => t.entityId === entityId);
+}
+
+/**
+ * MON-01 — one canonical spelling of a public path, for `page-path` targets.
+ *
+ * `next.config.mjs` sets `trailingSlash: true`, so the site serves `/venues/`
+ * while `config/routes.ts` and hand-typed values disagree about the final
+ * slash. Comparing raw strings would make "selected pages" silently match
+ * nothing for half the routes an editor can pick — the exact class of control
+ * that saves successfully and does nothing.
+ *
+ * Lower-cased, query and fragment dropped, exactly one leading and one
+ * trailing slash. The root stays `/`.
+ */
+export function normalizePagePath(raw: string | null | undefined): string {
+  const cut = (raw ?? '').trim().split('?')[0].split('#')[0];
+  if (!cut) return '/';
+  const lowered = cut.toLowerCase();
+  const withLead = lowered.startsWith('/') ? lowered : `/${lowered}`;
+  const collapsed = withLead.replace(/\/{2,}/g, '/');
+  if (collapsed === '/') return '/';
+  return collapsed.endsWith('/') ? collapsed : `${collapsed}/`;
+}
+
+/**
+ * The normalised paths a `site-promo` rule names, or `null` for "every page".
+ *
+ * `null` and `[]` mean opposite things and the distinction is load-bearing:
+ * `null` is a sitewide rule, an empty array is a `specific` rule whose target
+ * list an editor started and did not finish, which matches NOTHING. That is
+ * the same reading `ruleMatches` already gives an unfinished assignment.
+ */
+export function promoPathsOf(rule: PlacementRule): string[] | null {
+  if (rule.mode === 'all') return null;
+  return rule.targets.map((t) => normalizePagePath(t.entityId));
 }
 
 /* ── Public-facing configuration (HOME-03.01) ───────────────────── */

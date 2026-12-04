@@ -12,6 +12,8 @@ import type { FooterConfig } from '../lib/cms/siteConfigService';
 import type { Branding } from '../lib/cms/brandingShared';
 import { AnnouncementBanner, type PublicAnnouncement } from './public/AnnouncementBanner';
 import { GlobalBlockRenderer, type PublicGlobalBlock } from './public/GlobalBlockRenderer';
+import { PromoBannerSlot } from './public/PromoBannerSlot';
+import type { PublicPromoBanner } from '../lib/cms/globalBlockService';
 
 /**
  * SPEED-02 (PERF-05) — the search modal is loaded ON FIRST OPEN, not with the
@@ -49,6 +51,12 @@ export interface PublicChromeProps {
   branding?: Branding | null;
   /** Global blocks placed "above the footer (all pages)". */
   footerTopBlocks?: PublicGlobalBlock[];
+  /**
+   * MON-01 — published promotional banners placed at `site-promo`, already
+   * filtered to those that are live right now. Which one (if any) this page
+   * shows is decided by `PromoBannerSlot` from the pathname.
+   */
+  promoBanners?: PublicPromoBanner[];
 }
 
 export const PublicChrome: React.FC<PublicChromeProps> = ({
@@ -60,6 +68,7 @@ export const PublicChrome: React.FC<PublicChromeProps> = ({
   announcements = [],
   branding,
   footerTopBlocks = [],
+  promoBanners = [],
 }) => {
   const [searchOpen, setSearchOpen] = useState(false);
   /**
@@ -91,6 +100,20 @@ export const PublicChrome: React.FC<PublicChromeProps> = ({
     <div className="min-h-screen flex flex-col bg-[#F7F3EA]">
       <SiteHeader onOpenSearch={openSearch} navItems={nav?.header} branding={branding} />
       {announcements.length > 0 && <AnnouncementBanner announcements={announcements} />}
+      {/*
+        MON-01 — the promotional slot: below the masthead, below the
+        announcement strip, and ABOVE `<main>`.
+
+        Above `main` rather than inside it because the banner is complementary
+        site furniture rather than this page's content — the same reason it
+        renders as an `aside`. On the homepage that places it above the "Lead
+        Editorial Feature" kicker, which is what §3 requires, and it does so
+        without the homepage having to know the banner exists.
+
+        It is NOT inside the navigation and it is NOT sticky: `SiteHeader` is
+        untouched and nothing here is positioned.
+      */}
+      <PromoBannerSlot banners={promoBanners} />
       <main className="flex-1">{children}</main>
       {footerTopBlocks.length > 0 && <GlobalBlockRenderer blocks={footerTopBlocks} />}
       <SiteFooter sections={nav?.footerSections} academy={nav?.footerAcademy} config={footer} branding={branding} />

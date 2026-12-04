@@ -3,6 +3,8 @@ import {
   SECTION_BACKGROUNDS, SECTION_SPACINGS, SECTION_WIDTHS, CARD_GAPS,
   type SectionShellInput, type CardGap,
 } from '@/lib/cms/sectionAppearance';
+import { readHeroInfoItems, readHeroActions, type HeroInfoItem } from '@/lib/cms/heroPanel';
+import type { Cta } from '@/lib/content/ctaSchema';
 
 export interface BlockProps {
   slot: SectionSlot;
@@ -61,4 +63,36 @@ export function slotCardGap(slot: SectionSlot): CardGap | undefined {
   if (typeof raw !== 'string') return undefined;
   const v = raw.trim() as CardGap;
   return CARD_GAPS.includes(v) ? v : undefined;
+}
+
+/* ── MON-02: the Editorial Hero's information & action panel ─────── */
+
+/**
+ * Read one of a closed set of string options from a slot property.
+ *
+ * `undefined` when unset or unrecognised, never a default: the same discipline
+ * `slotAppearance` applies, and for the same reason — only the component knows
+ * which of its existing behaviours "not configured" must keep rendering.
+ */
+export function slotEnum<T extends string>(slot: SectionSlot, key: string, allowed: readonly T[]): T | undefined {
+  const raw = slot.props[key];
+  if (typeof raw !== 'string') return undefined;
+  const v = raw.trim() as T;
+  return allowed.includes(v) ? v : undefined;
+}
+
+/**
+ * The hero's information items, validated element by element.
+ *
+ * Delegates to `readHeroInfoItems` rather than parsing here, so the Page
+ * Builder's control, the save-time validator and this render path all agree
+ * about what an item is.
+ */
+export function slotHeroInfoItems(slot: SectionSlot): HeroInfoItem[] {
+  return readHeroInfoItems(slot.props.infoItems);
+}
+
+/** The hero's custom buttons — enabled ones with a safe destination only. */
+export function slotHeroActions(slot: SectionSlot): Cta[] {
+  return readHeroActions(slot.props.heroActions);
 }

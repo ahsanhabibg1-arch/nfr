@@ -3,7 +3,11 @@
 import React from 'react';
 import { useRouter } from 'next/navigation';
 import type { BlockProps } from './blockProps';
-import { slotStr, slotBool, slotAppearance, slotCardGap } from './blockProps';
+import { slotStr, slotBool, slotAppearance, slotCardGap, slotEnum, slotHeroInfoItems, slotHeroActions } from './blockProps';
+import {
+  HERO_CONTENT_ALIGNS, HERO_PANEL_LAYOUTS, HERO_PANEL_SURFACES,
+  HERO_PANEL_ACCENTS, HERO_PANEL_ACCENT_COLORS, HERO_INFO_ICONS, HERO_PANEL_SPACINGS, HERO_CTA_ALIGNS,
+} from '@/lib/cms/heroPanel';
 import { numProp } from '@/lib/cms/slotProps';
 import { SECTION_LAYOUTS, type SectionLayout } from '@/lib/cms/sectionRegistry';
 import { copyFromProps } from '@/components/sections/sectionCopy';
@@ -80,6 +84,34 @@ function EditorialHeroBlock({ slot, data }: BlockProps) {
       heroImageAlt={slotStr(slot, 'heroImageAlt')}
       kicker={copy.kicker}
       ctaText={copy.ctaText}
+      /*
+        MON-02 — the information & action panel.
+
+        Every reader resolves an ABSENT property to the hero's pre-MON-02
+        behaviour: the panel off, the button and the author row shown, and
+        `undefined` for each presentation vocabulary so the component keeps its
+        own default. A layout stored before MON-02 therefore produces identical
+        markup, which is the §7 and §11 requirement rather than a hope.
+
+        `slotBool`'s fallback is REQUIRED by its signature precisely so that
+        this cannot be forgotten — see the comment on it in `blockProps.ts`.
+      */
+      infoPanelEnabled={slotBool(slot, 'infoPanelEnabled', false)}
+      infoItems={slotHeroInfoItems(slot)}
+      infoRowLabel={slotStr(slot, 'infoRowLabel')}
+      infoRowValue={slotStr(slot, 'infoRowValue')}
+      infoRowEnabled={slotBool(slot, 'infoRowEnabled', true)}
+      infoRowIcon={slotEnum(slot, 'infoRowIcon', HERO_INFO_ICONS)}
+      heroActions={slotHeroActions(slot)}
+      showReadMore={slotBool(slot, 'showReadMore', true)}
+      showAuthor={slotBool(slot, 'showAuthor', true)}
+      contentAlign={slotEnum(slot, 'contentAlign', HERO_CONTENT_ALIGNS)}
+      infoPanelLayout={slotEnum(slot, 'infoPanelLayout', HERO_PANEL_LAYOUTS)}
+      infoPanelSurface={slotEnum(slot, 'infoPanelSurface', HERO_PANEL_SURFACES)}
+      infoPanelAccent={slotEnum(slot, 'infoPanelAccent', HERO_PANEL_ACCENTS)}
+      infoPanelAccentColor={slotEnum(slot, 'infoPanelAccentColor', HERO_PANEL_ACCENT_COLORS)}
+      infoPanelSpacing={slotEnum(slot, 'infoPanelSpacing', HERO_PANEL_SPACINGS)}
+      ctaAlign={slotEnum(slot, 'ctaAlign', HERO_CTA_ALIGNS)}
     />
   );
 }

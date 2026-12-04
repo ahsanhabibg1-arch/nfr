@@ -217,7 +217,7 @@ export async function analyzeLayoutSelections(
         articleTitle: st?.title,
         message:
           entry.sectionType === 'editorial-hero'
-            ? `"${st?.title ?? id}" is pinned but this block uses only its FIRST pin as the lead story, so it will not appear. Remove it, or make it first.`
+            ? `"${st?.title ?? id}" is pinned but this hero shows ${capacity} ${capacity === 1 ? 'article' : 'articles'} (the lead plus its secondary cards), so it will not appear. Raise "Secondary stories", or remove the pin.`
             : `"${st?.title ?? id}" is pinned but this block shows only ${capacity} ${capacity === 1 ? 'article' : 'articles'}, so it will not appear. Raise the article count, or remove the pin.`,
       });
     }

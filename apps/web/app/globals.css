@@ -935,3 +935,59 @@ body {
 
 /* The drop cap is set in charcoal for the same reason. */
 [data-nfr-theme='dark'] .drop-cap::first-letter { color: var(--color-content); }
+
+/* ── MON-04 — promotional button motion ─────────────────────────────────────
+   CSS only. No animation library and no JavaScript, so §11's "no additional
+   external font, JavaScript or animation dependency" still holds, and these
+   cost nothing on a page that does not use them.
+
+   Chosen from a closed vocabulary in `promoBannerSchema` and applied by
+   `CtaButton`, so an editor selects a named effect and never writes CSS.
+
+   EVERY looping effect is off under `prefers-reduced-motion`. A promotional
+   band sits above the page content on every view, and a button that pulses
+   forever is exactly what that setting exists to stop; the hover-only effects
+   degrade to the colour change the button already had. */
+
+.nfr-cta-pulse { animation: nfr-cta-pulse 2.4s ease-in-out infinite; }
+@keyframes nfr-cta-pulse {
+  0%, 100% { transform: scale(1); }
+  50%      { transform: scale(1.035); }
+}
+
+.nfr-cta-glow { animation: nfr-cta-glow 2.6s ease-in-out infinite; }
+@keyframes nfr-cta-glow {
+  0%, 100% { box-shadow: 0 0 0 0 rgb(212 167 87 / 0.55); }
+  50%      { box-shadow: 0 0 18px 3px rgb(212 167 87 / 0.35); }
+}
+
+/* `lift` is hover-only, so it needs no reduced-motion exception beyond the
+   transform itself being dropped below. */
+.nfr-cta-lift { transition: transform 180ms ease, box-shadow 180ms ease, background-color 150ms ease; }
+.nfr-cta-lift:hover { transform: translateY(-2px); box-shadow: 0 6px 16px rgb(0 0 0 / 0.28); }
+
+/* A sheen that crosses the button. `overflow:hidden` keeps it inside the
+   rounded corners, and the pseudo-element is `pointer-events:none` so it can
+   never intercept the click the button exists for. */
+.nfr-cta-shine { position: relative; overflow: hidden; }
+.nfr-cta-shine::after {
+  content: '';
+  position: absolute;
+  inset: 0 auto 0 -60%;
+  width: 45%;
+  pointer-events: none;
+  background: linear-gradient(100deg, transparent, rgb(255 255 255 / 0.38), transparent);
+  animation: nfr-cta-shine 3.2s ease-in-out infinite;
+}
+@keyframes nfr-cta-shine {
+  0%        { left: -60%; }
+  55%, 100% { left: 125%; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .nfr-cta-pulse,
+  .nfr-cta-glow { animation: none; }
+  .nfr-cta-shine::after { animation: none; opacity: 0; }
+  .nfr-cta-lift { transition: background-color 150ms ease; }
+  .nfr-cta-lift:hover { transform: none; box-shadow: none; }
+}

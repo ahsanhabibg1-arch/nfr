@@ -65,13 +65,23 @@ export interface PinnableSlot {
  * section, so reserving a pin the slot will not render would starve a sibling
  * for nothing.
  *
- * The editorial hero is the special case: it uses only `featuredIds[0]` as its
- * lead story — the registry's own help text says so, and the resolver reads
- * `[0]`. Its remaining pins have never had any effect, which is how the live
- * homepage came to carry three of them while showing none.
+ * The editorial hero counts its LEAD plus its secondary cards.
+ *
+ * It used to return 1, because the resolver read `featuredIds[0]` as the lead
+ * and discarded the rest — so an administrator could pin three articles, watch
+ * two of them silently become "ignored beyond count", and have no way at all to
+ * choose which stories appeared in the secondary row. That was the defect; the
+ * hero now honours `featuredIds[1..]` as its secondary picks, so capacity is
+ * the lead plus however many secondary cards the slot is configured to show.
+ *
+ * `secondaryCount` is read with the SAME bounds the resolver and the registry
+ * use (0–4, default 2), so the number of pins that may be reserved can never
+ * exceed the number of cards that can be drawn.
  */
 export function reservableCount(slot: PinnableSlot): number {
-  if (slot.sectionType === 'editorial-hero') return 1;
+  if (slot.sectionType === 'editorial-hero') {
+    return 1 + numProp(slot.props, 'secondaryCount', 2, 0, 4);
+  }
   return numProp(slot.props, 'articleCount', DEFAULT_COUNTS[slot.sectionType] ?? 4, 0, 12);
 }
 

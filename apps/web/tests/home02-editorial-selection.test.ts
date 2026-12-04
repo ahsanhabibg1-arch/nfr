@@ -178,6 +178,77 @@ suite('HOME-02 — editorial reservation and content-source filtering', () => {
 
   /* ── A1. A valid manual pick survives an earlier automatic feed ───── */
 
+  /**
+   * THE EDITORIAL HERO'S SECONDARY CARDS ARE CHOOSABLE.
+   *
+   * Before this, `featuredIds[0]` became the lead and every later pin was
+   * discarded, so the secondary row was whatever the automatic query returned
+   * and no Page Builder setting could change it. These pin the corrected rule:
+   * pins after the first ARE the secondary cards, in order, and only the slots
+   * left over fill automatically.
+   */
+  it('uses pins after the first as the hero SECONDARY cards, in order', async () => {
+    const out = await home!.resolveHomepageSlots([
+      slot('hero', 'editorial-hero', 0, {
+        featuredIds: `${c.streamingIds[0]},${c.travelId},${c.oldestId}`,
+        secondaryCount: 2,
+      }),
+    ]);
+    const hero = out.find((r) => r.slot.id === 'hero')!.data;
+    expect(hero.lead?.id).toBe(c.streamingIds[0]);
+    expect((hero.secondary ?? []).map((a) => a.id)).toEqual([c.travelId, c.oldestId]);
+  });
+
+  it('fills only the secondary slots the administrator did not choose', async () => {
+    const out = await home!.resolveHomepageSlots([
+      slot('hero', 'editorial-hero', 0, {
+        featuredIds: `${c.streamingIds[0]},${c.travelId}`,
+        secondaryCount: 2,
+      }),
+    ]);
+    const hero = out.find((r) => r.slot.id === 'hero')!.data;
+    const ids = (hero.secondary ?? []).map((a) => a.id);
+    expect(ids).toHaveLength(2);
+    expect(ids[0]).toBe(c.travelId);          // the chosen one keeps its place
+    expect(ids[1]).not.toBe(c.travelId);      // the rest is automatic
+    expect(ids).not.toContain(hero.lead?.id); // and never repeats the lead
+  });
+
+  it('honours secondaryCount as the cap on chosen cards', async () => {
+    const out = await home!.resolveHomepageSlots([
+      slot('hero', 'editorial-hero', 0, {
+        featuredIds: `${c.streamingIds[0]},${c.travelId},${c.oldestId}`,
+        secondaryCount: 1,
+      }),
+    ]);
+    const hero = out.find((r) => r.slot.id === 'hero')!.data;
+    expect((hero.secondary ?? []).map((a) => a.id)).toEqual([c.travelId]);
+  });
+
+  it('draws no secondary cards at all when the count is zero', async () => {
+    const out = await home!.resolveHomepageSlots([
+      slot('hero', 'editorial-hero', 0, {
+        featuredIds: `${c.streamingIds[0]},${c.travelId}`,
+        secondaryCount: 0,
+      }),
+    ]);
+    expect(out.find((r) => r.slot.id === 'hero')!.data.secondary ?? []).toEqual([]);
+  });
+
+  it('never prints the lead again among the secondary cards', async () => {
+    // The same article pinned as lead AND as a secondary pick.
+    const out = await home!.resolveHomepageSlots([
+      slot('hero', 'editorial-hero', 0, {
+        featuredIds: `${c.streamingIds[0]},${c.streamingIds[0]},${c.travelId}`,
+        secondaryCount: 2,
+      }),
+    ]);
+    const hero = out.find((r) => r.slot.id === 'hero')!.data;
+    const ids = (hero.secondary ?? []).map((a) => a.id);
+    expect(ids).not.toContain(hero.lead?.id);
+    expect(new Set(ids).size).toBe(ids.length);
+  });
+
   it('reserves a pinned article against an EARLIER generic feed (A1, A2)', async () => {
     /**
      * This is the defect, minimally. `latest-coverage` sits ABOVE the category
@@ -341,13 +412,27 @@ suite('HOME-02 — editorial reservation and content-source filtering', () => {
     expect(idsOf(out, 'lc')).toContain(c.streamingIds[1]);
   });
 
-  it('the editorial hero uses only its FIRST pin, and says so rather than reserving the rest', async () => {
-    const report = await diag!.analyzeLayoutSelections('homepage', [
+  /**
+   * CHANGED BEHAVIOUR — the hero now honours its pins beyond the first as the
+   * SECONDARY cards, so a second pin inside the card count is no longer
+   * "beyond count". It only overflows once there are more pins than the hero
+   * can draw (lead + `secondaryCount`).
+   */
+  it('the editorial hero reserves its lead AND its secondary picks', async () => {
+    const within = await diag!.analyzeLayoutSelections('homepage', [
       slot('hero', 'editorial-hero', 0, { featuredIds: `${c.streamingIds[0]},${c.streamingIds[1]}`, secondaryCount: 2 }),
+    ]);
+    expect(within.issues.filter((i) => i.kind === 'beyond-count')).toEqual([]);
+  });
+
+  it('reports a hero pin that exceeds the lead plus its secondary cards', async () => {
+    const report = await diag!.analyzeLayoutSelections('homepage', [
+      // One lead + zero secondary cards = capacity 1, so the second pin cannot draw.
+      slot('hero', 'editorial-hero', 0, { featuredIds: `${c.streamingIds[0]},${c.streamingIds[1]}`, secondaryCount: 0 }),
     ]);
     const beyond = report.issues.filter((i) => i.kind === 'beyond-count');
     expect(beyond.map((i) => i.articleId)).toEqual([c.streamingIds[1]]);
-    expect(beyond[0].message).toContain('FIRST pin');
+    expect(beyond[0].message).toContain('Secondary stories');
   });
 
   /* ── B4 / B5. Content-source filtering ───────────────────────────── */
@@ -564,14 +649,26 @@ suite('HOME-02 — editorial reservation and content-source filtering', () => {
       slots!.orderPinSlots(sections),
       (id) => [...c.streamingIds, c.oldestId, c.travelId, c.otherId].includes(id),
     );
-    // The hero keeps only its first pin, so the second is free for the section
-    // below — which is why that section's pin is honoured.
-    expect(plan.perSlot.get('hero')).toEqual([c.streamingIds[0]]);
-    expect(plan.perSlot.get('pw')).toEqual([c.streamingIds[1]]);
-    expect(plan.conflicts).toEqual([]);
+    /**
+     * CHANGED BEHAVIOUR — the hero now keeps BOTH pins, because the second is
+     * its secondary card rather than a discarded extra. The section below had
+     * pinned the same article, so that is a real conflict: it is RECORDED and
+     * `pw` falls back to automatic fill, which is the documented first-
+     * reservation-wins rule. Previously the hero released the article silently,
+     * which is exactly why an administrator could not choose a secondary story.
+     */
+    expect(plan.perSlot.get('hero')).toEqual([c.streamingIds[0], c.streamingIds[1]]);
+    expect(plan.perSlot.get('pw')).toEqual([]);
+    expect(plan.conflicts).toEqual([
+      { articleId: c.streamingIds[1], keptBy: 'hero', requestedBy: 'pw' },
+    ]);
 
     const out = await home!.resolveHomepageSlots(sections);
     expect(out.find((r) => r.slot.id === 'hero')!.data.lead?.id).toBe(c.streamingIds[0]);
-    expect(idsOf(out, 'pw')[0]).toBe(c.streamingIds[1]);
+    // The hero draws it as a secondary CARD (its own shape, not `articles`),
+    // and `pw` does not repeat it.
+    const heroSecondary = out.find((r) => r.slot.id === 'hero')!.data.secondary ?? [];
+    expect(heroSecondary.map((a) => a.id)).toContain(c.streamingIds[1]);
+    expect(idsOf(out, 'pw')).not.toContain(c.streamingIds[1]);
   });
 });

@@ -513,24 +513,26 @@ export interface AuthorRow {
   role: string;
   bio: string | null;
   credentials: string | null;
+  /** The beat line under Credentials on the public byline card. */
+  editorialBeat: string | null;
   articleCount: number;
 }
 export async function listAuthors(): Promise<AuthorRow[]> {
   const rows = await prisma.author.findMany({ orderBy: { name: 'asc' }, include: { _count: { select: { articles: true } } } });
   return rows.map((a) => ({
     id: a.id, slug: a.slug, name: a.name, role: a.role,
-    bio: a.bio, credentials: a.credentials,
+    bio: a.bio, credentials: a.credentials, editorialBeat: a.editorialBeat,
     articleCount: a._count.articles,
   }));
 }
-const AuthorInput = z.object({ name: z.string().min(1).max(120), role: z.string().min(1).max(120), bio: z.string().max(1000).optional(), credentials: z.string().max(300).optional() });
+const AuthorInput = z.object({ name: z.string().min(1).max(120), role: z.string().min(1).max(120), bio: z.string().max(1000).optional(), credentials: z.string().max(300).optional(), editorialBeat: z.string().max(200).optional() });
 export type AuthorInput = z.input<typeof AuthorInput>;
 export async function createAuthor(actor: Actor, raw: AuthorInput): Promise<{ id: string }> {
   requireAuthor(actor);
   const v = AuthorInput.parse(raw);
   const id = `author-${slugify(v.name)}`;
   if (await prisma.author.findUnique({ where: { id } })) throw new ServiceError('conflict', 'An author byline with that name already exists.');
-  await prisma.author.create({ data: { id, slug: slugify(v.name), name: v.name, role: v.role, bio: v.bio ?? null, credentials: v.credentials ?? null } });
+  await prisma.author.create({ data: { id, slug: slugify(v.name), name: v.name, role: v.role, bio: v.bio ?? null, credentials: v.credentials ?? null, editorialBeat: v.editorialBeat ?? null } });
   await audit(actor.id, 'author.create', 'author', id, v.name);
   return { id };
 }
@@ -549,6 +551,7 @@ export async function updateAuthor(actor: Actor, id: string, raw: AuthorInput): 
       role: v.role,
       ...(v.bio === undefined ? {} : { bio: v.bio.trim() || null }),
       ...(v.credentials === undefined ? {} : { credentials: v.credentials.trim() || null }),
+      ...(v.editorialBeat === undefined ? {} : { editorialBeat: v.editorialBeat.trim() || null }),
     },
   });
   await audit(actor.id, 'author.update', 'author', id, v.name);

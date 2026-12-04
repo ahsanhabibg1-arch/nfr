@@ -8,6 +8,11 @@ import { ServiceError } from './articleService';
 import { log, report } from '../logger';
 import { analyzeLayoutSelections, describeBlockingSelections } from './selectionDiagnostics';
 import { z } from 'zod';
+import {
+  heroInfoItemsSchema, heroActionsSchema, isBlankHeroAction,
+  MAX_HERO_INFO_ITEMS, MAX_HERO_ACTIONS,
+} from './heroPanel';
+import { isSafeCtaHref } from '../content/ctaSchema';
 import { type SectionSlot, type PropDef, getPageFamily, buildDefaultSlots, getSectionsForFamily, KNOWN_PAGE_KEYS, ensureSlotIds, getAvailableBlockTypes, getKnownSectionTypes, resolveMaxInstances } from './sectionRegistry';
 
 const need = (a: Actor) => {
@@ -151,6 +156,101 @@ function validateOneProp(def: PropDef, key: string, val: unknown, sectionType: s
       if ((ids as unknown[]).length > 50) fail('may not reference more than 50 items.');
       for (const id of ids as unknown[]) {
         if (typeof id !== 'string' || id.length > 200) fail('contains an invalid id.');
+      }
+      return;
+    }
+    /**
+     * MON-02 — the two array-valued property types.
+     *
+     * STRICT HERE, FORGIVING AT RENDER. These cases refuse the WHOLE property
+     * when any element is malformed, so the operator is told at save time with
+     * a message naming the field. The readers in `lib/cms/heroPanel.ts` are
+     * deliberately laxer: they drop an unusable element rather than blank the
+     * homepage's hero, because a stored layout is read on every page view and
+     * refusing it there would turn a data problem into an outage.
+     *
+     * Each case validates against the SAME zod schema the editor's control and
+     * the public renderer use. A second, hand-written check here is how a form
+     * comes to accept something the renderer cannot draw.
+     */
+    case 'infoItems': {
+      const items = Array.isArray(val) ? val : fail('must be a list of information items.');
+      if ((items as unknown[]).length > MAX_HERO_INFO_ITEMS) {
+        fail(`may not hold more than ${MAX_HERO_INFO_ITEMS} items.`);
+      }
+      const parsed = heroInfoItemsSchema.safeParse(items);
+      if (!parsed.success) {
+        const first = parsed.error.issues[0];
+        fail(`item ${first?.path?.join('.') || '1'} is invalid: ${first?.message ?? 'unrecognised shape'}.`);
+      }
+      for (const item of parsed.success ? parsed.data : []) {
+        if (UNSAFE_MARKUP.test(item.label) || UNSAFE_MARKUP.test(item.value)
+          || UNSAFE_SCHEME.test(item.label) || UNSAFE_SCHEME.test(item.value)) {
+          fail('contains disallowed content.');
+        }
+      }
+      return;
+    }
+    case 'ctaList': {
+      const buttons = Array.isArray(val) ? val : fail('must be a list of buttons.');
+      const cap = def.max ?? MAX_HERO_ACTIONS;
+      if ((buttons as unknown[]).length > cap) fail(`may not hold more than ${cap} buttons.`);
+
+      /**
+       * MON-03A ISSUE 02 — an EMPTY SLOT is zero buttons, not an invalid one.
+       *
+       * "Add a button" creates a row with no label and no destination. Until
+       * the operator types something it expresses no intent, so refusing the
+       * save would make the Add control a trap: the layout could not be saved
+       * again until the row was removed, and before the companion fix in
+       * `readHeroActionDrafts` the row was not even visible to remove.
+       *
+       * Blank rows are therefore skipped here and dropped again by
+       * `readHeroActions` before render, so nothing empty can reach the page.
+       * A row with ONE half filled in is NOT blank — it is an unfinished
+       * button, and it still fails below, naming the missing field.
+       *
+       * This narrows what counts as an error; it does not weaken what is
+       * checked. Every surviving row goes through the same `heroActionsSchema`
+       * and the same `isSafeCtaHref` sweep as before.
+       */
+      const meaningful = (buttons as unknown[]).filter((b) => !isBlankHeroAction(b));
+      if (meaningful.length === 0) return;
+
+      /**
+       * FIELD-LEVEL messages, numbered as the panel numbers its rows.
+       *
+       * The raw zod text ("button 0.label is invalid: Too small: expected
+       * string to have >=1 characters") names a zero-based index the operator
+       * never sees and a constraint rather than an action. These say which
+       * button, which field, and what to do about it.
+       */
+      const parsed = heroActionsSchema.safeParse(meaningful);
+      if (!parsed.success) {
+        const first = parsed.error.issues[0];
+        const path = (first?.path ?? []) as (string | number)[];
+        const idx = typeof path[0] === 'number' ? path[0] + 1 : 1;
+        const field = path.length > 1 ? String(path[1]) : '';
+        const why =
+          field === 'label' ? 'needs a label.'
+          : field === 'href' ? 'needs a destination URL (https://… , an internal /path/, or a #fragment).'
+          : field === 'bg' ? 'has an invalid button colour — use a six-digit hex value such as #B3122B.'
+          : field === 'fg' ? 'has an invalid label colour — use a six-digit hex value such as #FFFFFF.'
+          : field ? `has an invalid "${field}": ${first?.message ?? 'unrecognised value'}.`
+          : `is invalid: ${first?.message ?? 'unrecognised shape'}.`;
+        fail(`button ${idx} ${why}`);
+      }
+      /*
+        Defence in depth, mirroring `globalBlockService.validateBody`:
+        `ctaSchema`'s own `href` refinement rejects first and names the field,
+        and this sweep means a future relaxation of that schema still cannot let
+        an executable destination through this service.
+      */
+      for (const b of parsed.success ? parsed.data : []) {
+        if (!isSafeCtaHref(b.href)) {
+          fail(`button "${b.label}" has an unsafe destination. Use an https:// address, an internal /path, or a #fragment.`);
+        }
+        if (UNSAFE_MARKUP.test(b.label)) fail('contains disallowed markup.');
       }
       return;
     }

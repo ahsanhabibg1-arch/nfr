@@ -1,6 +1,8 @@
 import React from 'react';
 import { staticResponsiveSource } from '@/lib/media/staticVariants';
 import { GlobalBlockBody } from '../editorial/GlobalBlockBody';
+import { PromoBanner } from './PromoBanner';
+import { findPromoBanner } from '@/lib/content/promoBannerSchema';
 import type { ValidatedGlobalBlockBody } from '@/lib/content/articleBlockSchema';
 
 /**
@@ -43,6 +45,25 @@ interface Props {
 
 /** One block, without the outer list — used for an in-article reference too. */
 export const GlobalBlockShell: React.FC<{ block: PublicGlobalBlock }> = ({ block }) => {
+  /**
+   * MON-01 — a PROMOTIONAL BANNER is drawn before the three shells, not inside
+   * one of them.
+   *
+   * A banner paints its own surface, its own accent border and its own size
+   * preset, and it lays its content out as a two-column conversion row. Putting
+   * that inside the MESSAGE strip's `bg-stone-50 border-y px-4 py-6` would give
+   * it two competing surfaces and two sets of padding. So the body decides the
+   * presentation here, and `type` — which cannot express a banner without a
+   * Postgres enum migration — is simply not consulted for one.
+   *
+   * NOTHING EXISTING CHANGES. No block stored before MON-01 can contain a
+   * `promoBanner` node, so every one of them falls straight through to the
+   * switch below and renders byte-identically. This is also what makes the
+   * admin preview correct for free: it already renders this component.
+   */
+  const promo = findPromoBanner(block.body);
+  if (promo) return <PromoBanner promo={promo} blockId={block.id} />;
+
   switch (block.type) {
     case 'MESSAGE':
       return (

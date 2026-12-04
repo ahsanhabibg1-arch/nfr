@@ -21,7 +21,7 @@ import { isSafeHref } from './articleInline';
 
 /* ── Vocabularies ───────────────────────────────────────────────── */
 
-export const CTA_STYLES = ['primary', 'secondary', 'outline'] as const;
+export const CTA_STYLES = ['primary', 'secondary', 'outline', 'outline-gold'] as const;
 export const CTA_SIZES = ['sm', 'md', 'lg'] as const;
 export const CTA_ALIGNMENTS = ['left', 'center', 'right'] as const;
 
@@ -36,7 +36,7 @@ export const CTA_ALIGNMENTS = ['left', 'center', 'right'] as const;
  * `none` is the default and is stored as an absent key, so a button without an
  * icon serialises exactly as it did before icons existed.
  */
-export const CTA_ICONS = ['play', 'ticket', 'external', 'calendar', 'info', 'arrow'] as const;
+export const CTA_ICONS = ['play', 'ticket', 'external', 'calendar', 'clock', 'pin', 'info', 'arrow'] as const;
 
 /**
  * Link relationship, mirroring `AffiliateRelAttribute` in the Prisma schema.
@@ -120,6 +120,44 @@ export const ctaSchema = z.object({
 }).strict();
 
 export type Cta = z.infer<typeof ctaSchema>;
+
+/* ── Operator-chosen colour ─────────────────────────────────────── */
+
+/**
+ * SIX HEX DIGITS, and nothing else. This is the security boundary for every
+ * colour an operator picks anywhere on the site.
+ *
+ * The value reaches the DOM as a CSS custom property, so the question is not
+ * "is this a nice colour" but "can this string close a declaration and open
+ * something else". `#RRGGBB` cannot: it admits no parentheses, no `url(`, no
+ * semicolon, no whitespace and no keyword. Named colours, `rgb()`, `hsl()`,
+ * gradients and `var()` are all refused for that reason, not for taste.
+ *
+ * It lives HERE, beside the button it colours, because both the promotional
+ * banner's buttons and the Editorial Hero's buttons need it. One regular
+ * expression means one place to be right.
+ */
+export const HEX_COLOR = /^#[0-9a-fA-F]{6}$/;
+
+export const hexColorSchema = z
+  .string()
+  .trim()
+  .regex(HEX_COLOR, 'Use a six-digit hex colour such as #D4A757');
+
+export function isHexColor(value: unknown): value is string {
+  return typeof value === 'string' && HEX_COLOR.test(value.trim());
+}
+
+/**
+ * The two optional colour overrides a button may carry.
+ *
+ * Declared as a fragment so `promoCtaSchema` and `heroActionSchema` extend the
+ * SAME pair rather than each declaring its own `bg`/`fg`.
+ */
+export const ctaColorFields = {
+  bg: hexColorSchema.optional(),
+  fg: hexColorSchema.optional(),
+} as const;
 
 /**
  * How many buttons one group may hold.

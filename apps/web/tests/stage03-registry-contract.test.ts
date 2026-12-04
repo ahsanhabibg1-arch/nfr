@@ -31,7 +31,7 @@ const {
 } = await import('../lib/cms/sectionRegistry');
 const {
   BLOCK_FIXTURES, EXEMPTIONS, RESOLVER_LEVEL_PROP_TYPES, SELECT_EXPECTATIONS,
-  BOOLEAN_EXPECTATIONS, sentinelFor,
+  BOOLEAN_EXPECTATIONS, ARRAY_EXPECTATIONS, sentinelFor,
 } = await import('./support/stage03BlockFixtures');
 
 import type { SectionSlot } from '../lib/cms/sectionRegistry';
@@ -64,12 +64,18 @@ function renderBlock(type: string, props: Record<string, unknown>, data: Record<
 /** What the contract expects of one declared property. */
 type Verdict =
   | { kind: 'exempt'; reason: string }
-  | { kind: 'sentinel'; value: string; expect: string }
+  /**
+   * MON-02 widened `value` from `string` to `unknown`: `infoItems` and
+   * `ctaList` are array-valued, so the value to write is an array of objects
+   * rather than a text sentinel. The assertion is unchanged — write the value,
+   * find the fragment.
+   */
+  | { kind: 'sentinel'; value: unknown; expect: string }
   /**
    * FIX-02 — a default-ON boolean, whose effect is markup disappearing.
    * See `BOOLEAN_EXPECTATIONS` for why the assertion has to be inverted.
    */
-  | { kind: 'toggle'; fragment: string };
+  | { kind: 'toggle'; fragment: string; defaultsOn: boolean };
 
 function classify(blockType: string, prop: PropDefLike): Verdict {
   const exemption = EXEMPTIONS[`${blockType}.${prop.key}`] ?? EXEMPTIONS[blockType];
@@ -81,6 +87,18 @@ function classify(blockType: string, prop: PropDefLike): Verdict {
     if (!s) return { kind: 'exempt', reason: 'VIA_RESOLVER' };
     return { kind: 'sentinel', ...s };
   }
+  /**
+   * MON-02 — the two array-valued types, registered in `ARRAY_EXPECTATIONS`.
+   *
+   * No exemption fallback, for the same reason the boolean branch gives: these
+   * govern markup, so an unregistered one is an unproven control and the
+   * contract should fail rather than quietly exempt it.
+   */
+  if (prop.type === 'infoItems' || prop.type === 'ctaList') {
+    const a = ARRAY_EXPECTATIONS[blockType]?.[prop.key];
+    if (!a) return { kind: 'sentinel', value: [], expect: '__NO_ARRAY_EXPECTATION_REGISTERED__' };
+    return { kind: 'sentinel', ...a };
+  }
   if (prop.type === 'boolean') {
     const b = BOOLEAN_EXPECTATIONS[blockType]?.[prop.key];
     /*
@@ -89,8 +107,8 @@ function classify(blockType: string, prop: PropDefLike): Verdict {
       unproven control, and the contract says so by failing rather than by
       quietly exempting it.
     */
-    if (!b) return { kind: 'toggle', fragment: '__NO_BOOLEAN_EXPECTATION_REGISTERED__' };
-    return { kind: 'toggle', ...b };
+    if (!b) return { kind: 'toggle', fragment: '__NO_BOOLEAN_EXPECTATION_REGISTERED__', defaultsOn: true };
+    return { kind: 'toggle', fragment: b.fragment, defaultsOn: b.defaultsOn ?? true };
   }
   return { kind: 'sentinel', ...sentinelFor(prop.type, prop.key) };
 }
@@ -199,18 +217,38 @@ describe('Stage 03 Task A — declared properties reach rendered output', () => 
     }
 
     if (verdict.kind === 'toggle') {
-      it(`${blockType}.${prop.key} — defaults on, and turning it off removes its markup`, () => {
+      const direction = verdict.defaultsOn
+        ? 'defaults on, and turning it off removes its markup'
+        : 'defaults off, and turning it on adds its markup';
+      it(`${blockType}.${prop.key} — ${direction}`, () => {
         const fixture = BLOCK_FIXTURES[blockType];
         expect(fixture, `no fixture for ${blockType}`).toBeDefined();
 
+        /*
+          MON-02 — the key under test is REMOVED from the base, so "unset"
+          genuinely means unset. A base fixture may legitimately set a boolean
+          that other properties depend on (the hero's information panel has to
+          be on for its own controls to render anything), and without this the
+          default-state half of the contract would be asserting against a base
+          that had already answered the question.
+        */
         const base = { ...(fixture.baseProps ?? {}) };
-        const unset = renderBlock(blockType, base, fixture.data);
-        expect(unset, `${blockType}.${prop.key} must default to on for layouts stored without it`)
-          .toContain(verdict.fragment);
+        delete base[prop.key];
 
-        const off = renderBlock(blockType, { ...base, [prop.key]: false }, fixture.data);
-        expect(off, `${blockType}.${prop.key} = false did not reach the renderer`)
-          .not.toContain(verdict.fragment);
+        const unset = renderBlock(blockType, base, fixture.data);
+        const set = renderBlock(blockType, { ...base, [prop.key]: !verdict.defaultsOn }, fixture.data);
+
+        if (verdict.defaultsOn) {
+          expect(unset, `${blockType}.${prop.key} must default to on for layouts stored without it`)
+            .toContain(verdict.fragment);
+          expect(set, `${blockType}.${prop.key} = false did not reach the renderer`)
+            .not.toContain(verdict.fragment);
+        } else {
+          expect(unset, `${blockType}.${prop.key} must default to off for layouts stored without it`)
+            .not.toContain(verdict.fragment);
+          expect(set, `${blockType}.${prop.key} = true did not reach the renderer`)
+            .toContain(verdict.fragment);
+        }
       });
       continue;
     }

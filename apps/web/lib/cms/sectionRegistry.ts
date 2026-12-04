@@ -21,7 +21,25 @@ export interface SectionSlot {
 
 /* ── Property definitions ───────────────────────────────────────── */
 
-export type PropType = 'text' | 'textarea' | 'richtext' | 'number' | 'boolean' | 'select' | 'multiselect' | 'color' | 'url' | 'image' | 'featured';
+/**
+ * MON-02 adds `infoItems` and `ctaList`.
+ *
+ * WHY TWO NEW TYPES RATHER THAN A JSON TEXTAREA. §10 asks for add, edit,
+ * remove and reorder on the information items and for two independently
+ * configurable buttons. A textarea holding JSON technically stores that and
+ * fails every part of the requirement that matters: an operator cannot reorder
+ * two facts by editing punctuation, and a mistyped brace becomes a validation
+ * error on a page they were not editing. So each is a declared type with a
+ * purpose-built control in `views/admin/PropField.tsx`, a server-side case in
+ * `validateOneProp`, and a reader in `components/blocks/blockProps.ts` — the
+ * three places every other property type already appears.
+ *
+ * They are the first ARRAY-valued property types. `SectionSlot.props` is
+ * already `Record<string, unknown>` and already stored as JSON, so no storage
+ * change is needed; `featured` and `multiselect` have always accepted an array
+ * on the API path.
+ */
+export type PropType = 'text' | 'textarea' | 'richtext' | 'number' | 'boolean' | 'select' | 'multiselect' | 'color' | 'url' | 'image' | 'featured' | 'infoItems' | 'ctaList';
 
 /**
  * HOME-02.05 / HOME-02.06 — where a `select` / `multiselect` gets its options.
@@ -488,14 +506,157 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     icon: 'Newspaper',
     required: true,
     maxInstances: 1,
-    defaultProps: { secondaryCount: 2, heroImageUrl: '', heroImageAlt: '', kicker: 'Lead Editorial Feature', ctaText: 'Read Full Article', featuredIds: '' },
+    /*
+      MON-02 — the information panel's keys are declared here with OFF /
+      EMPTY defaults, so a NEWLY added Editorial Hero is identical to the one on
+      the live homepage. A hero stored before MON-02 carries none of these keys
+      and every reader resolves an absent key to the same value, which is what
+      makes the panel invisible until an operator switches it on.
+    */
+    defaultProps: {
+      secondaryCount: 2, heroImageUrl: '', heroImageAlt: '', kicker: 'Lead Editorial Feature', ctaText: 'Read Full Article', featuredIds: '',
+      infoPanelEnabled: false, infoItems: [], infoRowEnabled: true, infoRowIcon: '', infoRowLabel: '', infoRowValue: '', heroActions: [],
+      showReadMore: true, showAuthor: true,
+      contentAlign: '', infoPanelLayout: '', infoPanelSurface: '', infoPanelAccent: '', infoPanelAccentColor: '', infoPanelSpacing: '', ctaAlign: '',
+    },
     editableProps: [
-      { key: 'featuredIds', label: 'Lead article', type: 'featured', tab: 'content', helpText: 'First pick is the lead story. Empty = the article marked "Lead hero", else the newest article.' },
+      { key: 'featuredIds', label: 'Lead & secondary articles', type: 'featured', tab: 'content', helpText: 'Each slot is labelled: the first pick is the lead story, the ones after it are Secondary 1, 2, 3… in order. Use the arrows to move an article between slots. A slot left empty fills automatically with the newest article, and the lead falls back to the article marked "Lead hero".' },
       { key: 'heroImageUrl', label: 'Override hero image', type: 'image', tab: 'content', helpText: 'Empty = use the lead article\'s own image.' },
       { key: 'heroImageAlt', label: 'Override image alt text', type: 'text', tab: 'seo', requires: ['heroImageUrl'] },
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'ctaText', label: 'Button text', type: 'text', tab: 'content' },
-      { key: 'secondaryCount', label: 'Secondary stories (0–4)', type: 'number', max: 4, tab: 'content' },
+      { key: 'secondaryCount', label: 'Secondary stories (0–4)', type: 'number', max: 4, tab: 'content', helpText: 'How many cards sit under the hero. Pick them above; any you leave unpicked fill with the newest articles.' },
+
+      /* ── MON-02: information panel ── */
+      {
+        key: 'infoPanelEnabled', label: 'Show the information panel', type: 'boolean', tab: 'content',
+        helpText: 'Off by default. When on, a compact panel of facts and buttons appears below the hero description.',
+      },
+      {
+        key: 'infoItems', label: 'Information items', type: 'infoItems', tab: 'content',
+        requires: ['infoPanelEnabled'],
+        helpText: 'Up to four short label/value pairs, shown two across on desktop. Reorder with the arrows.',
+      },
+      {
+        key: 'infoRowEnabled', label: 'Show the wide row', type: 'boolean', tab: 'content',
+        requires: ['infoPanelEnabled'],
+        helpText: 'The full-width line under the two cells — a venue, a broadcaster. Turn it off to hide it without losing the text.',
+      },
+      {
+        key: 'infoRowIcon', label: 'Wide row icon', type: 'select', tab: 'content',
+        options: [
+          { value: '', label: 'Map pin (default)' },
+          { value: 'pin', label: 'Map pin' },
+          { value: 'calendar', label: 'Calendar' },
+          { value: 'clock', label: 'Clock' },
+          { value: 'ticket', label: 'Ticket' },
+          { value: 'info', label: 'Info' },
+          { value: 'play', label: 'Play' },
+          { value: 'external', label: 'External link' },
+          { value: 'arrow', label: 'Arrow' },
+        ],
+        requires: ['infoRowEnabled'],
+      },
+      {
+        key: 'infoRowLabel', label: 'Wide row label (optional)', type: 'text', tab: 'content',
+        requires: ['infoRowValue'],
+        helpText: 'Optional. Shown above the full-width row value, in small caps.',
+      },
+      {
+        key: 'infoRowValue', label: 'Wide row — venue, broadcaster, one wide fact', type: 'text', tab: 'content',
+        requires: ['infoPanelEnabled'],
+        helpText: 'Optional single row spanning the whole panel, beneath the items — a venue, for example. Leave it empty to omit the row.',
+      },
+
+      /* ── MON-02: actions ── */
+      {
+        key: 'heroActions', label: 'Panel buttons (up to 2)', type: 'ctaList', tab: 'content', max: 2,
+        requires: ['infoPanelEnabled'],
+        helpText: 'The two buttons under the panel. Each has its own label, destination, colour, style, icon, tab behaviour and link relationship.',
+      },
+      {
+        key: 'showReadMore', label: 'Show the "Read Full Article" button', type: 'boolean', tab: 'content',
+        helpText: 'On by default. With it off, the lead headline itself becomes the link to the article, so the story is never unreachable.',
+      },
+      {
+        key: 'showAuthor', label: 'Show the author row', type: 'boolean', tab: 'content',
+        helpText: 'On by default.',
+      },
+
+      /* ── MON-02: layout ── */
+      {
+        key: 'contentAlign', label: 'Content vertical alignment', type: 'select', tab: 'content',
+        options: [
+          { value: '', label: 'Automatic (default)' },
+          { value: 'top', label: 'Top' },
+          { value: 'center', label: 'Center' },
+          { value: 'bottom', label: 'Bottom' },
+        ],
+        helpText: 'Automatic keeps the hero bottom-aligned as it is today, and lifts the stack to the upper area when the information panel is on.',
+      },
+      {
+        key: 'infoPanelLayout', label: 'Panel layout', type: 'select', tab: 'content',
+        options: [
+          { value: '', label: 'Two across, stacking on mobile (default)' },
+          { value: 'two-column', label: 'Two across, stacking on mobile' },
+          { value: 'stacked', label: 'Always one per row' },
+        ],
+        requires: ['infoPanelEnabled'],
+      },
+      {
+        key: 'ctaAlign', label: 'Panel button alignment', type: 'select', tab: 'content',
+        options: [
+          { value: '', label: 'Left (default)' },
+          { value: 'left', label: 'Left' },
+          { value: 'center', label: 'Center' },
+          { value: 'right', label: 'Right' },
+        ],
+        requires: ['infoPanelEnabled'],
+      },
+      {
+        key: 'infoPanelSpacing', label: 'Panel spacing', type: 'select', tab: 'content',
+        options: [
+          { value: '', label: 'Normal (default)' },
+          { value: 'compact', label: 'Compact' },
+          { value: 'normal', label: 'Normal' },
+        ],
+        requires: ['infoPanelEnabled'],
+      },
+
+      /* ── MON-02: appearance ── */
+      {
+        key: 'infoPanelSurface', label: 'Panel surface', type: 'select', tab: 'content',
+        options: [
+          { value: '', label: 'Translucent over the image (default)' },
+          { value: 'translucent', label: 'Translucent over the image' },
+          { value: 'ink', label: 'Solid charcoal' },
+          { value: 'outline', label: 'Outline only' },
+        ],
+        requires: ['infoPanelEnabled'],
+        helpText: 'Three approved surfaces. The hero band is always dark, so each is written for a dark backdrop and needs no theme variant.',
+      },
+      {
+        key: 'infoPanelAccent', label: 'Panel accent edge', type: 'select', tab: 'content',
+        options: [
+          { value: '', label: 'Left edge (default)' },
+          { value: 'left', label: 'Left edge' },
+          { value: 'top', label: 'Top edge' },
+          { value: 'none', label: 'No accent' },
+        ],
+        requires: ['infoPanelEnabled'],
+        helpText: 'Where the coloured rule sits. A top edge reads as a broadcast rail across the panel; a left edge reads as a quieter marker.',
+      },
+      {
+        key: 'infoPanelAccentColor', label: 'Panel accent colour', type: 'select', tab: 'content',
+        options: [
+          { value: '', label: 'Gold (default)' },
+          { value: 'gold', label: 'Gold' },
+          { value: 'crimson', label: 'Crimson' },
+          { value: 'white', label: 'White' },
+        ],
+        requires: ['infoPanelEnabled'],
+        helpText: 'Colours the accent edge, the item labels and the full-width row label together. Three approved brand colours — the panel sits on a photograph, so this is not an open colour well.',
+      },
     ],
   },
   {

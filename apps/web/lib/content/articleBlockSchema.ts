@@ -3,6 +3,7 @@ import { INLINE_MARKS, isSafeHref, reconcileInline, type InlineRun } from './art
 import { BLOCK_ALIGNMENTS, storableAlignment } from './articleBlockStyle';
 import { VIDEO_PROVIDERS, isVideoId } from './articleEmbeds';
 import { ctaGroupSchema } from './ctaSchema';
+import { promoBannerSchema } from './promoBannerSchema';
 
 /**
  * The server-side contract for article body blocks.
@@ -353,10 +354,21 @@ export type ValidatedArticleBlock = z.infer<typeof articleBlockSchema>;
  * `ctaGroup` is included, because CTA buttons inside a reusable block are the
  * primary use case this whole feature exists for.
  */
+/**
+ * MON-01 — `promoBanner` is admitted HERE and deliberately NOT in
+ * `articleBlockSchema`.
+ *
+ * A promotional announcement banner is a full-bleed site furniture element with
+ * its own surface, its own size presets and its own conversion button. Inside
+ * an article's prose column it would be neither, so an author cannot insert
+ * one: the only route to a banner is a Global Block, which is also the only
+ * thing that gives it a schedule, a placement and a publication record. The
+ * asymmetry between the two unions is the enforcement.
+ */
 export const globalBlockBodySchema = z.discriminatedUnion('type', [
   heading, paragraph, quote, list, table, callout, image, sourceLink, disclosure, divider,
   faq, footnotes, gallery, video,
-  ctaGroup,
+  ctaGroup, promoBannerSchema,
 ]);
 
 export type ValidatedGlobalBlockBody = z.infer<typeof globalBlockBodySchema>;

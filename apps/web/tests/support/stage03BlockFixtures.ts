@@ -42,6 +42,60 @@ export const SELECT_EXPECTATIONS: Record<string, Record<string, { value: string;
   // 'light' is the only option producing bg-stone-100; the gold accent #D4A757
   // already appears in the default render's CTA button, so it cannot discriminate.
   'cta-banner': { bgColor: { value: 'light', expect: 'bg-stone-100' } },
+  /*
+    MON-02 — the hero's six presentation selects. Each fragment is chosen to be
+    ABSENT from the default render, which is what makes the `without` half of
+    the sentinel contract meaningful:
+      - the content stack is a `flex flex-col`, so `flex-col justify-center` can
+        only come from `contentAlign`. A bare `justify-center` would NOT do:
+        `CtaButton`'s own base class contains it, so the fragment would be
+        present in the default render and the `without` half would be vacuous;
+      - the action row is the only `gap-3` flex row, so `gap-3 justify-end`
+        identifies `ctaAlign` and nothing else;
+      - `grid-cols-1 gap-4` is the stacked layout; the two-column default emits
+        `grid-cols-1 sm:grid-cols-2 gap-4`, which does not contain it;
+      - `p-3 sm:p-3.5` is compact; normal is `p-4 sm:p-5`;
+      - `bg-transparent` is the outline surface; the default is frosted charcoal;
+      - `border-t-2` is the top accent; the default is `border-l-2`.
+  */
+  'editorial-hero': {
+    contentAlign: { value: 'center', expect: 'flex-col justify-center' },
+    infoPanelLayout: { value: 'stacked', expect: 'grid-cols-1 gap-4' },
+    infoPanelSpacing: { value: 'compact', expect: 'p-3 sm:p-3.5' },
+    infoPanelSurface: { value: 'outline', expect: 'bg-transparent' },
+    infoPanelAccent: { value: 'left', expect: 'border-l-2' },
+    /* MON-05 — crimson reaches the DOM as the panel's accent custom property. */
+    infoPanelAccentColor: { value: 'crimson', expect: '#B3122B' },
+    ctaAlign: { value: 'right', expect: 'gap-3 justify-end' },
+    /* MON-06 — the wide row's icon is drawn from the closed catalogue. */
+    infoRowIcon: { value: 'ticket', expect: 'M3 7a2 2 0 0 1 2-2h14' },
+  },
+};
+
+/**
+ * MON-02 — expectations for the two ARRAY-valued property types.
+ *
+ * WHY THEY CANNOT USE `sentinelFor`. That helper writes a STRING and looks for
+ * it in the output. `infoItems` and `ctaList` hold objects, and the readers in
+ * `lib/cms/heroPanel.ts` correctly discard a string — so the text sentinel
+ * would assert that a working control does nothing.
+ *
+ * Each entry therefore supplies the real value to write and the fragment it
+ * must produce. There is NO exemption fallback, for the reason the boolean
+ * register gives: an array property governs markup, so a missing entry is an
+ * unproven control and the contract fails rather than quietly exempting it.
+ */
+export const ARRAY_EXPECTATIONS: Record<string, Record<string, { value: unknown; expect: string }>> = {
+  'editorial-hero': {
+    infoItems: {
+      value: [{ label: `${SENTINEL}_infoItems`, value: 'fixture value' }],
+      expect: `${SENTINEL}_infoItems`,
+    },
+    heroActions: {
+      value: [{ label: 'Sentinel action', href: `${SENTINEL_URL}heroActions` }],
+      expect: `${SENTINEL_URL}heroActions`,
+    },
+  },
 };
 
 /**
@@ -68,7 +122,21 @@ export const SELECT_EXPECTATIONS: Record<string, Record<string, { value: string;
  * output, which is the failure mode the `without` check in the select contract
  * exists to prevent.
  */
-export const BOOLEAN_EXPECTATIONS: Record<string, Record<string, { fragment: string }>> = {
+/**
+ * MON-02 added `defaultsOn`.
+ *
+ * Every FIX-02 boolean defaulted to ON, so the register could assume it. MON-02
+ * introduces `infoPanelEnabled`, which defaults to OFF — the new panel must be
+ * invisible on every layout stored before it. Asserting the default-on contract
+ * against it would demand that an untouched homepage suddenly show a panel.
+ *
+ * So the direction is declared rather than assumed, and both directions prove
+ * the same two things: that the registry's default is what the renderer
+ * actually does for a layout stored without the key, and that setting the
+ * property reaches the renderer. `defaultsOn` is optional and defaults to
+ * `true`, so every pre-MON-02 entry means exactly what it meant.
+ */
+export const BOOLEAN_EXPECTATIONS: Record<string, Record<string, { fragment: string; defaultsOn?: boolean }>> = {
   // The category tab strip; `scrollbar-none` appears on no other element here.
   'latest-coverage': { showFilters: { fragment: 'scrollbar-none' } },
   // The classification filter row, identified by its own hint text.
@@ -77,6 +145,21 @@ export const BOOLEAN_EXPECTATIONS: Record<string, Record<string, { fragment: str
   'plan-and-watch': { showFooterLink: { fragment: 'More from NFR Plan' } },
   entertainment: { showFooterLink: { fragment: 'More from NFR Entertainment' } },
   'events-shopping': { showFooterLink: { fragment: 'More from NFR Events' } },
+  'editorial-hero': {
+    /*
+      MON-02 — the information panel, which defaults OFF. The `data-*` hook is
+      on the panel plate and on nothing else in the hero.
+    */
+    infoPanelEnabled: { fragment: 'data-hero-info-panel', defaultsOn: false },
+    // The existing lead-article anchor. Unique: the kicker is configurable and
+    // the secondary cards use "Read →".
+    showReadMore: { fragment: 'Read Full Article' },
+    // The lead article's author. The fixture's secondary cards carry authors 2
+    // and 3, so author 1 appears only in the byline this property governs.
+    showAuthor: { fragment: 'Fixture Author 1' },
+    /* MON-06 — the wide row, which defaults ON so stored rows keep showing. */
+    infoRowEnabled: { fragment: 'fixture venue row' },
+  },
 };
 
 /* ── Minimal entity fixtures ────────────────────────────────────────── */
@@ -154,8 +237,25 @@ const SECTION_CTA_BASE = { ctaText: 'base cta text' };
 export const BLOCK_FIXTURES: Record<string, BlockFixture> = {
   'editorial-hero': {
     data: { lead: ARTICLES[0], secondary: [ARTICLES[1], ARTICLES[2]] },
-    // heroImageAlt is only consumed when heroImageUrl is set.
-    baseProps: { heroImageUrl: '/fx-base-hero.jpg' },
+    /*
+      heroImageAlt is only consumed when heroImageUrl is set.
+
+      MON-02 — the panel's own properties are consumed only while the panel is
+      ON and has content, so the base render switches it on and gives it one
+      item, one venue row and one button. Each per-property case then overrides
+      exactly one of those, which is what makes its `without` half meaningful.
+
+      The `toggle` branch DELETES the key under test from this base, so
+      `infoPanelEnabled`'s own default-off contract is still tested against a
+      genuinely unset property.
+    */
+    baseProps: {
+      heroImageUrl: '/fx-base-hero.jpg',
+      infoPanelEnabled: true,
+      infoItems: [{ label: 'fixture label', value: 'fixture value' }],
+      infoRowValue: 'fixture venue row',
+      heroActions: [{ label: 'fixture action', href: '/fx-action/' }],
+    },
   },
   'latest-coverage': { data: { articles: ARTICLES }, baseProps: SECTION_CTA_BASE },
   'quick-access': {

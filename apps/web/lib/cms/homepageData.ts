@@ -315,9 +315,40 @@ export async function resolveHomepageSlots(slots: SectionSlot[]): Promise<Resolv
      */
     const lead = pickedLead ?? (await getHeroArticle(ctx.excludedFor(heroSlot.id)));
     const secondaryCount = numProp(heroSlot.props, 'secondaryCount', 2, 0, 4);
-    const secondary = secondaryCount > 0
-      ? await getSecondaryHeroStories(secondaryCount, lead?.id, ctx.excludedFor(heroSlot.id))
-      : [];
+
+    /**
+     * THE ADMINISTRATOR'S CHOSEN SECONDARY STORIES, in the order they pinned.
+     *
+     * The hero used to read `featuredIds[0]` and throw the rest away, so the
+     * secondary row was always "whatever the query returned" and no amount of
+     * picking in the Page Builder could change it. Pins 2..n are now the
+     * secondary cards, which makes the hero behave like every other article
+     * block on the site: pinned first, in order, and the remaining slots fill
+     * automatically.
+     *
+     * Filtered against the lead so pinning the same article twice — or pinning
+     * as a secondary the story that automatic selection then chose as the lead
+     * — cannot print it in both places.
+     */
+    const pickedSecondary = heroPins
+      .slice(1)
+      .filter((a) => a.id !== lead?.id)
+      .slice(0, secondaryCount);
+
+    const secondary = [...pickedSecondary];
+
+    /**
+     * Only the REMAINING slots are filled automatically, and the chosen ones
+     * are excluded from that fill so it cannot duplicate them.
+     */
+    const stillNeeded = secondaryCount - secondary.length;
+    if (stillNeeded > 0) {
+      const taken = [
+        ...ctx.excludedFor(heroSlot.id), lead?.id, ...secondary.map((a) => a.id),
+      ].filter(Boolean) as string[];
+      const auto = await getSecondaryHeroStories(stillNeeded, lead?.id, taken);
+      secondary.push(...auto.filter((a) => !secondary.some((s) => s.id === a.id)));
+    }
     if (secondary.length < secondaryCount) {
       const more = await getLatestArticles(
         secondaryCount - secondary.length,

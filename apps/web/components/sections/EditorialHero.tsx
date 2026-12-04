@@ -4,6 +4,8 @@ import { Article } from '../../types';
 import { ROUTES, articleUrl } from '../../config/routes';
 import { IMAGE_SIZES } from '../../lib/media/imageMeta';
 import { mergeResponsive } from '../../lib/media/staticVariants';
+import { HeroInfoPanel } from './HeroInfoPanel';
+import { heroPanelHasContent, type HeroActionRendered, type HeroInfoItem, type HeroContentAlign, type HeroPanelLayout, type HeroPanelSurface, type HeroPanelAccent, type HeroPanelAccentColor, type HeroPanelSpacing, type HeroCtaAlign } from '../../lib/cms/heroPanel';
 
 /**
  * STAGE 08 TASK H - accessibility and crawlability correction.
@@ -47,6 +49,33 @@ import { mergeResponsive } from '../../lib/media/staticVariants';
  * unchanged. Focus-visible rings are added, which paints only where a keyboard
  * user is already focused.
  */
+/**
+ * MON-02 — THE INFORMATION & ACTION PANEL, added to this hero rather than
+ * replacing it.
+ *
+ * WHAT IS UNTOUCHED, and this is the whole of §7. Lead article selection,
+ * published-only eligibility, article reservation and deduplication, the
+ * secondary card row, featured-image resolution, the WebP/srcSet ladder, the
+ * editorial metadata and the native anchors all live where they lived before —
+ * mostly in `lib/cms/homepageData.ts` and `lib/cms/articleSlots.ts`, which this
+ * change does not open. The hero still receives a resolved `leadArticle` and a
+ * resolved `secondaryStories` and still draws them the same way.
+ *
+ * WHAT IS NEW is entirely additive and entirely off by default: every new prop
+ * below is optional, and with all of them absent this component renders the
+ * byte-identical markup it rendered before — `justify-end`, the "Read Full
+ * Article" anchor, the author row and no panel. That is the §7 requirement
+ * ("current default visual appearance when the new panel is disabled") expressed
+ * as defaults rather than as a promise.
+ *
+ * COMPOSITION, §9. The content stack is `relative z-10` in normal flow over an
+ * absolutely-positioned background layer — it was already built that way, and
+ * it is why the panel can be inserted into the stack without overlapping
+ * anything. `min-h-*` (not `h-*`) means the stage grows when the panel and a
+ * long headline need more room. When the panel is on, the stack's default
+ * alignment moves from bottom to top, so the extra height is taken from the
+ * empty space above the headline rather than pushing the byline off the plate.
+ */
 interface EditorialHeroProps {
   leadArticle: Article;
   secondaryStories: Article[];
@@ -55,7 +84,33 @@ interface EditorialHeroProps {
   heroImageAlt?: string;
   kicker?: string;
   ctaText?: string;
+
+  /* MON-02 — information & action panel. All optional; all off by default. */
+  infoPanelEnabled?: boolean;
+  infoItems?: readonly HeroInfoItem[];
+  infoRowLabel?: string;
+  infoRowValue?: string;
+  infoRowEnabled?: boolean;
+  infoRowIcon?: HeroInfoItem['icon'];
+  heroActions?: readonly HeroActionRendered[];
+  /** `undefined` keeps the existing anchor and the existing author row. */
+  showReadMore?: boolean;
+  showAuthor?: boolean;
+  contentAlign?: HeroContentAlign;
+  infoPanelLayout?: HeroPanelLayout;
+  infoPanelSurface?: HeroPanelSurface;
+  infoPanelAccent?: HeroPanelAccent;
+  infoPanelAccentColor?: HeroPanelAccentColor;
+  infoPanelSpacing?: HeroPanelSpacing;
+  ctaAlign?: HeroCtaAlign;
 }
+
+/** Vertical placement of the whole content stack inside the hero stage. */
+const ALIGN_CLASS: Record<HeroContentAlign, string> = {
+  top: 'justify-start',
+  center: 'justify-center',
+  bottom: 'justify-end',
+};
 
 export const EditorialHero: React.FC<EditorialHeroProps> = ({
   leadArticle,
@@ -64,6 +119,22 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
   heroImageAlt,
   kicker,
   ctaText,
+  infoPanelEnabled = false,
+  infoItems = [],
+  infoRowLabel,
+  infoRowValue,
+  infoRowEnabled,
+  infoRowIcon,
+  heroActions = [],
+  showReadMore = true,
+  showAuthor = true,
+  contentAlign,
+  infoPanelLayout,
+  infoPanelSurface,
+  infoPanelAccent,
+  infoPanelAccentColor,
+  infoPanelSpacing,
+  ctaAlign,
 }) => {
   /**
    * MED-01B — when the Builder supplies its own hero URL it also supplies its
@@ -88,6 +159,32 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
     width: leadArticle.heroImageWidth,
     height: leadArticle.heroImageHeight,
   });
+
+  /**
+   * MON-02 — is there a panel to draw at all?
+   *
+   * The switch is necessary but not sufficient: a panel turned on with no
+   * items, no venue row and no buttons would be an empty plate over the hero
+   * image. `heroPanelHasContent` asks that one question in one place, so the
+   * renderer and the Page Builder's guidance cannot disagree about it.
+   */
+  const panelOn = infoPanelEnabled
+    && heroPanelHasContent(infoItems, infoRowValue ?? '', heroActions);
+
+  /**
+   * THE DEFAULT ALIGNMENT, and why it depends on the panel.
+   *
+   * With no panel, the stack stays bottom-aligned — `justify-end` is what this
+   * hero has always rendered, and §7 requires that to be unchanged. With the
+   * panel on, the default moves to the top: §9 asks for the content to move
+   * upward enough to accommodate the panel and to avoid excessive empty space
+   * above the headline, and a bottom-aligned stack that has grown by ~140px
+   * does the opposite of both.
+   *
+   * An EXPLICIT `contentAlign` always wins, which is the "unless explicitly
+   * configured otherwise" half of the same requirement.
+   */
+  const alignKey: HeroContentAlign = contentAlign ?? (panelOn ? 'top' : 'bottom');
 
   return (
     <section className="relative w-full bg-[#0F1115] text-white pt-4 pb-14 border-b border-white/10 overflow-hidden">
@@ -147,7 +244,13 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
           </div>
 
           {/* Foreground Hero Content */}
-          <div className="relative z-10 p-6 sm:p-10 md:p-14 lg:p-16 max-w-2xl lg:max-w-3xl flex flex-col justify-end min-h-[480px] sm:min-h-[540px] md:min-h-[580px]">
+          {/*
+            `min-h-*`, never `h-*`, and `justify-*` rather than absolute
+            positioning — so the stage grows with its content instead of
+            clipping it (§9). The `max-w-2xl lg:max-w-3xl` measure is what keeps
+            the image dominant on the right at every width, panel or no panel.
+          */}
+          <div className={`relative z-10 p-6 sm:p-10 md:p-14 lg:p-16 max-w-2xl lg:max-w-3xl flex flex-col ${ALIGN_CLASS[alignKey]} min-h-[480px] sm:min-h-[540px] md:min-h-[580px]`}>
             {/* Category and Subtopic kicker */}
             <div className="flex items-center gap-2 text-xs font-sans mb-3 text-stone-300">
               <span className="text-[#D4A757] font-bold uppercase tracking-wider">
@@ -159,9 +262,33 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
               <span className="text-stone-400">{leadArticle.readTime}</span>
             </div>
 
-            {/* Main Headline */}
+            {/*
+              Main Headline.
+
+              MON-02 — THE HEADLINE BECOMES THE LINK WHEN THE BUTTON IS HIDDEN.
+
+              Stage 08 Task H deliberately left this as text and put the single
+              crawlable href on the "Read Full Article" anchor, so one article
+              produced one link and one focus stop. §10 now allows that button
+              to be hidden, and a hidden button with a text headline would leave
+              the lead story with NO link at all — unreachable by keyboard,
+              unfollowable by a crawler, on the most prominent element of the
+              homepage.
+
+              So the rule is: exactly one of the two is the link, never both and
+              never neither. The anchor carries only the headline text, so it
+              contains nothing interactive and the custom CTA row below sits
+              outside it.
+            */}
             <h1 className="text-2xl sm:text-4xl md:text-5xl font-serif font-bold text-white leading-[1.15] tracking-tight text-balance">
-              {leadArticle.title}
+              {showReadMore ? leadArticle.title : (
+                <Link
+                  href={articleUrl(leadArticle)}
+                  className="text-white no-underline hover:text-[#D4A757] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A757] focus-visible:ring-offset-2 focus-visible:ring-offset-[#0F1115]"
+                >
+                  {leadArticle.title}
+                </Link>
+              )}
             </h1>
 
             {/* Deck / Summary */}
@@ -169,8 +296,42 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
               {leadArticle.deck}
             </p>
 
-            {/* Author Byline & CTA */}
+            {/*
+              MON-02 — the information & action panel, immediately below the
+              description and above the author row, exactly as §8 specifies.
+
+              It is a sibling in the flow, so it cannot overlap the headline
+              above it or the byline below it, and a long value grows the hero
+              rather than being clipped.
+            */}
+            {panelOn && (
+              <HeroInfoPanel
+                items={infoItems}
+                rowLabel={infoRowLabel}
+                rowValue={infoRowValue}
+                rowEnabled={infoRowEnabled}
+                rowIcon={infoRowIcon}
+                actions={heroActions}
+                layout={infoPanelLayout}
+                surface={infoPanelSurface}
+                accent={infoPanelAccent}
+                accentColor={infoPanelAccentColor}
+                spacing={infoPanelSpacing}
+                ctaAlign={ctaAlign}
+              />
+            )}
+
+            {/*
+              Author Byline & CTA.
+
+              MON-02 — the row is omitted entirely when BOTH halves are hidden,
+              rather than left as an empty bordered strip. Hiding one keeps the
+              divider and the remaining half, which is what the existing
+              `justify-between` layout already handles.
+            */}
+            {(showAuthor || showReadMore) && (
             <div className="mt-6 pt-6 border-t border-white/15 flex flex-wrap items-center justify-between gap-4">
+              {showAuthor && (
               <div className="flex items-center gap-3 text-xs font-sans text-stone-300">
                 <div className="w-8 h-8 rounded-full bg-[#D4A757] text-[#0F1115] font-serif font-bold flex items-center justify-center">
                   {leadArticle.author.name.charAt(0)}
@@ -180,7 +341,9 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
                   <span className="text-stone-400 text-[11px]">{leadArticle.author.role}</span>
                 </div>
               </div>
+              )}
 
+              {showReadMore && (
               <div className="flex items-center gap-4">
                 {/* A real anchor, styled exactly as the button was. The
                     accessible name includes the article title, so a screen
@@ -194,7 +357,9 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
                   {ctaText?.trim() || 'Read Full Article'} &rarr;
                 </Link>
               </div>
+              )}
             </div>
+            )}
 
             {/* Image Credit Tag (the article's credit does not apply to an override image) */}
             {!heroImageUrl?.trim() && leadArticle.imageCredit && (

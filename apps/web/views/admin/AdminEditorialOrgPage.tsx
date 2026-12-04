@@ -163,21 +163,22 @@ export const AdminEditorialOrgPage: React.FC<Props> = ({
       router.refresh();
     });
   };
-  const [authForm, setAuthForm] = useState({ name: '', role: '', bio: '', credentials: '' });
-  const [originalAuthorDetails, setOriginalAuthorDetails] = useState({ bio: '', credentials: '' });
+  const [authForm, setAuthForm] = useState({ name: '', role: '', bio: '', credentials: '', editorialBeat: '' });
+  const [originalAuthorDetails, setOriginalAuthorDetails] = useState({ bio: '', credentials: '', editorialBeat: '' });
   const openAuth = (a?: AuthorRow) => {
     setAuthId(a?.id ?? null);
-    setAuthForm({ name: a?.name ?? '', role: a?.role ?? '', bio: a?.bio ?? '', credentials: a?.credentials ?? '' });
-    setOriginalAuthorDetails({ bio: a?.bio ?? '', credentials: a?.credentials ?? '' });
+    setAuthForm({ name: a?.name ?? '', role: a?.role ?? '', bio: a?.bio ?? '', credentials: a?.credentials ?? '', editorialBeat: a?.editorialBeat ?? '' });
+    setOriginalAuthorDetails({ bio: a?.bio ?? '', credentials: a?.credentials ?? '', editorialBeat: a?.editorialBeat ?? '' });
     setAuthModal(true);
   };
   const saveAuth = () => startTransition(async () => {
-    const { name, role, bio, credentials } = authForm;
+    const { name, role, bio, credentials, editorialBeat } = authForm;
     const r = authId ? await updateAuthorAction(authId, {
       name,
       role,
       bio: bio === originalAuthorDetails.bio ? undefined : bio,
       credentials: credentials === originalAuthorDetails.credentials ? undefined : credentials,
+      editorialBeat: editorialBeat === originalAuthorDetails.editorialBeat ? undefined : editorialBeat,
     }) : await createAuthorAction(authForm);
     if (r.ok) { setAuthModal(false); flash('Author saved.'); router.refresh(); } else flash(r.error);
   });
@@ -971,6 +972,17 @@ export const AdminEditorialOrgPage: React.FC<Props> = ({
             <div>
               <label className="block text-[10px] font-mono uppercase text-stone-500 mb-1">Credentials <span className="text-stone-400 normal-case">({authForm.credentials.length}/300)</span></label>
               <input maxLength={300} value={authForm.credentials} onChange={(e) => setAuthForm({ ...authForm, credentials: e.target.value })} className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs" />
+            </div>
+            {/*
+              The byline card has always rendered an "Editorial Beat" line, but
+              nothing in the CMS could write it — the column existed, the
+              renderer read it, and the only values in the database came from
+              seed data. This is that missing control.
+            */}
+            <div>
+              <label className="block text-[10px] font-mono uppercase text-stone-500 mb-1" htmlFor="author-beat">Editorial beat <span className="text-stone-400 normal-case">({authForm.editorialBeat.length}/200)</span></label>
+              <input id="author-beat" maxLength={200} value={authForm.editorialBeat} onChange={(e) => setAuthForm({ ...authForm, editorialBeat: e.target.value })} className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs" placeholder="Spectator Logistics, Television Rights &amp; Arena Operations" />
+              <p className="mt-1 text-[10px] text-stone-400">Shown under Credentials on the article byline card. Leave empty to omit the line.</p>
             </div>
           </div>
         </AdminModal>

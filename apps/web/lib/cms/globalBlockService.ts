@@ -6,6 +6,10 @@ import { audit } from './guard';
 import { roleHasPermission } from '../auth/rbac';
 import { ServiceError } from './articleService';
 import { isSafeCtaHref } from '../content/ctaSchema';
+import {
+  promoCtas, isHexColor,
+  stripBlankPromoCtasFromBody, describeIncompletePromoCta,
+} from '../content/promoBannerSchema';
 import { lockGlobalBlockReferences } from './globalBlockIntegrity';
 import type { ValidatedGlobalBlockBody } from '../content/articleBlockSchema';
 import {
@@ -24,6 +28,7 @@ import {
   type GlobalBlockConfig,
   ruleMatches,
   auditLegacyCtaUrl,
+  promoPathsOf,
 } from './globalBlockContent';
 
 export { ALLOWED_PLACEMENTS } from './globalBlockContent';
@@ -93,9 +98,23 @@ function validateMediaUrl(url: string | null | undefined): string | null {
  *    destination through this service.
  */
 function validateBody(raw: unknown): ValidatedGlobalBlockBody[] {
+  /**
+   * MON-04 — an untouched button slot is NO button, and is removed before the
+   * parse that would otherwise refuse it.
+   *
+   * Adding a second promotional button writes an empty row, and `ctaSchema`
+   * requires a label and a safe href, so the whole banner became unsaveable
+   * the moment one existed. Stripping first makes "add a button, then think
+   * about it" a reachable state; a HALF-finished button is still refused, by
+   * the clearer message below rather than by a Zod path.
+   */
+  const incomplete = describeIncompletePromoCta(raw);
+  if (incomplete) throw new ServiceError('validation', incomplete);
+  const normalized = stripBlankPromoCtasFromBody(raw);
+
   let blocks: ValidatedGlobalBlockBody[];
   try {
-    blocks = validateGlobalBlockBody(raw);
+    blocks = validateGlobalBlockBody(normalized);
   } catch (e) {
     const detail = e instanceof z.ZodError
       ? e.issues.slice(0, 3).map((i) => `${i.path.join('.') || 'content'}: ${i.message}`).join('; ')
@@ -103,6 +122,60 @@ function validateBody(raw: unknown): ValidatedGlobalBlockBody[] {
     throw new ServiceError('validation', `Content could not be saved. ${detail}`);
   }
   for (const b of blocks) {
+    /**
+     * MON-01 — a promotional banner's button goes through the SAME sweep.
+     *
+     * `ctaSchema` has already refused anything unsafe, because the banner
+     * embeds that schema rather than declaring an `href` of its own. This is
+     * the defence-in-depth pass the comment above describes, extended to the
+     * one other place a destination can now live.
+     */
+    if (b.type === 'promoBanner') {
+      if (!b.headline || !b.headline.trim()) {
+        throw new ServiceError('validation', 'The promotional banner needs a headline.');
+      }
+      /**
+       * MON-04 — every button in the row, and every operator-chosen colour.
+       *
+       * `promoCtas` reconciles the legacy single `cta` with the new `ctas`
+       * array, so one sweep covers a banner saved before this change and one
+       * saved after it.
+       */
+      for (const button of promoCtas(b)) {
+        if (!isSafeCtaHref(button.href)) {
+          throw new ServiceError(
+            'validation',
+            `The promotional button "${button.label}" has an unsafe destination. Use an https:// address, an internal /path, or a #fragment.`,
+          );
+        }
+      }
+      /**
+       * COLOURS REACH A `style` ATTRIBUTE, so they are re-checked here.
+       *
+       * The schema's `hexColorSchema` has already refused anything that is not
+       * six hex digits. This is the same defence-in-depth pass the destinations
+       * get: a future relaxation of the schema still cannot let a CSS
+       * expression through this service and into the DOM.
+       */
+      const colours: Array<[string, unknown]> = [
+        ['surface colour', b.surfaceColor],
+        ['second gradient colour', b.surfaceColor2],
+        ['accent colour', b.accentColor],
+        ...promoCtas(b).flatMap((c, i): Array<[string, unknown]> => [
+          [`button ${i + 1} background`, c.bg],
+          [`button ${i + 1} text colour`, c.fg],
+        ]),
+      ];
+      for (const [what, value] of colours) {
+        if (value !== undefined && value !== null && value !== '' && !isHexColor(value)) {
+          throw new ServiceError(
+            'validation',
+            `The promotional banner's ${what} must be a six-digit hex colour such as #D4A757.`,
+          );
+        }
+      }
+      continue;
+    }
     if (b.type !== 'ctaGroup') continue;
     for (const button of b.buttons) {
       if (!isSafeCtaHref(button.href)) {
@@ -680,6 +753,56 @@ export async function getActiveBlocksForPlacement(
     if (!rule || !ruleMatches(rule, entityId)) continue;
     const pub = toPublic(r);
     if (pub) out.push(pub);
+  }
+  return out;
+}
+
+/* ── MON-01: the promotional announcement slot ──────────────────── */
+
+/**
+ * One published promotional banner, with the paths it is targeted at.
+ *
+ * `paths === null` means every public page; an array means exactly those
+ * normalised paths. The TARGETING TRAVELS WITH THE BLOCK because this placement
+ * is rendered by the shared public layout, which — unlike a page route — has no
+ * pathname of its own to match against on the server. The match is therefore
+ * made where the pathname is known, against data this read has already reduced
+ * to the two shapes above. No raw placement rule reaches the browser.
+ */
+export interface PublicPromoBanner extends PublicGlobalBlockData {
+  paths: string[] | null;
+}
+
+/**
+ * Every published, enabled, in-schedule block placed at `site-promo`.
+ *
+ * ONE QUERY, on the same `publicWhere` predicate every other public read uses,
+ * so "disabled", "archived", "never published" and "outside its window" mean
+ * exactly what they mean everywhere else — including the schedule being
+ * evaluated in SQL rather than filtered afterwards.
+ *
+ * ORDERED BY PRIORITY, then creation, and the caller renders the FIRST match
+ * only (see `PromoBannerSlot`). Two overlapping rules therefore produce one
+ * banner, not two, which is the duplicate-rendering guarantee §3 asks for.
+ */
+export async function getActivePromoBanners(): Promise<PublicPromoBanner[]> {
+  const now = new Date();
+  const rows = await prisma.globalBlock.findMany({
+    where: publicWhere(now),
+    orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
+  });
+
+  const out: PublicPromoBanner[] = [];
+  for (const r of rows) {
+    const view = publishedView(r);
+    const rule = view.rules.find((x) => x.placement === 'site-promo');
+    if (!rule) continue;
+    const paths = promoPathsOf(rule);
+    // A `specific` rule with no targets matches nothing — do not ship it.
+    if (paths !== null && paths.length === 0) continue;
+    const pub = toPublic(r);
+    if (!pub) continue;
+    out.push({ ...pub, paths });
   }
   return out;
 }

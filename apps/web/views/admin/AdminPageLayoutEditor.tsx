@@ -516,7 +516,14 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
 
   /* ── Prop updates ────────────────────────────────────────────── */
 
-  const updateProp = (blockId: string, key: string, value: string | number | boolean) => {
+  /**
+   * MON-02 widened `value` to `unknown`: `infoItems` and `ctaList` are
+   * array-valued, and `SectionSlot.props` has always been
+   * `Record<string, unknown>` stored as JSON. Nothing else about the write
+   * changes — the slot is replaced, the draft is marked dirty, and the save
+   * path validates every property server-side as before.
+   */
+  const updateProp = (blockId: string, key: string, value: unknown) => {
     updateSlots((prev) => prev.map((s) =>
       s.id === blockId ? { ...s, props: { ...s.props, [key]: value } } : s,
     ));
@@ -731,6 +738,40 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
         const next = [...ids]; [next[i - 1], next[i]] = [next[i], next[i - 1]];
         updateProp(blockId, prop.key, next.join(','));
       };
+      /*
+        MOVING DOWN was missing, and that is half of "choose the secondary
+        articles individually": with only ↑ available, demoting the lead or
+        swapping secondary 1 with secondary 2 meant removing a pin and
+        re-adding it at the end.
+      */
+      const moveDown = (i: number) => {
+        const next = [...ids]; [next[i], next[i + 1]] = [next[i + 1], next[i]];
+        updateProp(blockId, prop.key, next.join(','));
+      };
+
+      /*
+        THE HERO'S PINS ARE NOT A FLAT LIST.
+
+        `featuredIds` is stored as one ordered list, and for an Editorial Hero
+        position 0 is the LEAD while every position after it is a secondary
+        card. The picker drew four identical rows, so an operator could not see
+        which pick was which, could not aim a pick at one secondary slot, and
+        could not tell a slot that was deliberately left automatic from one
+        that does not exist — the reported "the secondary articles cannot be
+        chosen separately".
+
+        The STORAGE is unchanged. What changes is that each row is named by the
+        role it fills, the slots nobody has pinned are drawn as empty slots
+        rather than being invisible, and a pin past the hero's capacity is
+        marked as not shown instead of looking identical to one that is.
+      */
+      const heroRoles = slot.sectionType === 'editorial-hero';
+      const heroSecondaryCount = heroRoles
+        ? Math.max(0, Math.min(4, Math.trunc(Number(slot.props.secondaryCount ?? 2)) || 0))
+        : 0;
+      const heroCapacity = 1 + heroSecondaryCount;
+      const roleName = (i: number) => (i === 0 ? 'Lead story' : `Secondary ${i}`);
+      const emptyHeroSlots = heroRoles ? Math.max(0, heroCapacity - ids.length) : 0;
       const candidateList = featuredSearch.trim() ? featuredResults : featuredRecent;
       const fmtDate = (d?: string) => d ? new Date(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' }) : '';
       return (
@@ -762,6 +803,22 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
                         article, which is what makes this distinction possible.
                       */}
                       <div className="flex-1 min-w-0">
+                        {heroRoles && (
+                          <div className="mb-0.5 flex items-center gap-1.5">
+                            <span
+                              className={`inline-block rounded px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-wide ${
+                                i === 0 ? 'bg-amber-100 text-amber-800' : 'bg-stone-200 text-stone-700'
+                              }`}
+                            >
+                              {roleName(i)}
+                            </span>
+                            {i >= heroCapacity && (
+                              <span className="text-[9px] font-semibold uppercase tracking-wide text-amber-700">
+                                not shown — raise &ldquo;Secondary stories&rdquo;
+                              </span>
+                            )}
+                          </div>
+                        )}
                         {info?.state === 'missing' ? (
                           <>
                             <div className="text-[11px] font-semibold text-rose-700">Article not found</div>
@@ -782,8 +839,37 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
                       </div>
                       <div className="flex items-center gap-1 opacity-60 group-hover:opacity-100 flex-shrink-0">
                         {i > 0 && <button type="button" onClick={() => moveUp(i)} className="text-stone-400 hover:text-stone-700 text-[11px]" title="Move up">&uarr;</button>}
+                        {i < ids.length - 1 && <button type="button" onClick={() => moveDown(i)} className="text-stone-400 hover:text-stone-700 text-[11px]" title="Move down">&darr;</button>}
                         <button type="button" onClick={() => removeArticle(i)} className="text-rose-500 hover:text-rose-700 text-[11px]" title="Remove">&times;</button>
                       </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+            {/*
+              ── The hero's UNPINNED slots ──
+              Drawn, not left blank. An operator who wants to choose secondary
+              card 2 can now see that the slot exists, see that it is currently
+              automatic, and see that the next article they click lands in it.
+            */}
+            {emptyHeroSlots > 0 && (
+              <div className="space-y-1.5">
+                {Array.from({ length: emptyHeroSlots }, (_, k) => {
+                  const position = ids.length + k;
+                  return (
+                    <div
+                      key={`empty-${position}`}
+                      className="flex items-center gap-2 rounded border border-dashed border-stone-300 bg-stone-50/60 p-2"
+                    >
+                      <span className="inline-block rounded px-1.5 py-0.5 text-[9px] font-mono uppercase tracking-wide bg-stone-100 text-stone-500">
+                        {roleName(position)}
+                      </span>
+                      <span className="text-[10px] text-stone-500 leading-snug">
+                        {k === 0
+                          ? 'Empty — the next article you click below is pinned here.'
+                          : 'Empty — fills automatically with the newest article.'}
+                      </span>
                     </div>
                   );
                 })}
@@ -1214,7 +1300,13 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
               )}
 
               {/* Props for active tab */}
-              <div className="flex-1 space-y-3 overflow-y-auto px-4 py-3">
+              {/*
+                `min-h-0` is what makes `overflow-y-auto` real inside a flex
+                column: without it the panel grows to its content's height and
+                the last fields fall off the bottom instead of scrolling. The
+                Information Panel group is now long enough for that to matter.
+              */}
+              <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
                 {/* ── Content Source inspector (Stage 06 Task 8) ──────
                  * Describes what the raw `featuredIds` / `articleCount` fields
                  * will actually produce, using the resolvers' own readers so

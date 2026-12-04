@@ -14,6 +14,9 @@ next-env.d.ts
 /e2e/.auth/
 /next-start.log
 
-# Batch 05 — local media blob store (dev adapter); never commit uploaded files
-/var/media/
-var/media/
+# Batch 05 — local media blob store (dev adapter); never commit uploaded files.
+# MON-06: widened from `/var/media/` to the whole `/var/` directory. It is this
+# app's local scratch area — the dev blob store, image-pipeline fixtures, any
+# throwaway script — and none of it belongs in a release. The narrower rule let
+# `var/media-image-test/` sit untracked in every `git status`.
+/var/

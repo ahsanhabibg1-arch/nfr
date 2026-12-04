@@ -5,7 +5,7 @@ import { getPublishedSearchIndex, getAllDisciplines } from '@/lib/content';
 import { getPublicNavigation } from '@/lib/cms/navigationService';
 import { getPublished, type FooterConfig } from '@/lib/cms/siteConfigService';
 import { getActiveAnnouncements } from '@/lib/cms/announcementService';
-import { getActiveBlocksForPlacement } from '@/lib/cms/globalBlockService';
+import { getActiveBlocksForPlacement, getActivePromoBanners } from '@/lib/cms/globalBlockService';
 import { isStaffDraftPreview } from '@/lib/cms/previewGuard';
 import { BuilderEditorModeProvider } from '@/components/blocks/BuilderEditorMode';
 import dynamic from 'next/dynamic';
@@ -93,13 +93,22 @@ export default async function PublicLayout({ children }: { children: React.React
    */
   const editorMode = await isStaffDraftPreview();
 
-  const [searchArticles, searchDisciplines, nav, footer, announcements, footerTopBlocks, branding] = await Promise.all([
+  const [searchArticles, searchDisciplines, nav, footer, announcements, footerTopBlocks, promoBanners, branding] = await Promise.all([
     getPublishedSearchIndex(),
     getAllDisciplines(),
     getPublicNavigation(),
     getPublished<FooterConfig>('footer'),
     getActiveAnnouncements(2), // "two highest-priority announcements" — shown on every public page
     getActiveBlocksForPlacement('footer-top'),
+    /**
+     * MON-01 — the promotional slot's candidates.
+     *
+     * In the SAME parallel batch as everything else this layout already reads,
+     * so the banner costs no extra round trip and adds no per-page query: one
+     * query serves every public route, exactly as `footer-top` does. The
+     * pathname match happens in `PromoBannerSlot`.
+     */
+    getActivePromoBanners(),
     // The chrome this feeds is two DARK bands — the header is #0F1115/95 and
     // the footer #0F1115 — so it takes the dark-surface override. It asked for
     // 'light' before, which meant an editor who uploaded a genuine
@@ -118,6 +127,7 @@ export default async function PublicLayout({ children }: { children: React.React
         footer={footer}
         announcements={announcements}
         footerTopBlocks={footerTopBlocks}
+        promoBanners={promoBanners}
         branding={branding}
       >
         {children}

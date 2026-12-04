@@ -150,7 +150,7 @@ export const AdminWebsitePage: React.FC<Props> = ({
       {tab === 'footer' && <AdminFooterEditor config={footerConfig} canManage={canManage} />}
       {tab === 'identity' && <AdminIdentityEditor config={identityConfig} canManage={canManage} />}
       {tab === 'announcements' && <AdminAnnouncementsEditor announcements={announcements} canManage={canManage} />}
-      {tab === 'global-blocks' && <AdminGlobalBlocksEditor blocks={globalBlocks} canManage={canManage} />}
+      {tab === 'global-blocks' && <AdminGlobalBlocksEditor blocks={globalBlocks} canManage={canManage} linkTargets={linkTargets} />}
       {tab === 'appearance' && <AdminAppearanceEditor config={appearanceConfig} canManage={canManage} />}
     </div>
   );
