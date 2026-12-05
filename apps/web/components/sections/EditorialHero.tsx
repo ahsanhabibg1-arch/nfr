@@ -82,6 +82,15 @@ interface EditorialHeroProps {
   /** Page Builder overrides. */
   heroImageUrl?: string;
   heroImageAlt?: string;
+  /**
+   * SPEED-04A — derivatives for `heroImageUrl`, resolved by the server data
+   * layer (`lib/cms/homepageData.ts`) because the resolver is `server-only`.
+   *
+   * Absent is the pre-SPEED-04A behaviour: the override serves its original.
+   * That is what the measured defect was — see the note on `heroOverride` in
+   * `HomeSlotData` — so a caller that CAN resolve it now does.
+   */
+  heroImageResponsive?: { srcSet?: string; width?: number; height?: number };
   kicker?: string;
   ctaText?: string;
 
@@ -117,6 +126,7 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
   secondaryStories,
   heroImageUrl,
   heroImageAlt,
+  heroImageResponsive,
   kicker,
   ctaText,
   infoPanelEnabled = false,
@@ -154,7 +164,19 @@ export const EditorialHero: React.FC<EditorialHeroProps> = ({
     intrinsic size from whichever answered. A pure manifest lookup, so this is
     free on the server-rendered path that has to stay fast.
   */
-  const hero = mergeResponsive(imageSrc, usingOverride ? undefined : {
+  /*
+    SPEED-04A — an OVERRIDE now has a DAM source too.
+
+    `usingOverride ? undefined : …` was right about one thing and wrong about
+    another: the lead article's derivatives must NOT be advertised for a
+    different picture, but the override has derivatives of its OWN, and passing
+    `undefined` meant the element shipped the full-resolution original at
+    `fetchpriority="high"`. `heroImageResponsive` is that override's own
+    resolved ladder, so each case now gets the candidates that belong to it and
+    neither borrows the other's. A caller that cannot resolve it (the admin's
+    client-side preview) passes nothing and keeps today's behaviour.
+  */
+  const hero = mergeResponsive(imageSrc, usingOverride ? heroImageResponsive : {
     srcSet: leadArticle.heroImageSrcSet,
     width: leadArticle.heroImageWidth,
     height: leadArticle.heroImageHeight,

@@ -118,7 +118,13 @@ export const PublicChrome: React.FC<PublicChromeProps> = ({
       */}
       <PromoBannerSlot banners={promoBanners} />
       <main className="flex-1">{children}</main>
-      {footerTopBlocks.length > 0 && <GlobalBlockRenderer blocks={footerTopBlocks} />}
+      {/*
+        SPEED-04A — `footer-top` sits immediately above the footer, so it is
+        below the fold on every page and on every viewport. It was nonetheless
+        rendering its banner media eagerly at high priority (see the note in
+        `HomeView` for the full reasoning).
+      */}
+      {footerTopBlocks.length > 0 && <GlobalBlockRenderer blocks={footerTopBlocks} eager={false} />}
       <SiteFooter sections={nav?.footerSections} academy={nav?.footerAcademy} config={footer} branding={branding} />
       {searchEverOpened && (
       <SearchModal

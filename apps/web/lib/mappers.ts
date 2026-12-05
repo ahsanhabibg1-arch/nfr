@@ -70,6 +70,9 @@ export const articleInclude = {
           height: true,
           storageKey: true,
           url: true,
+          /* SPEED-04-FIX-01 — lets `buildResponsiveSources` weigh the original
+             before offering it as the desktop candidate. */
+          bytes: true,
         },
       },
     },
@@ -144,7 +147,7 @@ function heroImageMeta(row: ArticleWithRelations): Pick<
   const responsive = asset
     ? buildResponsiveSources(
         asset.derivatives,
-        { key: asset.storageKey, url: asset.url, width: asset.width },
+        { key: asset.storageKey, url: asset.url, width: asset.width, bytes: asset.bytes },
         mediaUrl,
       )
     : { widths: [] as number[] };
@@ -319,6 +322,9 @@ export function toDiscipline(row: {
   heroAsset?: {
     altText: string | null; caption: string | null; derivatives: Prisma.JsonValue | null;
     width: number | null; height: number | null; storageKey: string; url: string;
+    /* SPEED-04-FIX-01 — optional: callers that predate the byte guard still
+       compile, and an absent value is treated as "unknown", not "too heavy". */
+    bytes?: number | null;
   } | null;
 }): Discipline {
   const guide = (row.guide as Record<string, unknown>) ?? {};
@@ -339,7 +345,7 @@ export function toDiscipline(row: {
   const heroResponsive = row.heroAsset
     ? buildResponsiveSources(
         row.heroAsset.derivatives,
-        { key: row.heroAsset.storageKey, url: row.heroAsset.url, width: row.heroAsset.width },
+        { key: row.heroAsset.storageKey, url: row.heroAsset.url, width: row.heroAsset.width, bytes: row.heroAsset.bytes },
         mediaUrl,
       )
     : { widths: [] as number[] };

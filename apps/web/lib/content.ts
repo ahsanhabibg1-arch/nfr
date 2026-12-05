@@ -905,7 +905,9 @@ async function withHeroAssets<T extends { image: string | null }>(
   const assets = urls.length
     ? await prisma.mediaAsset.findMany({
         where: { url: { in: urls } },
-        select: { url: true, altText: true, caption: true, derivatives: true, width: true, height: true, storageKey: true },
+        // `bytes` (SPEED-04-FIX-01) lets the responsive builder weigh the
+        // original before offering it as a large candidate.
+        select: { url: true, altText: true, caption: true, derivatives: true, width: true, height: true, storageKey: true, bytes: true },
       })
     : [];
   const byUrl = new Map(assets.map((a) => [a.url, { ...a, url: a.url }]));

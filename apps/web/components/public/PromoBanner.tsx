@@ -387,9 +387,24 @@ export interface PromoBannerProps {
   inline?: boolean;
   /** Responsive sources resolved by a server caller; absent serves the original. */
   responsive?: PromoResponsiveSources;
+  /**
+   * SPEED-04A — is this banner ABOVE THE FOLD?
+   *
+   * It used to be inferred from `inline`: a band got `eager` + `fetchPriority:
+   * high`, a mid-article card did not. That inference is right for the
+   * `site-promo` strip at the top of the page and wrong for every other band —
+   * a `footer-top` banner sits above the footer and a `homepage-bottom` banner
+   * at the end of the page, and both were being fetched eagerly at HIGH
+   * priority, competing with the real LCP image for the first connections.
+   *
+   * Default `undefined` keeps the `!inline` inference, so every existing caller
+   * renders exactly as before; a caller that knows its region is below the fold
+   * passes `false`.
+   */
+  eager?: boolean;
 }
 
-export const PromoBanner: React.FC<PromoBannerProps> = ({ promo, blockId, inline = false, responsive }) => {
+export const PromoBanner: React.FC<PromoBannerProps> = ({ promo, blockId, inline = false, responsive, eager }) => {
   const headline = promo.headline?.trim();
   if (!headline) return null;
 
@@ -399,7 +414,11 @@ export const PromoBanner: React.FC<PromoBannerProps> = ({ promo, blockId, inline
   const ctas = promoCtas(promo);
   const clickTarget = promoClickTarget(promo);
 
-  const shared = { promo, blockId, inline, responsive, headline, preset, media, tone, ctas, clickTarget };
+  /* SPEED-04A — an explicit `eager` wins; absent keeps the `!inline` inference. */
+  const shared = {
+    promo, blockId, inline, responsive, headline, preset, media, tone, ctas, clickTarget,
+    eager: eager ?? !inline,
+  };
 
   /**
    * THE CLASSIC BRANCH IS THE OLD COMPONENT. Reached by every banner stored
@@ -414,6 +433,8 @@ interface CompositionProps {
   blockId?: string;
   inline: boolean;
   responsive?: PromoResponsiveSources;
+  /** SPEED-04A — resolved by `PromoBanner`; see its `eager` prop. */
+  eager: boolean;
   headline: string;
   preset: PromoPreset;
   media: PromoMediaResolved | null;
@@ -477,7 +498,7 @@ function mediaBoxClass(
  * when absent: the media layer and the §8 overlay link.
  */
 const ClassicComposition: React.FC<CompositionProps> = ({
-  promo, blockId, inline, responsive, headline, media, tone, ctas, clickTarget,
+  promo, blockId, inline, responsive, eager, headline, media, tone, ctas, clickTarget,
 }) => {
   const size = promo.size ?? 'standard';
   const surfaceKey = promo.surface ?? 'ink';
@@ -531,7 +552,7 @@ const ClassicComposition: React.FC<CompositionProps> = ({
     >
       {media && media.placement === 'background' && (
         <div className={mediaBoxClass(media, mobileLayout, radius)}>
-          <PromoBannerMedia media={media} variant="background" responsive={responsive} eager={!inline} />
+          <PromoBannerMedia media={media} variant="background" responsive={responsive} eager={eager} />
           <PromoMediaOverlay media={media} />
         </div>
       )}
@@ -549,7 +570,7 @@ const ClassicComposition: React.FC<CompositionProps> = ({
       >
         {sideMedia && media && (
           <div className={mediaBoxClass(media, mobileLayout, RADIUS_CLASSES[promo.radius ?? 'sm'])}>
-            <PromoBannerMedia media={media} variant="plate" responsive={responsive} eager={!inline} />
+            <PromoBannerMedia media={media} variant="plate" responsive={responsive} eager={eager} />
             <PromoMediaOverlay media={media} />
           </div>
         )}
@@ -642,7 +663,7 @@ function mobileCtaRow(promo: PromoBannerBlock, base: string): string {
  *              on a streaming service's home row.
  */
 const PremiumComposition: React.FC<CompositionProps> = ({
-  promo, blockId, inline, responsive, headline, preset, media, tone, ctas, clickTarget,
+  promo, blockId, inline, responsive, eager, headline, preset, media, tone, ctas, clickTarget,
 }) => {
   const size = promo.size ?? 'standard';
   const surfaceKey = promo.surface ?? 'ink';
@@ -706,7 +727,7 @@ const PremiumComposition: React.FC<CompositionProps> = ({
         >
           {backdrop && media && (
             <div className={mediaBoxClass(media, mobileLayout, radius)}>
-              <PromoBannerMedia media={media} variant="background" responsive={responsive} eager={!inline} />
+              <PromoBannerMedia media={media} variant="background" responsive={responsive} eager={eager} />
               <PromoMediaOverlay media={media} />
             </div>
           )}
@@ -727,7 +748,7 @@ const PremiumComposition: React.FC<CompositionProps> = ({
           >
             {sideMedia && media && (
               <div className={mediaBoxClass(media, mobileLayout, '')}>
-                <PromoBannerMedia media={media} variant="plate" responsive={responsive} eager={!inline} />
+                <PromoBannerMedia media={media} variant="plate" responsive={responsive} eager={eager} />
                 <PromoMediaOverlay media={media} />
               </div>
             )}

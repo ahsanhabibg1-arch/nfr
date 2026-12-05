@@ -80,7 +80,9 @@ export async function resolveSectionLandingSlots(
     // lookup in this file matches on too.
     prisma.category.findFirst({
       where: { name: sectionMeta.categoryKey },
-      select: { heroMedia: { select: { url: true, altText: true, derivatives: true, width: true, height: true, storageKey: true } } },
+      // `bytes` (SPEED-04-FIX-01): `buildResponsiveSources` weighs the original
+      // before offering it as a large candidate.
+      select: { heroMedia: { select: { url: true, altText: true, derivatives: true, width: true, height: true, storageKey: true, bytes: true } } },
     }),
   ]);
   const sectionHeroImage = heroCategory?.heroMedia?.url ?? sectionConfig?.heroImage ?? null;

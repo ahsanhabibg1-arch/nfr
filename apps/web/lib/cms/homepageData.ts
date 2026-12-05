@@ -21,6 +21,7 @@ import { getQuickAccessLinks } from './navigationService';
 import { PRIMARY_SECTIONS, ROUTES, categoryArchiveSlug } from '../../config/routes';
 import { numProp, idListProp, pickedThenAuto, createSelectionContext } from './slotUtils';
 import { stringProp, enumProp } from './slotProps';
+import { resolveResponsiveImage } from '../media/responsiveUrls';
 import type { Article, Discipline } from '../../types';
 import type { QuickAccessLink } from './navTypes';
 import { SECTION_LAYOUTS, type SectionEmptyReason, type SectionLayout, type SectionSlot } from './sectionRegistry';
@@ -95,6 +96,36 @@ export interface HomeSlotData {
   /** Editorial hero: lead + secondary stories. */
   lead?: Article | null;
   secondary?: Article[];
+  /**
+   * SPEED-04A — stored derivatives for a Page Builder HERO IMAGE OVERRIDE.
+   *
+   * THE DEFECT THIS CLOSES, measured on the production homepage. The hero is
+   * the reported LCP element, and when an operator overrides its picture from
+   * the Media Library the rendered element was:
+   *
+   *     <img src="/api/media/2026/12/2b145686-….webp"
+   *          loading="eager" fetchpriority="high">     <!-- no srcset, no sizes -->
+   *
+   * 132.6 KiB of 1600px-wide original delivered to a 390px phone, where the
+   * stored `__md.webp` is 37.7 KiB of the same picture. React then hoists a
+   * `<link rel="preload" as="image">` from that element, so the oversized
+   * candidate was not merely downloaded — it was fetched FIRST, at high
+   * priority, ahead of everything else on the page.
+   *
+   * WHY IT WAS MISSING. `EditorialHero` deliberately drops the lead article's
+   * DAM `srcSet` when an override is in force — correctly, because the override
+   * is a different picture. `mergeResponsive` then falls back to the static
+   * manifest, which only covers committed `/assets/images/…` files. An override
+   * is an `/api/media/…` URL, so neither source could answer and the element
+   * shipped bare.
+   *
+   * `resolveResponsiveImage` exists for exactly this shape — a bare managed URL
+   * with no Prisma relation behind it — and `lib/cms/directoryData.ts` already
+   * resolves its own hero override through it. This is that same one line,
+   * applied to the one surface that needed it most. Resolved HERE because the
+   * resolver is `server-only` and the hero renders inside a client component.
+   */
+  heroOverride?: { srcSet?: string; width?: number; height?: number };
   disciplines?: Discipline[];
   quickAccessLinks?: QuickAccessLink[];
   hubs?: Awaited<ReturnType<typeof listPublicHubs>>;
@@ -359,7 +390,19 @@ export async function resolveHomepageSlots(slots: SectionSlot[]): Promise<Resolv
     // Guard against the hero itself repeating its lead among the secondaries.
     const uniqueSecondary = secondary.filter((a) => a.id !== lead?.id);
     ctx.claim([lead?.id, ...uniqueSecondary.map((a) => a.id)]);
-    heroData = { lead, secondary: uniqueSecondary };
+
+    /**
+     * SPEED-04A — the override's own derivatives. See `heroOverride` above.
+     *
+     * One batched, `cache`-memoised lookup, and ONLY when an override is
+     * actually configured: a homepage using the lead article's own hero adds no
+     * query at all. A hand-typed or external URL resolves to nothing and the
+     * hero renders exactly as it does today.
+     */
+    const overrideUrl = stringProp(heroSlot.props, 'heroImageUrl');
+    const heroOverride = overrideUrl ? await resolveResponsiveImage(overrideUrl) : undefined;
+
+    heroData = { lead, secondary: uniqueSecondary, heroOverride };
   }
 
   /**

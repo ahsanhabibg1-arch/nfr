@@ -3,6 +3,16 @@
 import React, { useEffect, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { submitCommentAction } from '../../app/(public)/account/actions';
+/*
+  SPEED-04C — the shared `/api/account/me/` reader.
+
+  This component and `AccountMenu` both mount in the same commit on an article
+  page, and each used to issue its own identical request to a route that is
+  `no-store` by design — two origin round trips for one answer. `readMe` shares
+  only the IN-FLIGHT promise, so the auth state is just as fresh as before; see
+  the note in `components/account/readMe.ts`.
+*/
+import { readMe } from '../account/readMe';
 
 interface Comment { id: string; author: string; body: string; createdAt: string }
 const MAX = 2000;
@@ -20,7 +30,7 @@ export const CommentSection: React.FC<{ articleId: string; initialComments: Comm
 
   useEffect(() => {
     let alive = true;
-    fetch('/api/account/me/', { cache: 'no-store' }).then((r) => r.json()).then((d) => { if (alive) setLoggedIn(!!d.user); }).catch(() => { if (alive) setLoggedIn(false); });
+    readMe().then((u) => { if (alive) setLoggedIn(!!u); }).catch(() => { if (alive) setLoggedIn(false); });
     return () => { alive = false; };
   }, []);
 

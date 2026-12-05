@@ -83,13 +83,14 @@ const lookupByKeys = cache(async (joinedKeys: string): Promise<Map<string, Respo
   try {
     const rows = await prisma.mediaAsset.findMany({
       where: { storageKey: { in: keys } },
-      select: { storageKey: true, url: true, width: true, height: true, derivatives: true },
+      // `bytes` (SPEED-04-FIX-01): see the byte guard in `buildResponsiveSources`.
+      select: { storageKey: true, url: true, width: true, height: true, derivatives: true, bytes: true },
     });
     const storage = getStorage();
     for (const row of rows) {
       const responsive = buildResponsiveSources(
         row.derivatives,
-        { key: row.storageKey, url: row.url, width: row.width },
+        { key: row.storageKey, url: row.url, width: row.width, bytes: row.bytes },
         (key) => storage.publicUrl(key),
       );
       out.set(row.storageKey, {

@@ -1,4 +1,5 @@
 import 'server-only';
+import { cache } from 'react';
 import { z } from 'zod';
 import { prisma } from '../db';
 import type { Actor } from './guard';
@@ -738,6 +739,44 @@ function publicWhere(now: Date) {
   };
 }
 
+/**
+ * SPEED-04C — the public candidate set, read ONCE per request.
+ *
+ * MEASURED on the homepage. Four reads issue this identical query, and none of
+ * them knew about the others:
+ *
+ *   - `app/(public)/layout.tsx` → `getActiveBlocksForPlacement('footer-top')`
+ *   - `app/(public)/layout.tsx` → `getActivePromoBanners()`
+ *   - `app/(public)/page.tsx`   → `getActiveBlocksForPlacement('homepage-top')`
+ *   - `app/(public)/page.tsx`   → `getActiveBlocksForPlacement('homepage-bottom')`
+ *
+ * Every one of them selects EVERY enabled, unarchived, in-schedule block with
+ * no placement predicate at all — targeting is applied in memory afterwards, by
+ * design (see `getActiveBlocksForPlacement`). So the four differ only in what
+ * they do with the rows, and the database answered the same question four
+ * times per homepage render, against a managed instance this project caps at
+ * one build worker because it cannot spare the connections.
+ *
+ * React's `cache` is the deduplication already used for exactly this in
+ * `lib/media/responsiveUrls.ts`: the memo lives for ONE request, so nothing is
+ * held between visitors and no staleness is introduced. The schedule bounds
+ * stay in SQL, unchanged; what changes is that one request now shares a single
+ * `now` across its placements instead of taking four readings milliseconds
+ * apart — strictly more self-consistent than before, since a block expiring
+ * mid-render could previously appear in the header and vanish from the footer.
+ *
+ * It is NOT `unstable_cache`: that would persist across requests and make a
+ * newly published or expired block wait for a revalidation window, which is
+ * precisely the draft/publish isolation this project protects.
+ */
+const publicBlockRows = cache(async (): Promise<DbBlock[]> => {
+  const now = new Date();
+  return prisma.globalBlock.findMany({
+    where: publicWhere(now),
+    orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
+  });
+});
+
 function toPublic(r: DbBlock): PublicGlobalBlockData | null {
   const view = publishedView(r);
   // A managed row must have been published; a legacy row needs content.
@@ -749,6 +788,15 @@ function toPublic(r: DbBlock): PublicGlobalBlockData | null {
     mediaUrl: r.mediaUrl,
     mediaAlt: r.mediaAlt,
   };
+}
+
+/**
+ * SPEED-04A — a page-region block, with the responsive sources its banner's
+ * media resolved to. Same shape and same reasoning as `PublicPromoBanner`
+ * below; declared separately only because a region block carries no `paths`.
+ */
+export interface PublicRegionBlock extends PublicGlobalBlockData {
+  responsive?: PromoResponsiveSources;
 }
 
 /**
@@ -765,12 +813,8 @@ function toPublic(r: DbBlock): PublicGlobalBlockData | null {
 export async function getActiveBlocksForPlacement(
   placement: GlobalBlockPlacement | string,
   entityId?: string | null,
-): Promise<PublicGlobalBlockData[]> {
-  const now = new Date();
-  const rows = await prisma.globalBlock.findMany({
-    where: publicWhere(now),
-    orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
-  });
+): Promise<PublicRegionBlock[]> {
+  const rows = await publicBlockRows();
 
   const out: PublicGlobalBlockData[] = [];
   for (const r of rows) {
@@ -780,7 +824,33 @@ export async function getActiveBlocksForPlacement(
     const pub = toPublic(r);
     if (pub) out.push(pub);
   }
-  return out;
+  /**
+   * SPEED-04A — A REGION-PLACED PROMOTIONAL BANNER GETS ITS DERIVATIVES TOO.
+   *
+   * THE DEFECT, measured on the production homepage. The same banner asset
+   * rendered twice on one page, with two different results:
+   *
+   *   via getActivePromoBanners()        → srcset="…__thumb.webp 320w, …__md.webp 768w"
+   *   via getActiveBlocksForPlacement()  → no srcset at all
+   *
+   * Both elements are `loading="eager"` with `fetchpriority="high"`, so the
+   * second one pulled a 186.2 KiB original — a SECOND, larger download of a
+   * picture the page had already fetched at 37.7 KiB, competing with the LCP
+   * image for the first connections. That is the "duplicate or unnecessary
+   * image downloads" and "oversized images" finding in one element.
+   *
+   * WHY IT HAPPENED: `withResponsiveMedia` was written for MON-01-PRO and wired
+   * into the `site-promo` and `article-mid` reads only. Every PAGE-REGION
+   * placement — `homepage-top`, `homepage-bottom`, `footer-top` — came through
+   * here and silently skipped it, so whether a banner got responsive delivery
+   * depended on which slot an operator had dropped it into.
+   *
+   * ONE BATCHED LOOKUP for the whole list, `cache`-memoised, and it contributes
+   * nothing for a text block, a video banner or a hand-typed URL — so a region
+   * with no image banner costs no query. There is now no placement that
+   * resolves a banner's media differently from any other.
+   */
+  return withResponsiveMedia(out);
 }
 
 /* ── MON-01: the promotional announcement slot ──────────────────── */
@@ -859,11 +929,8 @@ async function withResponsiveMedia<T extends PublicGlobalBlockData>(
  * banner, not two, which is the duplicate-rendering guarantee §3 asks for.
  */
 export async function getActivePromoBanners(): Promise<PublicPromoBanner[]> {
-  const now = new Date();
-  const rows = await prisma.globalBlock.findMany({
-    where: publicWhere(now),
-    orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
-  });
+  // SPEED-04C — the shared per-request read; see `publicBlockRows`.
+  const rows = await publicBlockRows();
 
   const out: PublicPromoBanner[] = [];
   for (const r of rows) {
@@ -904,11 +971,8 @@ export interface PublicMidArticleBlock extends PublicGlobalBlockData {
 }
 
 export async function getActiveMidArticleBlock(articleId: string): Promise<PublicMidArticleBlock | null> {
-  const now = new Date();
-  const rows = await prisma.globalBlock.findMany({
-    where: publicWhere(now),
-    orderBy: [{ priority: 'desc' }, { createdAt: 'asc' }],
-  });
+  // SPEED-04C — the shared per-request read; see `publicBlockRows`.
+  const rows = await publicBlockRows();
 
   for (const r of rows) {
     const view = publishedView(r);

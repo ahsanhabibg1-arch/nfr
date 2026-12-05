@@ -82,6 +82,8 @@ function EditorialHeroBlock({ slot, data }: BlockProps) {
       secondaryStories={d.secondary ?? []}
       heroImageUrl={slotStr(slot, 'heroImageUrl')}
       heroImageAlt={slotStr(slot, 'heroImageAlt')}
+      /* SPEED-04A — the override's own derivatives, resolved server-side. */
+      heroImageResponsive={d.heroOverride}
       kicker={copy.kicker}
       ctaText={copy.ctaText}
       /*

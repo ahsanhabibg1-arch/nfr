@@ -133,6 +133,56 @@ export interface ResponsiveSources {
  */
 const ORIGINAL_WIDTH_MULTIPLE_CAP = 2;
 
+/**
+ * SPEED-04-FIX-01 — a SECOND, absolute way for the original to qualify.
+ *
+ * THE DEFECT THIS FIXES. The relative cap above is expressed against the
+ * largest derivative, and that denominator collapses on the house standard.
+ * `processImage` skips any variant that would not be a downscale
+ * (`if (v.name !== 'thumb' && v.w >= width) continue`), so an asset uploaded at
+ * exactly 1600px — the editorial standard for this publication — gets `thumb`
+ * (320) and `md` (768) and NO `lg`, because `lg` is itself 1600. The largest
+ * derivative is then 768, the relative cap is 1536, and a 1600px original fails
+ * it by 64px. The candidate list stopped at 768w, so the 1216px desktop hero
+ * stage was handed a 768px image and upscaled it by 1.58× — visibly soft.
+ * Requiring editors to upload above 1600px is not an acceptable fix; the
+ * original at 1600px IS the right desktop candidate and it already exists.
+ *
+ * WHY AN ABSOLUTE CEILING IS SAFE. 1920 is the widest image this layout can
+ * consume: the hero stage caps at 1216 CSS px and the next step up a DPR ladder
+ * is beyond any candidate we store. An original at or below it is a sane
+ * delivery asset by itself, whatever the derivative ladder happens to contain.
+ * Above it we are back to the 48 MP case and the relative cap still rules.
+ */
+const ORIGINAL_MAX_DELIVERY_WIDTH = 1920;
+
+/**
+ * SPEED-04-FIX-01 — the guard that comes with that second route in.
+ *
+ * Width alone does not make an original worth offering. A legacy 1600px JPEG or
+ * PNG can weigh several hundred KiB more than the WebP ladder beside it, and
+ * admitting it would trade a soft hero for a heavy one. So an original admitted
+ * by the ceiling (and ONLY one admitted that way — see `buildResponsiveSources`)
+ * must also be no less byte-efficient per pixel than the largest derivative:
+ * its bytes may grow at most in proportion to its pixel count. A 1600px WebP at
+ * ~133 KiB against a 768px WebP at ~38 KiB passes (3.5× the bytes for 4.3× the
+ * pixels); a 1600px JPEG at ~980 KiB against the same derivative does not.
+ *
+ * Unknown bytes (legacy rows, fixtures) are treated as passing: this guard
+ * exists to refuse a measured outlier, not to withhold sharpness whenever the
+ * column happens to be null.
+ */
+function isByteProportionate(
+  originalBytes: number,
+  originalWidth: number,
+  derivativeBytes: number,
+  derivativeWidth: number,
+): boolean {
+  if (originalBytes <= 0 || derivativeBytes <= 0 || derivativeWidth <= 0) return true;
+  const pixelRatio = (originalWidth / derivativeWidth) ** 2;
+  return originalBytes <= derivativeBytes * pixelRatio;
+}
+
 /** Variants we are willing to advertise, smallest first. */
 const VARIANT_ORDER = ['thumb', 'md', 'lg'] as const;
 
@@ -163,26 +213,55 @@ function isDerivative(v: unknown): v is DerivativeRecord {
  */
 export function buildResponsiveSources(
   derivatives: unknown,
-  original: { key?: string | null; url?: string | null; width?: number | null } | null,
+  original: { key?: string | null; url?: string | null; width?: number | null; bytes?: number | null } | null,
   toUrl: (key: string) => string,
 ): ResponsiveSources {
   const map = (derivatives && typeof derivatives === 'object' ? derivatives : {}) as Record<string, unknown>;
 
   const entries: { url: string; width: number }[] = [];
+  let largestDerivative = 0;
+  let largestDerivativeBytes = 0;
   for (const name of VARIANT_ORDER) {
     const d = map[name];
     if (!isDerivative(d)) continue;
-    entries.push({ url: toUrl(d.key), width: Math.round(d.width) });
+    const width = Math.round(d.width);
+    entries.push({ url: toUrl(d.key), width });
+    // VARIANT_ORDER is ascending, but read the widths rather than trust it:
+    // a malformed map could hold anything, and `isDerivative` only checks shape.
+    if (width >= largestDerivative) {
+      largestDerivative = width;
+      largestDerivativeBytes = typeof d.bytes === 'number' && d.bytes > 0 ? d.bytes : 0;
+    }
   }
   if (entries.length === 0) return { widths: [] };
 
-  const largestDerivative = Math.max(...entries.map((e) => e.width));
   const originalWidth = typeof original?.width === 'number' ? Math.round(original.width) : 0;
+  const originalBytes = typeof original?.bytes === 'number' ? original.bytes : 0;
   const originalUrl = original?.key ? toUrl(original.key) : original?.url || '';
+
+  /*
+    SPEED-04-FIX-01 — two independent routes in, and the byte guard applies to
+    exactly one of them.
+
+    The relative cap is the ORIGINAL rule and is left alone: everything it used
+    to admit it still admits, unweighed, so no surface that worked before this
+    change behaves differently. The absolute ceiling is the new route, opened
+    for the 1600px house standard whose `lg` derivative does not exist, and it
+    is the only route that has to prove the original is not a byte outlier.
+    Scoping the guard this narrowly matters: applied to the relative cap it
+    would start REFUSING the small-original fallback (a 600px JPEG beside a
+    320px WebP thumb is byte-disproportionate but is still the only candidate
+    that can fill a hero), which is the very case the cap was written for.
+  */
+  const admittedByRelativeCap = originalWidth <= largestDerivative * ORIGINAL_WIDTH_MULTIPLE_CAP;
+  const admittedByCeiling =
+    !admittedByRelativeCap &&
+    originalWidth <= ORIGINAL_MAX_DELIVERY_WIDTH &&
+    isByteProportionate(originalBytes, originalWidth, largestDerivativeBytes, largestDerivative);
 
   if (
     originalWidth > largestDerivative &&
-    originalWidth <= largestDerivative * ORIGINAL_WIDTH_MULTIPLE_CAP &&
+    (admittedByRelativeCap || admittedByCeiling) &&
     originalUrl
   ) {
     entries.push({ url: originalUrl, width: originalWidth });

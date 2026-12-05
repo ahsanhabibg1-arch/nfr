@@ -5,7 +5,8 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { logoutAction } from '../../app/(public)/account/actions';
 
-interface MeUser { name: string; initials: string; isStaff: boolean }
+/* SPEED-04C — the shared reader; see the note in `./readMe`. */
+import { readMe, type MeUser } from './readMe';
 
 /**
  * Public account menu. The signed-in state is read from `/api/account/me/` (which keeps
@@ -23,10 +24,7 @@ export const AccountMenu: React.FC<{ variant?: 'desktop' | 'mobile' }> = ({ vari
   const pathname = usePathname();
 
   const refresh = useCallback(() => {
-    fetch('/api/account/me/', { cache: 'no-store' }) // trailing slash: app is trailingSlash:true (avoids a 308)
-      .then((r) => r.json())
-      .then((d) => setUser(d.user ?? null))
-      .catch(() => setUser(null));
+    readMe().then(setUser).catch(() => setUser(null));
   }, []);
 
   // Revalidate on every navigation (login/register/logout all redirect to '/'; also Back/Forward).

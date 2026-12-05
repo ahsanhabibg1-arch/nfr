@@ -47,6 +47,13 @@ interface Props {
    * only it knows the whole page.
    */
   skipIds?: ReadonlySet<string>;
+  /**
+   * SPEED-04A — above the fold? Only a promotional banner reads it, and only to
+   * decide `loading`/`fetchPriority` on its media. Absent keeps the previous
+   * behaviour (eager + high priority for a band), so a caller that has not been
+   * told where it sits renders exactly as before.
+   */
+  eager?: boolean;
 }
 
 /** One block, without the outer list — used for an in-article reference too. */
@@ -58,7 +65,14 @@ export const GlobalBlockShell: React.FC<{
    * reads it; every other block is laid out by its own shell as before.
    */
   inline?: boolean;
-}> = ({ block, inline = false }) => {
+  /**
+   * SPEED-04A — whether this region is above the fold. Forwarded to a
+   * promotional banner's media; see `PromoBanner`'s `eager` prop for why the
+   * `!inline` inference was not enough. Absent keeps that inference, so every
+   * existing caller is unchanged.
+   */
+  eager?: boolean;
+}> = ({ block, inline = false, eager }) => {
   /**
    * MON-01 — a PROMOTIONAL BANNER is drawn before the three shells, not inside
    * one of them.
@@ -83,6 +97,7 @@ export const GlobalBlockShell: React.FC<{
         blockId={block.id}
         inline={inline}
         responsive={block.responsive}
+        eager={eager}
       />
     );
   }
@@ -134,12 +149,12 @@ export const GlobalBlockShell: React.FC<{
   }
 };
 
-export const GlobalBlockRenderer: React.FC<Props> = ({ blocks, skipIds }) => {
+export const GlobalBlockRenderer: React.FC<Props> = ({ blocks, skipIds, eager }) => {
   const visible = skipIds ? blocks.filter((b) => !skipIds.has(b.id)) : blocks;
   if (visible.length === 0) return null;
   return (
     <div className="w-full space-y-0">
-      {visible.map((b) => <GlobalBlockShell key={b.id} block={b} />)}
+      {visible.map((b) => <GlobalBlockShell key={b.id} block={b} eager={eager} />)}
     </div>
   );
 };

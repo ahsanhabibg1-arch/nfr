@@ -39,7 +39,16 @@ export const HomeView: React.FC<HomeViewProps> = ({
       {topBlocks.length > 0 && <GlobalBlockRenderer blocks={topBlocks} />}
       {appearance?.introBannerStyle && appearance.introBannerHeadline && <IntroBanner config={appearance} />}
       <PageRenderer slots={slots as RenderedSlot[]} />
-      {bottomBlocks.length > 0 && <GlobalBlockRenderer blocks={bottomBlocks} />}
+      {/*
+        SPEED-04A — the BOTTOM region is below the fold by definition: it is the
+        last thing on the page. A promotional banner here was still being
+        fetched with `loading="eager"` and `fetchPriority="high"`, and React
+        hoists a preload from such an element — so an end-of-page banner was
+        competing with the hero for the first connections. `eager={false}` makes
+        it lazy; the top region keeps its eager treatment because it can
+        legitimately be the LCP element.
+      */}
+      {bottomBlocks.length > 0 && <GlobalBlockRenderer blocks={bottomBlocks} eager={false} />}
     </div>
   );
 };
