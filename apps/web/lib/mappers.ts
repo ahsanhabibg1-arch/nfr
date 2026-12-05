@@ -10,6 +10,9 @@ import {
 } from '../types';
 import { effectiveAlt, effectiveCaption, buildResponsiveSources } from './media/imageMeta';
 import { toDisciplineClassification } from './content/disciplineClassifications';
+import {
+  authorProfilePath, isProfilePublic, resolveAuthorPresentation, resolveMonogram,
+} from './cms/authorProfile';
 
 /**
  * Delivery URL for a stored object — the SAME gated proxy path the storage
@@ -217,13 +220,35 @@ export function toArticle(row: ArticleWithRelations): Article {
     workflowStatus,
     readTime: row.readTime ?? '',
     wordCount: row.wordCount ?? undefined,
+    /**
+     * AUTH-01C — the FULL editorial identity, resolved once, here.
+     *
+     * `monogram` and `profilePath` are computed by the shared helpers rather
+     * than by the components, which is the whole point of §5's "do not
+     * duplicate author-specific mapping logic across multiple components": the
+     * byline, the card and the profile header all receive the same two values
+     * and none of them can derive a different answer.
+     *
+     * `profilePath` is undefined unless the profile is PUBLISHED and not
+     * archived. A draft or withdrawn profile therefore yields a byline that
+     * still names its author and simply does not link — never a link to a 404.
+     */
     author: {
+      id: row.author.id,
+      slug: row.author.slug,
       name: row.author.name,
       role: row.author.role,
       avatar: row.author.avatar ?? undefined,
+      avatarAlt: row.author.avatarAlt ?? undefined,
       bio: row.author.bio ?? undefined,
       credentials: row.author.credentials ?? undefined,
       editorialBeat: row.author.editorialBeat ?? undefined,
+      entityType: row.author.entityType,
+      monogram: resolveMonogram(row.author),
+      profileIntro: row.author.profileIntro ?? undefined,
+      profilePath: isProfilePublic(row.author) ? authorProfilePath(row.author.slug) : undefined,
+      sameAs: row.author.sameAs,
+      presentation: resolveAuthorPresentation(row.author.presentation),
     },
     publishedAt: formatDate(row.publishedAt),
     updatedAt: formatDate(row.updatedAt),

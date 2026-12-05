@@ -1,7 +1,7 @@
 import React from 'react';
 import { resolveBranding } from '@/lib/cms/branding';
 import { PublicChrome } from '@/components/PublicChrome';
-import { getPublishedSearchIndex, getAllDisciplines } from '@/lib/content';
+import { getPublishedSearchIndex, getAllDisciplines, getPublicAuthorIndex } from '@/lib/content';
 import { getPublicNavigation } from '@/lib/cms/navigationService';
 import { getPublished, type FooterConfig } from '@/lib/cms/siteConfigService';
 import { getActiveAnnouncements } from '@/lib/cms/announcementService';
@@ -93,9 +93,12 @@ export default async function PublicLayout({ children }: { children: React.React
    */
   const editorMode = await isStaffDraftPreview();
 
-  const [searchArticles, searchDisciplines, nav, footer, announcements, footerTopBlocks, promoBanners, branding] = await Promise.all([
+  const [searchArticles, searchDisciplines, searchAuthors, nav, footer, announcements, footerTopBlocks, promoBanners, branding] = await Promise.all([
     getPublishedSearchIndex(),
     getAllDisciplines(),
+    // FIX-01 Task 01 — the author roster for the navbar search modal, in the
+    // SAME parallel batch, so it costs no extra round trip per page.
+    getPublicAuthorIndex(),
     getPublicNavigation(),
     getPublished<FooterConfig>('footer'),
     getActiveAnnouncements(2), // "two highest-priority announcements" — shown on every public page
@@ -123,6 +126,7 @@ export default async function PublicLayout({ children }: { children: React.React
       <PublicChrome
         searchArticles={searchArticles}
         searchDisciplines={searchDisciplines}
+        searchAuthors={searchAuthors}
         nav={nav}
         footer={footer}
         announcements={announcements}

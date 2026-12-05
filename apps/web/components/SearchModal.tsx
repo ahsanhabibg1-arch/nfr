@@ -1,7 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useMemo } from 'react';
-import { Discipline, SearchIndexItem } from '../types';
+import { Discipline, SearchIndexItem, AuthorIndexItem } from '../types';
 
 interface SearchModalProps {
   isOpen: boolean;
@@ -13,6 +13,8 @@ interface SearchModalProps {
   // Published content from the database (passed down from the server layout).
   searchArticles: SearchIndexItem[];
   searchDisciplines: Discipline[];
+  /** FIX-01 Task 01 — published, non-archived author profiles. */
+  searchAuthors?: AuthorIndexItem[];
 }
 
 export const SearchModal: React.FC<SearchModalProps> = ({
@@ -23,9 +25,10 @@ export const SearchModal: React.FC<SearchModalProps> = ({
   onSubmitQuery,
   searchArticles,
   searchDisciplines,
+  searchAuthors = [],
 }) => {
   const [query, setQuery] = useState('');
-  const [activeFilter, setActiveFilter] = useState<'all' | 'articles' | 'disciplines'>('all');
+  const [activeFilter, setActiveFilter] = useState<'all' | 'articles' | 'authors' | 'disciplines'>('all');
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -41,6 +44,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       return {
         articles: searchArticles.slice(0, 4),
         disciplines: searchDisciplines.slice(0, 3),
+        authors: [] as AuthorIndexItem[],
       };
     }
     return {
@@ -50,8 +54,25 @@ export const SearchModal: React.FC<SearchModalProps> = ({
       disciplines: searchDisciplines.filter(
         (d) => d.name.toLowerCase().includes(q) || d.summary.toLowerCase().includes(q) || d.tagline.toLowerCase().includes(q),
       ),
+      /*
+        FIX-01 Task 01 — the same haystack `/search/` scores against (name,
+        slug, editorial title, expertise, beat, introduction), lower-cased on
+        both sides so matching is case-insensitive and partial. Exact and
+        prefix matches are floated to the top, because somebody typing a
+        person's name wants that person first.
+      */
+      authors: searchAuthors
+        .filter((a) => `${a.name} ${a.role} ${a.intro} ${a.keywords}`.toLowerCase().includes(q))
+        .sort((a, b) => {
+          const rank = (x: AuthorIndexItem) => {
+            const n = x.name.toLowerCase();
+            return n === q ? 0 : n.startsWith(q) ? 1 : n.includes(q) ? 2 : 3;
+          };
+          return rank(a) - rank(b) || a.name.localeCompare(b.name);
+        })
+        .slice(0, 4),
     };
-  }, [query, searchArticles, searchDisciplines]);
+  }, [query, searchArticles, searchDisciplines, searchAuthors]);
 
   if (!isOpen) return null;
 
@@ -99,7 +120,7 @@ export const SearchModal: React.FC<SearchModalProps> = ({
 
         <div className="flex items-center gap-2 px-4 py-2 border-b border-stone-200 bg-[#EDE6D6]/40 text-xs font-sans">
           <span className="text-stone-500 text-[11px] uppercase tracking-wider font-semibold">Filter:</span>
-          {(['all', 'articles', 'disciplines'] as const).map((filter) => (
+          {(['all', 'articles', 'authors', 'disciplines'] as const).map((filter) => (
             <button
               key={filter}
               onClick={() => setActiveFilter(filter)}
@@ -122,6 +143,46 @@ export const SearchModal: React.FC<SearchModalProps> = ({
               <span className="text-xs font-mono">Enter →</span>
             </button>
           )}
+          {(activeFilter === 'all' || activeFilter === 'authors') && filteredResults.authors.length > 0 && (
+            <div>
+              <div className="text-[11px] uppercase tracking-widest font-sans font-bold text-[#8B5E3C] mb-2 px-2">
+                Authors &amp; Editorial Desks ({filteredResults.authors.length})
+              </div>
+              <div className="space-y-1">
+                {filteredResults.authors.map((a) => (
+                  /*
+                    A REAL ANCHOR, not a click handler on a div. The two groups
+                    above navigate through callbacks because they hand their
+                    selection back to the page; an author result goes straight
+                    to a canonical URL, and a link is what lets it be opened in
+                    a new tab, copied, or followed without JavaScript.
+                  */
+                  <a
+                    key={a.id}
+                    href={`/authors/${a.slug}/`}
+                    onClick={onClose}
+                    className="flex items-start gap-3 p-3 hover:bg-white rounded-sm transition-colors border border-transparent hover:border-stone-200"
+                  >
+                    {a.avatar ? (
+                      <img src={a.avatar} alt="" width={36} height={36} loading="lazy" className="h-9 w-9 shrink-0 rounded-full border border-stone-200 object-cover" />
+                    ) : (
+                      <span aria-hidden="true" data-nfr-fixed-surface className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[#0F1115] font-serif text-[11px] font-bold tracking-wide text-[#D4A757]">
+                        {a.monogram}
+                      </span>
+                    )}
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-[10px] font-semibold uppercase tracking-wider text-stone-500">
+                        {a.entityType === 'PERSON' ? 'Author' : 'Editorial Desk'}
+                      </span>
+                      <span className="block text-sm font-serif font-semibold text-stone-900">{a.name}</span>
+                      {a.role && <span className="block text-xs text-stone-600 font-sans">{a.role}</span>}
+                    </span>
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
           {(activeFilter === 'all' || activeFilter === 'articles') && filteredResults.articles.length > 0 && (
             <div>
               <div className="text-[11px] uppercase tracking-widest font-sans font-bold text-[#8B5E3C] mb-2 px-2">
@@ -169,7 +230,8 @@ export const SearchModal: React.FC<SearchModalProps> = ({
           )}
 
           {filteredResults.articles.length === 0 &&
-            filteredResults.disciplines.length === 0 && (
+            filteredResults.disciplines.length === 0 &&
+            filteredResults.authors.length === 0 && (
               <div className="text-center py-10 text-stone-500 font-sans">
                 <p className="text-sm">No editorial match found for &ldquo;{query}&rdquo;.</p>
                 <p className="text-xs text-stone-400 mt-1">Try searching for &ldquo;bull riding&rdquo;, &ldquo;streaming&rdquo;, or &ldquo;tickets&rdquo;.</p>

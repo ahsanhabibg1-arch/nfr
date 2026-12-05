@@ -84,6 +84,7 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
   const [
     articles, entitySeo, sectionConfigs, layouts, categories, disciplines, subcategories,
     hubs, events, editions, venues, competitors, coverage, infoPages, managedLegalPages,
+    authors,
   ] = await Promise.all([
     prisma.article.findMany({
       where: publicArticleWhere(),
@@ -126,6 +127,25 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
     prisma.infoPage.findMany({
       where: { slug: { in: LEGAL_PAGES.map((p) => p.slug) } },
       select: { slug: true },
+    }),
+    /*
+      AUTH-01F — public author profiles.
+
+      ONE QUERY FOR EVERY AUTHOR, with the publicly eligible article count
+      joined through `_count`, because thin-profile eligibility needs it and a
+      per-author count would be an N+1 inside the sitemap build. Only
+      PUBLISHED, non-archived profiles are even considered: a draft or withdrawn
+      profile is not a URL, so it is not a candidate to be excluded — it never
+      enters the list.
+    */
+    prisma.author.findMany({
+      where: { profileStatus: 'PUBLISHED', archivedAt: null },
+      orderBy: { slug: 'asc' },
+      select: {
+        id: true, slug: true, bio: true, profileBody: true, credentials: true,
+        editorialBeat: true, updatedAt: true,
+        _count: { select: { articles: { where: publicArticleWhere() } } },
+      },
     }),
   ]);
 
@@ -328,6 +348,41 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
   // Venues & competitors — existing content rule (candidates) + EntitySeo policy
   for (const v of venues) out.push({ family: 'venue', subject: { path: `/venues/${v.slug}/`, published: true, ...entity('VENUE', v.id) }, changeFrequency: 'monthly', priority: 0.5 });
   for (const c of competitors) out.push({ family: 'competitor', subject: { path: `/competitors/${c.slug}/`, published: true, ...entity('COMPETITOR', c.id) }, changeFrequency: 'monthly', priority: 0.5 });
+
+  /*
+    AUTH-01F — the authors directory and each public profile.
+
+    `contentEligible` carries the THIN-PROFILE rule, which is the same predicate
+    `isProfileSubstantive` applies when the page renders: a profile with no
+    prose, no attributes and no published article is content-noindex, so §8's
+    "avoid indexing empty or insufficiently developed profiles by default" is
+    enforced here by the shared policy rather than by a second rule that could
+    drift from the page. The editor's own `EntitySeo.noindex` is combined with
+    it by `entity('AUTHOR', …)`, additively — an editor can suppress a rich
+    profile and cannot promote a thin one.
+
+    The directory itself is unconditionally eligible: it is a real index page
+    whose content is the roster, and when the roster is empty the page renders
+    its empty state and no profile candidates exist to list anyway.
+  */
+  out.push({ family: 'directory', subject: { path: '/authors/', published: true }, changeFrequency: 'weekly', priority: 0.6 });
+  for (const a of authors) {
+    const substantive = a._count.articles > 0
+      && !!(a.bio?.trim() || a.profileBody?.trim() || a.credentials?.trim() || a.editorialBeat?.trim());
+    out.push({
+      family: 'author',
+      subject: {
+        path: `/authors/${a.slug}/`,
+        published: true,
+        contentEligible: substantive,
+        ...entity('AUTHOR', a.id),
+      },
+      // A real timestamp: when the author record last changed. Never `new Date()`.
+      lastModified: a.updatedAt,
+      changeFrequency: 'monthly',
+      priority: 0.5,
+    });
+  }
 
   // Edition coverage — only sections with published+verified rows (page is noindex when empty)
   for (const c of coverage) {

@@ -47,13 +47,58 @@ export async function audit(
   await prisma.auditLog.create({ data: { actorId, action, entityType, entityId: entityId ?? null, detail: detail ?? null } });
 }
 
+/**
+ * Field names an operator would recognise, for zod issue paths whose key is not
+ * the label on screen. Only the genuinely surprising ones are listed; anything
+ * absent falls back to the raw path, which for `slug`, `name` or `bio` is
+ * already the right word.
+ */
+const FIELD_LABELS: Record<string, string> = {
+  role: 'Editorial title',
+  credentials: 'Editorial expertise',
+  editorialBeat: 'Editorial beat',
+  profileIntro: 'Short introduction',
+  profileBody: 'Full profile biography',
+  bio: 'About the editorial desk',
+  avatarAlt: 'Author image alt text',
+  coverImageAlt: 'Cover image alt text',
+  sameAs: 'Verified external profile',
+};
+
 /** Normalize a thrown error (AuthzError / service error with `.code`) to an ActionResult. */
 export function toActionError(e: unknown): ActionResult {
   if (e instanceof AuthzError) {
     return { ok: false, code: e.code, error: e.code === 'unauthenticated' ? 'You must be signed in.' : 'You do not have permission to do that.' };
   }
   const code = (e as { code?: string })?.code;
-  if (code) return { ok: false, code, error: (e as Error).message, details: (e as { details?: unknown }).details };
+  if (code && code !== 'invalid_type' && code !== 'too_small' && code !== 'too_big') {
+    return { ok: false, code, error: (e as Error).message, details: (e as { details?: unknown }).details };
+  }
+
+  /*
+    FIX-01 — A REFUSED INPUT IS NOT AN UNEXPECTED ERROR.
+    
+    Every service here validates with zod, and a `ZodError` carries no `.code`
+    of the kind checked above — so a plain "the editorial title is required"
+    fell through to `console.error` and reached the operator as "Unexpected
+    server error." Measured in the FIX-01 UAT run: saving an author with an
+    empty Editorial Title produced exactly that, and the real reason was only
+    visible in the server log.
+    
+    So a validation failure is now reported as one, naming the fields. The
+    message is built from the zod issue paths, which are the field names the
+    form uses, so "role" reads as the control the operator left empty rather
+    than as a stack trace.
+  */
+  const issues = (e as { issues?: { path?: (string | number)[]; message?: string }[] }).issues;
+  if (Array.isArray(issues) && issues.length > 0) {
+    const named = issues.map((i) => {
+      const field = (i.path ?? []).join('.') || 'value';
+      return `${FIELD_LABELS[field] ?? field}: ${i.message ?? 'is invalid'}`;
+    });
+    return { ok: false, code: 'validation', error: named.join('; ') };
+  }
+
   console.error('[admin-action] unexpected error:', e);
   return { ok: false, code: 'error', error: 'Unexpected server error.' };
 }

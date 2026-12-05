@@ -145,8 +145,24 @@ describe('Stage 03 — H-06: the JSON-LD publisher', () => {
   it('author identity stays separate from publisher identity', () => {
     const ld = articleJsonLd(article(), { publisherName: 'Rodeo Desk Media' });
     expect((ld.author as { name: string }).name).toBe('Writer');
-    expect((ld.author as { '@type': string })['@type']).toBe('Person');
+    /**
+     * BOTH ARE NOW `Organization`, and that is the point of the test rather
+     * than a problem with it.
+     *
+     * AUTH-01F publishes an editorial desk as an Organization — which is what
+     * it is — so the author and the publisher share a schema type. What H-06
+     * guards is that they remain SEPARATE ENTITIES: different names, and the
+     * author carries its own `@id` so a consumer cannot conflate the desk that
+     * wrote the piece with the publication that published it. Asserting
+     * "author is Person" would now be asserting a falsehood about five of the
+     * six bylines on this site.
+     */
+    expect((ld.author as { '@type': string })['@type']).toBe('Organization');
     expect((ld.publisher as { '@type': string })['@type']).toBe('Organization');
+    expect((ld.author as { name: string }).name)
+      .not.toBe((ld.publisher as { name: string }).name);
+    expect((ld.author as { '@id'?: string })['@id'], 'the author is an identified entity, not an inline literal').toBeTruthy();
+    expect((ld.publisher as { '@id'?: string })['@id']).toBeUndefined();
   });
 
   it('the builders stay SYNCHRONOUS — no database access was introduced', () => {

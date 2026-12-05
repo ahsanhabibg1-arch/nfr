@@ -35,6 +35,17 @@ const Input = z.object({
   metaDescription: z.string().max(320).optional().nullable(),
   canonicalOverride: z.string().max(500).optional().nullable(),
   ogImage: z.string().max(500).optional().nullable(),
+  /**
+   * AUTH-01F — Open Graph title and description.
+   *
+   * OPTIONAL, and ABSENT MEANS "LEAVE ALONE" rather than "clear" (see the
+   * conditional spread in `upsertEntitySeo`). That matters because the existing
+   * landing-SEO form does not render these two fields and therefore never sends
+   * them: collapsing absent into `null` would make every save from that form
+   * silently erase OG text an author panel had set.
+   */
+  ogTitle: z.string().max(160).optional().nullable(),
+  ogDescription: z.string().max(320).optional().nullable(),
   noindex: z.boolean().default(false),
   intro: z.string().max(4000).regex(/^[^<>]*$/s, 'HTML is not allowed').optional().nullable(),
 });
@@ -59,6 +70,9 @@ export async function upsertEntitySeo(actor: Actor, entityType: LandingEntityTyp
     noindex: v.noindex,
     intro: v.intro?.trim() || null,
     updatedById: actor.id,
+    // Three-state: absent leaves the stored value, empty clears it, text replaces it.
+    ...(v.ogTitle === undefined ? {} : { ogTitle: v.ogTitle?.trim() || null }),
+    ...(v.ogDescription === undefined ? {} : { ogDescription: v.ogDescription?.trim() || null }),
   };
   const row = await prisma.entitySeo.upsert({
     where: { entityType_entityId: { entityType, entityId } },

@@ -4,6 +4,8 @@ import { listCategories, listTags, listAuthors, listSubcategories } from '@/lib/
 import { listArticleTypes, listArticleTypeAudit } from '@/lib/cms/articleTypeService';
 import { getArticleTypeRegistryHealth } from '@/lib/cms/articleTypeRegistry';
 import { AdminEditorialOrgPage } from '@/views/admin/AdminEditorialOrgPage';
+import { prisma } from '@/lib/db';
+import type { AuthorSeoValues } from '@/views/admin/AuthorWorkspace';
 
 export default async function Page() {
   const user = await requireUser();
@@ -13,11 +15,34 @@ export default async function Page() {
     listCategories(), listTags(), listAuthors(), listSubcategories({ lifecycle: 'all' }),
     listArticleTypes({ lifecycle: 'all' }), listArticleTypeAudit(20), getArticleTypeRegistryHealth(),
   ]);
+
+  /*
+    AUTH-01F — every author's shared EntitySeo row, in ONE query.
+
+    Read here rather than inside the workspace because the workspace is a client
+    component and this is the page that already fans out the rest of the tab's
+    data. One `findMany` over `entityType: 'AUTHOR'` rather than a request per
+    author: the SEO group must open with the stored values, since a blank field
+    that is then saved is a field that erases what was there.
+  */
+  const seoRows = await prisma.entitySeo.findMany({
+    where: { entityType: 'AUTHOR' },
+    select: {
+      entityId: true, seoTitle: true, metaDescription: true, canonicalOverride: true,
+      ogImage: true, ogTitle: true, ogDescription: true, noindex: true,
+    },
+  });
+  const authorSeo: Record<string, AuthorSeoValues> = {};
+  for (const r of seoRows) {
+    const { entityId, ...values } = r;
+    authorSeo[entityId] = values;
+  }
   return (
     <AdminEditorialOrgPage
       categories={categories}
       tags={tags}
       authors={authors}
+      authorSeo={authorSeo}
       subcategories={subcategories}
       articleTypes={articleTypes}
       articleTypeAudit={articleTypeAudit}

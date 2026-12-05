@@ -3,7 +3,10 @@ import { WorkflowStatus } from '@prisma/client';
 import { prisma } from './db';
 import { publicArticleWhere, isHiddenFixtureSlug } from './fixturePolicy';
 import { articleInclude, toArticle, toDiscipline } from './mappers';
-import { Article, Discipline, SearchIndexItem } from '../types';
+import { Article, Discipline, SearchIndexItem, AuthorIndexItem } from '../types';
+import { resolveMonogram } from './cms/authorProfile';
+import { readAuthorSnapshot } from './cms/authorSnapshot';
+import { publicAuthorWhere } from './cms/authorContent';
 import { PRIMARY_SECTIONS, SectionMeta, categoryArchiveSlug } from '../config/routes';
 import { ACTIVE_ONLY } from './cms/lifecycle';
 import { EVERGREEN_ARTICLE_TYPE_VALUES } from './content/articleTypes';
@@ -822,6 +825,54 @@ export async function getPublishedSearchIndex(): Promise<SearchIndexItem[]> {
     category: r.category.name,
     readTime: r.readTime ?? '',
   }));
+}
+
+/**
+ * FIX-01 Task 01 — public authors for the navbar search modal.
+ *
+ * SAME ELIGIBILITY AS `/search/`: PUBLISHED and not archived, which is
+ * deliberately NOT the sitemap's substantive rule. A desk with no articles yet
+ * is findable by a reader and still withheld from the index.
+ *
+ * Unbounded is fine here where it would not be for articles: this is a
+ * publication's editorial roster, not its archive. `SEARCH_INDEX_LIMIT` exists
+ * because the article index tracks the corpus; the author list does not.
+ */
+export async function getPublicAuthorIndex(): Promise<AuthorIndexItem[]> {
+  const rows = await prisma.author.findMany({
+    // FIX-01 — the SHARED predicate, so hiding a profile removes it from the
+    // navbar index at the same instant it leaves the directory.
+    where: publicAuthorWhere(),
+    orderBy: { name: 'asc' },
+    select: {
+      id: true, slug: true, name: true, role: true, monogram: true, avatar: true,
+      profileIntro: true, bio: true, credentials: true, editorialBeat: true, entityType: true,
+      publishedSnapshot: true,
+    },
+  });
+  return rows.map((a) => {
+    /*
+      FIX-01 — THE PUBLISHED VERSION, not the draft.
+
+      This array is embedded in the layout payload of EVERY public page, so a
+      draft read here is a draft shipped to every reader of the site. That is
+      exactly what the UAT measured: a draft-only edit to an author's
+      introduction appeared in the HTML of that author's own public profile,
+      through this index rather than through the page.
+    */
+    const live = readAuthorSnapshot(a.publishedSnapshot) ?? a;
+    return {
+      id: a.id,
+      slug: a.slug,
+      name: live.name,
+      role: live.role,
+      monogram: resolveMonogram({ name: live.name, monogram: live.monogram }),
+      avatar: live.avatar,
+      intro: (live.profileIntro ?? live.bio ?? '').slice(0, 180),
+      keywords: [a.slug, live.credentials, live.editorialBeat].filter(Boolean).join(' '),
+      entityType: live.entityType as 'ORGANIZATION' | 'PERSON',
+    };
+  });
 }
 
 // ---- Categories & disciplines ---------------------------------------------

@@ -50,6 +50,13 @@ export const STATIC_PUBLIC_ROUTES: ReadonlyArray<{ path: string; status: RouteSt
   // Stage 06-R (R-04). Indexable and a sitemap candidate; listed here because
   // this list is also the hand-checked route table S6 validates against.
   { path: '/coverage/', status: 'indexable', family: 'archive', detail: 'site-wide editorial archive' },
+  /**
+   * AUTH-01E. Indexable and a sitemap candidate, listed here for the same
+   * reason `/coverage/` is: this array doubles as the hand-checked route table
+   * the S6 audit validates against, and a public folder missing from it fails
+   * the route-coverage guard rather than quietly going unaudited.
+   */
+  { path: '/authors/', status: 'indexable', family: 'archive', detail: 'public editorial author directory' },
   { path: '/search/', status: 'noindex', family: 'search', detail: 'search results (noindex, follow)' },
   { path: '/login/', status: 'noindex', family: 'auth', detail: 'reader sign-in (noindex)' },
   { path: '/register/', status: 'noindex', family: 'auth', detail: 'reader registration (noindex)' },

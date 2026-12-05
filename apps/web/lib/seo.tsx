@@ -11,7 +11,7 @@
  */
 
 import type { Metadata } from 'next';
-import { Article, Discipline } from '../types';
+import { Article, Author, Discipline } from '../types';
 import { INDEX_FOLLOW, LEGACY_NOINDEX, type RobotsPolicy } from './seo/robots';
 import { PRODUCTION_SITE_URL } from './seo/canonical';
 import { articleUrl } from '../config/routes';
@@ -44,6 +44,20 @@ interface BuildMetaInput {
   authorName?: string;
   /** Absolute canonical URL overriding the path-derived one (same-site only, validated upstream). */
   canonical?: string;
+  /**
+   * AUTH-01F — Open Graph title and description, DISTINCT from the search
+   * result title and meta description.
+   *
+   * Both fall back to the search values when unset, which is exactly what this
+   * function did before they existed — so every existing caller renders
+   * byte-identical metadata and only a page that passes them changes.
+   *
+   * `ogTitle` is NOT run through `brandedTitle`. The social card already shows
+   * the site name beside the title, so appending the brand there produces
+   * "NFRGuide Competition Desk — NFRGuide · nfrguide.com".
+   */
+  ogTitle?: string;
+  ogDescription?: string;
 }
 
 function absolute(pathOrUrl: string | undefined): string {
@@ -75,6 +89,8 @@ export function buildMetadata({
   publishedTime,
   authorName,
   canonical: canonicalOverride,
+  ogTitle,
+  ogDescription,
 }: BuildMetaInput): Metadata {
   const robots = robotsPolicy ?? (noindex ? LEGACY_NOINDEX : INDEX_FOLLOW);
   const canonical = canonicalOverride || `${SITE_URL}${path}`;
@@ -82,6 +98,8 @@ export function buildMetadata({
   // Mirror the Phase 0 suffix behaviour without double-appending when the brand
   // is already present (root layout sets no template, so this is authoritative).
   const fullTitle = brandedTitle(title);
+  const socialTitle = ogTitle?.trim() || fullTitle;
+  const socialDescription = ogDescription?.trim() || description;
   return {
     title: { absolute: fullTitle },
     description,
@@ -89,8 +107,8 @@ export function buildMetadata({
     alternates: { canonical },
     robots: { index: robots.index, follow: robots.follow },
     openGraph: {
-      title: fullTitle,
-      description,
+      title: socialTitle,
+      description: socialDescription,
       url: canonical,
       type,
       images: [{ url: ogImage }],
@@ -99,8 +117,8 @@ export function buildMetadata({
     },
     twitter: {
       card: 'summary_large_image',
-      title: fullTitle,
-      description,
+      title: socialTitle,
+      description: socialDescription,
       images: [ogImage],
     },
   };
@@ -205,6 +223,149 @@ export function publisherOrganization(opts?: PublisherOptions): Record<string, u
   };
 }
 
+/**
+ * AUTH-01F — THE author entity node, shared by article markup and the profile
+ * page so the two can never describe the same desk differently.
+ *
+ * WHAT WAS WRONG BEFORE. Every article declared
+ * `author: { '@type': 'Person', name, jobTitle }`. Five of the six bylines on
+ * this site are editorial DESKS — "NFRGuide Competition Desk" is an
+ * organization, not a person — so the markup asserted a false identity type on
+ * essentially every article, and offered no `@id` and no `url`, which left the
+ * author as an anonymous inline literal that nothing could be joined to.
+ *
+ * THE IDENTIFIER STRATEGY, and why it is the slug rather than the row id.
+ *
+ * §8 asks for "a consistent author entity identifier strategy that avoids
+ * unnecessary identity changes when the display name changes". The `@id` is
+ * derived from the SLUG, not the display name, so renaming
+ * "Elena Morales" → "NFRGuide Competition Desk" leaves the entity identity
+ * untouched — which is exactly the churn the requirement names. The row id
+ * would be even more stable, but in this database the ids are historical
+ * (`author-elena-morales`) and an `@id` is published on every article page;
+ * emitting a retired person's name in the markup of every article is a worse
+ * outcome than re-identifying on the rare, explicit, redirect-accompanied slug
+ * change.
+ *
+ * `url` IS EMITTED ONLY FOR A PUBLIC PROFILE. §8: "No author schema URLs
+ * pointing to inaccessible or non-public profiles." `profilePath` is undefined
+ * unless the profile is published and not archived, so a hidden profile yields
+ * an entity with a name, a type and an identifier — and no link to a 404. The
+ * non-public `@id` is a root-relative fragment rather than a profile URL, so it
+ * does not imply a page that is not there.
+ *
+ * `sameAs` IS EMITTED ONLY WHEN THE OWNER ENTERED ONE. §8 forbids fabricating
+ * social profiles, affiliations and sameAs references, so there is no
+ * derivation here of any kind — an empty array becomes an absent property.
+ */
+export function authorEntityId(author: Pick<Author, 'slug' | 'profilePath'>): string {
+  if (author.profilePath) return `${SITE_URL}${author.profilePath}#identity`;
+  // Not a page URL, and not claimed to be one.
+  return `${SITE_URL}/#author-${author.slug ?? 'unknown'}`;
+}
+
+export function authorEntityNode(author: Author): Record<string, unknown> {
+  const sameAs = (author.sameAs ?? []).map((u) => u.trim()).filter(Boolean);
+  return {
+    // ORGANIZATION for an editorial desk, Person for a genuine individual
+    // contributor. One stored column decides both this and the CMS
+    // classification, so the two cannot contradict each other.
+    '@type': author.entityType === 'PERSON' ? 'Person' : 'Organization',
+    '@id': authorEntityId(author),
+    name: author.name,
+    ...(author.role ? { [author.entityType === 'PERSON' ? 'jobTitle' : 'description']: author.role } : {}),
+    ...(author.profilePath ? { url: `${SITE_URL}${author.profilePath}` } : {}),
+    ...(sameAs.length ? { sameAs } : {}),
+  };
+}
+
+/**
+ * ProfilePage for a public author profile (§8).
+ *
+ * `mainEntity` is the SAME node `articleJsonLd` emits, carrying the same
+ * `@id` — which is the whole point of sharing the builder: a consumer reading
+ * an article and then the profile sees one entity described twice, not two
+ * entities with the same name.
+ *
+ * Only information the page actually SHOWS reaches the markup. `description`
+ * comes from the intro or the biography the page renders, never from a
+ * generated sentence; `image` is emitted only when the page draws that image.
+ * That is the line between accurate structured data and cloaking, and it is the
+ * same rule `faqPageJsonLd` already follows.
+ */
+export function authorProfileJsonLd(input: {
+  author: Author;
+  /** Prose the page renders — intro, else biography. */
+  description?: string | null;
+  /** Count of publicly eligible articles the archive actually lists. */
+  publishedArticleCount?: number;
+}): Record<string, unknown> | null {
+  const { author } = input;
+  if (!author.profilePath) return null;
+  const url = `${SITE_URL}${author.profilePath}`;
+  const description = input.description?.trim();
+  const image = author.avatar?.trim();
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'ProfilePage',
+    '@id': `${url}#profilepage`,
+    url,
+    name: author.name,
+    ...(description ? { description } : {}),
+    mainEntity: {
+      ...authorEntityNode(author),
+      ...(image ? { image: absolute(image) } : {}),
+      ...(description ? { description } : {}),
+    },
+    ...(typeof input.publishedArticleCount === 'number'
+      ? {
+          mainEntityOfPage: url,
+          // The number the page displays, from the same count the archive
+          // paginates — so the markup cannot advertise a total the reader
+          // cannot reach.
+          interactionStatistic: {
+            '@type': 'InteractionCounter',
+            interactionType: 'https://schema.org/WriteAction',
+            userInteractionCount: input.publishedArticleCount,
+          },
+        }
+      : {}),
+  };
+}
+
+/**
+ * CollectionPage for the authors directory (§8).
+ *
+ * The `itemListElement` entries reference each author by the SAME `@id` the
+ * profile and the article markup use, so the directory is a list of known
+ * entities rather than a third description of them.
+ */
+export function authorsDirectoryJsonLd(input: {
+  authors: Author[];
+  name: string;
+  description: string;
+  path: string;
+}): Record<string, unknown> {
+  return {
+    '@context': 'https://schema.org',
+    '@type': 'CollectionPage',
+    '@id': `${SITE_URL}${input.path}#collection`,
+    url: `${SITE_URL}${input.path}`,
+    name: input.name,
+    description: input.description,
+    publisher: publisherOrganization(),
+    mainEntity: {
+      '@type': 'ItemList',
+      numberOfItems: input.authors.length,
+      itemListElement: input.authors.map((a, i) => ({
+        '@type': 'ListItem',
+        position: i + 1,
+        item: authorEntityNode(a),
+      })),
+    },
+  };
+}
+
 function resolveSchemaType(article: Article, opts?: ArticleJsonLdOptions): 'Article' | 'NewsArticle' {
   if (opts?.schemaType === 'NewsArticle') return 'NewsArticle';
   if (opts?.schemaType === 'Article') return 'Article';
@@ -220,11 +381,7 @@ export function articleJsonLd(article: Article, opts?: ArticleJsonLdOptions): Re
     image: absolute(article.heroImage),
     datePublished: article.publishedAt,
     dateModified: article.updatedAt || article.publishedAt,
-    author: {
-      '@type': 'Person',
-      name: article.author.name,
-      jobTitle: article.author.role,
-    },
+    author: authorEntityNode(article.author),
     // Stage 03 (H-06) + Stage 06-R (FC-03): the administrator's site name and
     // published logo when the page resolved them; the shipped defaults
     // otherwise. Author identity is separate above.

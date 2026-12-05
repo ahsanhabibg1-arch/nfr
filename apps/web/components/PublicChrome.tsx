@@ -5,7 +5,7 @@ import dynamic from 'next/dynamic';
 import { useRouter } from 'next/navigation';
 import { SiteHeader } from './SiteHeader';
 import { SiteFooter } from './SiteFooter';
-import { Discipline, SearchIndexItem } from '../types';
+import { Discipline, SearchIndexItem, AuthorIndexItem } from '../types';
 import { ROUTES, articleUrl } from '../config/routes';
 import type { PublicNavigation } from '../lib/cms/navTypes';
 import type { FooterConfig } from '../lib/cms/siteConfigService';
@@ -42,6 +42,8 @@ export interface PublicChromeProps {
   children: React.ReactNode;
   searchArticles?: SearchIndexItem[];
   searchDisciplines?: Discipline[];
+  /** FIX-01 Task 01 — public author profiles for the navbar search modal. */
+  searchAuthors?: AuthorIndexItem[];
   nav?: PublicNavigation;
   /** Published Site Experience → Footer config. */
   footer?: FooterConfig;
@@ -63,6 +65,7 @@ export const PublicChrome: React.FC<PublicChromeProps> = ({
   children,
   searchArticles = [],
   searchDisciplines = [],
+  searchAuthors = [],
   nav,
   footer,
   announcements = [],
@@ -122,6 +125,7 @@ export const PublicChrome: React.FC<PublicChromeProps> = ({
         isOpen={searchOpen}
         onClose={() => setSearchOpen(false)}
         searchArticles={searchArticles}
+        searchAuthors={searchAuthors}
         searchDisciplines={searchDisciplines}
         onSelectArticle={(a) => {
           setSearchOpen(false);

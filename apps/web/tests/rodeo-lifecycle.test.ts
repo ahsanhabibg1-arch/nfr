@@ -97,13 +97,16 @@ describe.runIf(available)('Rodeo Coverage archive lifecycle', () => {
        * convention: `Subcategory` (Batch 04-B), `ArticleType` (Batch 04-E) and
        * `InfoPage` (Page Manager Stage 1, where archiving withdraws a page from
        * the public site and the sitemap while keeping its row, revisions and
-       * audit trail). The list stays EXPLICIT rather than becoming a "contains"
-       * check, so an unintended `archivedAt` appearing on some other table is
+       * audit trail), `GlobalBlock` and `Author` (AUTH-01). The list stays
+       * EXPLICIT rather than becoming a "contains" check, so an unintended `archivedAt` appearing on some other table is
        * still caught; and the loop below also proves each newer column is
        * nullable with no default, i.e. that its migration rewrote no row either.
        */
       expect(cols.map((c) => c.table_name)).toEqual([
-        'ArticleType', 'Discipline', 'InfoPage', 'RodeoEvent', 'RodeoEventEdition', 'RodeoHub', 'Subcategory', 'Venue',
+        // AUTH-01 — `Author.archivedAt` withdraws a public author profile while
+        // keeping the byline on every article that already carries it.
+        'ArticleType', 'Author', 'Discipline', 'GlobalBlock', 'InfoPage',
+        'RodeoEvent', 'RodeoEventEdition', 'RodeoHub', 'Subcategory', 'Venue',
       ]);
       for (const c of cols) {
         // Nullable with no default ⇒ the migration rewrote no row, and every

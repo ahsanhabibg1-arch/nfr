@@ -8,18 +8,187 @@ datasource db {
 }
 
 /// Editorial byline identity (distinct from auth User — Master Reqs §7.1 authors).
+///
+/// AUTH-01 turned this row from a BYLINE LABEL into a PUBLISHED EDITORIAL
+/// IDENTITY with a public profile page at `/authors/<slug>/`. Every field added
+/// below is additive and either nullable or defaulted, so the pre-AUTH-01
+/// application keeps working against a migrated database: it simply reads the
+/// six columns it already knew about and never looks at the rest.
+///
+/// WHAT DID NOT CHANGE, deliberately. `id`, `slug`, `name`, `role`, `bio`,
+/// `credentials` and `editorialBeat` keep their meaning and their character
+/// budgets (1000 / 300 / 200), because articles reference `id` and the public
+/// byline card already renders the other six. AUTH-01A corrects slugs IN PLACE
+/// through a data update; nothing deletes and recreates an author, which would
+/// break `Article.authorId` and every indexed article URL that depends on it.
 model Author {
   id            String    @id @default(uuid())
   slug          String    @unique
   name          String
+  /// Editorial Title in the CMS vocabulary ("Name → Author Name, Role/Title →
+  /// Editorial Title"). The COLUMN keeps its name so no existing read breaks.
   role          String
   avatar        String?
+  /// "About the Editorial Desk" (1000 characters, enforced in the service).
   bio           String?
+  /// Editorial Expertise (300 characters).
   credentials   String?
+  /// Editorial Beat (200 characters).
   editorialBeat String?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
   articles      Article[]
+
+  /**
+   * ── AUTH-01: identity ───────────────────────────────────────────────
+   */
+
+  /// Organization (an editorial desk) or Person (a genuine individual
+  /// contributor). This ONE column is both the CMS classification and the
+  /// schema.org author type, which is how "Author schema entity type,
+  /// synchronized with Identity" is satisfied by construction: there is no
+  /// second field that could disagree with it.
+  ///
+  /// Defaults to ORGANIZATION because every author this publication has is an
+  /// editorial desk, so the migration needs no backfill pass and a row created
+  /// by the pre-AUTH-01 code path still classifies correctly.
+  entityType AuthorEntityType @default(ORGANIZATION)
+
+  /// The letters the branded avatar draws when there is no image (CD, ET, …).
+  /// Nullable: the avatar component derives initials from `name` when unset,
+  /// so a new author needs no image asset and no manual monogram.
+  monogram String?
+
+  /**
+   * ── AUTH-01: profile content ────────────────────────────────────────
+   */
+
+  /// Short introduction for the profile hero, the author card and the
+  /// directory. SEPARATE from `bio` because §4 Group 02 asks for both and
+  /// because reusing `bio` would have made the 1000-character "About" text the
+  /// directory blurb on every card.
+  profileIntro String?
+
+  /// Long-form profile biography, shown only on the profile page. Kept clear
+  /// of the `bio` contract exactly as §4 Group 02 requires, so the byline card
+  /// and the article page keep rendering the text they render today.
+  profileBody String?
+
+  /**
+   * ── AUTH-01: media ──────────────────────────────────────────────────
+   */
+
+  /// Contextual ALT for `avatar`. An asset's own ALT describes the picture in
+  /// general; this describes it as this author's portrait.
+  avatarAlt     String?
+  coverImage    String?
+  coverImageAlt String?
+
+  /**
+   * ── AUTH-01: presentation and publishing ────────────────────────────
+   */
+
+  /// Group 05 presentation choices, validated by `authorPresentationSchema`.
+  /// JSON rather than a dozen booleans, following `Competitor.guide` — the
+  /// established shape in this schema for a bounded, CMS-managed option set
+  /// that nothing joins or filters on.
+  presentation Json?
+
+  /// Verified external profile URLs, emitted as schema.org `sameAs`. Empty by
+  /// default and never populated by code: §4 Group 06 forbids fabricating
+  /// social profiles, so only an owner-entered, validated URL reaches it.
+  sameAs String[] @default([])
+
+  /// Public profile lifecycle, reusing the project's existing enum. Only
+  /// PUBLISHED is public; DRAFT, IN_REVIEW, APPROVED, SCHEDULED and ARCHIVED
+  /// all mean "no public profile page", so an unfinished profile cannot leak.
+  ///
+  /// Defaults to DRAFT so a newly created author has no public page until
+  /// somebody says so — and hiding a profile only removes the PAGE. The byline
+  /// identity on the author's articles is untouched, which is the §4 Group 07
+  /// rule that a hidden profile must not strip an article's author.
+  profileStatus      WorkflowStatus @default(DRAFT)
+  profilePublishedAt DateTime?
+
+  /// FIX-01 Task 03 — THE LIVE VERSION, and the reason the columns above are
+  /// now a working draft.
+  ///
+  /// EXACTLY THE `InfoPage.publishedSnapshot` SHAPE, and for exactly its
+  /// reason (see that model's own note, recorded as defect D-09): before it
+  /// existed, editing a published page meant either showing visitors the
+  /// half-finished edit or unpublishing the page to work on it. An author
+  /// profile had the same defect — every change saved in the workspace was
+  /// immediately live — and §3 asks for the same fix: "saving draft changes
+  /// must preserve the currently published public version until Publish
+  /// Changes is explicitly executed".
+  ///
+  /// Holding the live version as ONE JSON snapshot separates the two states
+  /// with a single column. The public reads the snapshot; the workspace writes
+  /// the draft columns; publication copies draft to snapshot in one
+  /// transaction, so identity, media, biography, presentation and SEO can
+  /// never go live as a mix of two versions.
+  ///
+  /// NULL means never published. Distinct from "published then withdrawn",
+  /// which is `archivedAt` plus a retained snapshot.
+  ///
+  /// NOT snapshotted: `id` and `slug`. The slug is the profile's ADDRESS, not
+  /// its content — a slug change moves the real URL and writes its redirect at
+  /// save time, because a URL that exists in two versions at once is not a
+  /// draft, it is two pages.
+  publishedSnapshot Json?
+
+  /// FIX-01 Task 03 — VISIBILITY, a third thing after status and indexing.
+  ///
+  /// §3 requires profile publishing status, public visibility and
+  /// search-engine indexing eligibility to be separate, and Task 02 lists
+  /// Hide/Show and Publish/Unpublish as different actions. They answer
+  /// different questions:
+  ///
+  ///   profileStatus + snapshot   is there a published version at all?
+  ///   profileHidden              is that version being served right now?
+  ///   EntitySeo.noindex          may search engines index it?
+  ///
+  /// Hiding takes the page down without discarding the published version, so
+  /// Show restores it exactly. Unpublishing discards the snapshot. Neither
+  /// touches `Article.authorId`: a hidden author still signs their articles,
+  /// and the byline simply stops linking.
+  profileHidden Boolean @default(false)
+
+  /// Matches the `archivedAt IS NULL` convention `publicArticleWhere()` uses.
+  archivedAt DateTime?
+
+  featuredArticles AuthorFeaturedArticle[]
+
+  @@index([profileStatus, archivedAt])
+}
+
+/// Whether an author is an editorial desk or an individual (AUTH-01A).
+enum AuthorEntityType {
+  ORGANIZATION
+  PERSON
+}
+
+/// Owner-curated, ORDERED featured articles on a public author profile
+/// (AUTH-01B Group 04).
+///
+/// NOT a second article-to-author assignment system, which §4 Group 04
+/// forbids: `Article.authorId` remains the only thing that decides who wrote an
+/// article, and the service refuses a row here unless the article is already
+/// assigned to this author and publicly eligible. This table only records
+/// WHICH of those articles the owner wants pinned, and in WHAT ORDER.
+///
+/// Both sides cascade, so deleting an article or an author cannot strand a
+/// pinned reference — the same shape as `ArticleCompetitor`.
+model AuthorFeaturedArticle {
+  authorId  String
+  articleId String
+  sortOrder Int     @default(0)
+  author    Author  @relation(fields: [authorId], references: [id], onDelete: Cascade)
+  article   Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+
+  @@id([authorId, articleId])
+  @@index([articleId])
+  @@index([authorId, sortOrder])
 }
 
 /// One of the five approved primary sections (and future sub-sections).
@@ -228,6 +397,7 @@ model Article {
   searchVector        Unsupported("tsvector")?       @default(dbgenerated("((((setweight(to_tsvector('english'::regconfig, COALESCE(title, ''::text)), 'A'::\"char\") || setweight(to_tsvector('english'::regconfig, COALESCE(deck, ''::text)), 'B'::\"char\")) || setweight(to_tsvector('english'::regconfig, COALESCE(excerpt, ''::text)), 'B'::\"char\")) || setweight(to_tsvector('english'::regconfig, COALESCE(subcategory, ''::text)), 'C'::\"char\")) || setweight(to_tsvector('english'::regconfig, COALESCE(\"articleType\", ''::text)), 'C'::\"char\"))"))
   affiliatePlacements AffiliatePlacement[]
   competitors         ArticleCompetitor[]
+  featuredByAuthors   AuthorFeaturedArticle[]
   author              Author                         @relation(fields: [authorId], references: [id])
   category            Category                       @relation(fields: [categoryId], references: [id])
   /// Batch 04-B — COMPOSITE foreign key: (categoryId, subcategoryId) must match
@@ -1523,6 +1693,13 @@ model EntitySeo {
   metaDescription   String?
   canonicalOverride String?
   ogImage           String?
+  /// AUTH-01F Group 06 — Open Graph title and description, distinct from the
+  /// search-result title and meta description. Nullable, and every reader falls
+  /// back to `seoTitle` / `metaDescription` when they are unset, so adding them
+  /// changes no existing page's output. Shared across every landing entity
+  /// because the store is shared; only the author panel exposes them today.
+  ogTitle           String?
+  ogDescription     String?
   noindex           Boolean           @default(false)
   intro             String?
   updatedById       String?
@@ -1909,6 +2086,11 @@ enum LandingEntityType {
   VENUE
   COMPETITOR
   SECTION
+  /// AUTH-01F — public author profiles reuse the shared EntitySeo/EntityFaq
+  /// store rather than growing SEO columns of their own, so author profiles get
+  /// the same canonical normaliser, additive-only noindex and sitemap policy
+  /// every other landing entity already answers to.
+  AUTHOR
 }
 
 /// CMS-editable display metadata for the five primary sections (Batch 28 — G-01).

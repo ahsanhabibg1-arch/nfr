@@ -70,13 +70,72 @@ export type ArticleType =
 
 export type DisclosureType = 'none' | 'affiliate' | 'sponsored' | 'editorial-independent';
 
+/**
+ * The editorial identity a public surface renders.
+ *
+ * AUTH-01C widened this from six display fields to the whole identity, because
+ * the three shared presentation components need things the old shape could not
+ * express:
+ *
+ *   - `id` and `slug`  — a stable structured-data `@id` that survives a rename.
+ *   - `entityType`     — Organization vs Person, in the markup AND in the
+ *                        labels ("About the Editorial Desk" vs "the Author").
+ *   - `monogram`       — one resolved value, so the byline and the card cannot
+ *                        draw different letters for the same author.
+ *   - `profilePath`    — `null` when the author has no PUBLIC profile, which is
+ *                        what makes a byline degrade from a link to plain text
+ *                        instead of pointing at a 404. Hiding a profile never
+ *                        removes the byline itself (AUTH-01 §4 Group 07).
+ *
+ * Every added field is OPTIONAL or defaulted by the mapper, so the mock
+ * editorial fixtures and any caller that builds an `Author` literal keep
+ * compiling.
+ */
 export interface Author {
+  id?: string;
+  slug?: string;
   name: string;
+  /** Editorial Title. */
   role: string;
   avatar?: string;
+  avatarAlt?: string;
+  /** Optional profile cover image, shown only on the profile page. */
+  coverImage?: string;
+  coverImageAlt?: string;
   bio?: string;
   credentials?: string;
   editorialBeat?: string;
+  entityType?: 'ORGANIZATION' | 'PERSON';
+  /** Resolved by `resolveMonogram` — never derived again downstream. */
+  monogram?: string;
+  /** Short profile introduction. */
+  profileIntro?: string;
+  /** Canonical public profile path, or undefined when there is no public page. */
+  profilePath?: string;
+  /** Verified external profile URLs, for schema.org `sameAs`. */
+  sameAs?: string[];
+  /** Resolved Group 05 presentation choices. */
+  presentation?: AuthorPresentationChoices;
+}
+
+/**
+ * The subset of Group 05 presentation the PUBLIC components consume.
+ *
+ * Structurally compatible with `AuthorPresentation` in
+ * `lib/cms/authorProfile.ts` (which is the authority and the validator) but
+ * declared here so `types/index.ts` stays free of imports from `lib/`, as it is
+ * today.
+ */
+export interface AuthorPresentationChoices {
+  profileLayout: 'standard' | 'feature';
+  cardLayout: 'columns' | 'stacked';
+  avatarShape: 'circle' | 'square';
+  bylineShowTitle: boolean;
+  showCoverImage: boolean;
+  showExpertise: boolean;
+  showEditorialBeat: boolean;
+  showFeaturedArticles: boolean;
+  showEditorialCommitment: boolean;
 }
 
 /**
@@ -443,6 +502,28 @@ export interface LearningItem {
 export interface BreadcrumbItem {
   label: string;
   path?: string;
+}
+
+/**
+ * FIX-01 Task 01 — a public author, for the navbar search modal.
+ *
+ * Deliberately tiny: the modal ships this array to the browser inside the
+ * layout payload, so it carries what a result row DRAWS and nothing else. The
+ * full profile is one navigation away.
+ */
+export interface AuthorIndexItem {
+  id: string;
+  slug: string;
+  name: string;
+  /** Editorial Title. */
+  role: string;
+  /** Resolved upstream by `resolveMonogram` — never derived in the component. */
+  monogram: string;
+  avatar: string | null;
+  intro: string;
+  /** Extra haystack: expertise and beat, so the modal matches what /search/ matches. */
+  keywords: string;
+  entityType: 'ORGANIZATION' | 'PERSON';
 }
 
 /** Lightweight published-article index row used by the client search modal. */

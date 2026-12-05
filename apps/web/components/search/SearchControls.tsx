@@ -58,7 +58,7 @@ export function SearchControls(props: SearchControlsProps) {
           value={q}
           onChange={(e) => setQ(e.target.value)}
           maxLength={160}
-          placeholder="Search published articles, disciplines and sections…"
+          placeholder="Search articles, authors, disciplines and sections…"
           aria-label="Search NFRGuide"
           className="w-full bg-transparent text-sm sm:text-base text-stone-900 placeholder-stone-400 focus:outline-none"
         />
@@ -80,6 +80,8 @@ export function SearchControls(props: SearchControlsProps) {
             <option value="discipline">Disciplines</option>
             <option value="section">Sections</option>
             <option value="rodeo">Rodeo events</option>
+            {/* FIX-01 Task 01 — public author profiles are a searchable type. */}
+            <option value="author">Authors</option>
           </select>
         </label>
 

@@ -311,11 +311,73 @@ describe('Stage 09 Task C — Article JSON-LD is factual and complete', () => {
     expect(img).toMatch(/^https?:\/\//);
   });
 
-  it('names a Person author only from the record', () => {
-    const ld = seo.articleJsonLd(article()) as { author: Record<string, unknown> };
-    expect(ld.author['@type']).toBe('Person');
-    expect(ld.author.name).toBe('Reporter Name');
-    expect(ld.author.jobTitle).toBe('Staff Writer');
+  /**
+   * AUTH-01F changed the author node's TYPE, and only its type.
+   *
+   * Every article used to declare `author: { '@type': 'Person' }`, but five of
+   * this publication's six bylines are editorial DESKS — an Organization is
+   * what "NFRGuide Competition Desk" is — so the old markup asserted a false
+   * identity type on essentially every article. The type now follows the
+   * record's own `entityType`, which is the same single column that drives the
+   * CMS classification, so the two cannot disagree.
+   *
+   * What this test still pins is the original point: the author's identity is
+   * taken FROM THE RECORD and nothing about it is invented.
+   */
+  it('names the author from the record, with the type the record declares', () => {
+    const organization = seo.articleJsonLd(article()) as { author: Record<string, unknown> };
+    // No `entityType` on the fixture ⇒ Organization, matching the database
+    // column's own default, because every byline here is a desk.
+    expect(organization.author['@type']).toBe('Organization');
+    expect(organization.author.name).toBe('Reporter Name');
+    expect(organization.author.description).toBe('Staff Writer');
+
+    const person = seo.articleJsonLd(
+      article({ author: { name: 'Reporter Name', role: 'Staff Writer', entityType: 'PERSON' } }),
+    ) as { author: Record<string, unknown> };
+    expect(person.author['@type']).toBe('Person');
+    expect(person.author.name).toBe('Reporter Name');
+    // A person has a job title; an organization has a description.
+    expect(person.author.jobTitle).toBe('Staff Writer');
+  });
+
+  /**
+   * §8 — no author schema URL may point at a non-public profile, and the entity
+   * identifier must not change when the display NAME changes.
+   */
+  it('publishes an author url only for a public profile, and an @id keyed to the slug', () => {
+    const base = { name: 'Reporter Name', role: 'Staff Writer' };
+    const hidden = seo.articleJsonLd(article()) as { author: Record<string, unknown> };
+    expect(hidden.author.url, 'a profile that is not public must publish no url').toBeUndefined();
+
+    const withProfile = seo.articleJsonLd(
+      article({ author: { ...base, slug: 'competition-desk', profilePath: '/authors/competition-desk/' } }),
+    ) as { author: Record<string, unknown> };
+    expect(String(withProfile.author.url)).toMatch(/\/authors\/competition-desk\/$/);
+    expect(String(withProfile.author['@id'])).toMatch(/\/authors\/competition-desk\/#identity$/);
+
+    // The @id is derived from the SLUG, so renaming the desk does not
+    // re-identify the entity.
+    const renamed = seo.articleJsonLd(
+      article({
+        author: {
+          ...base,
+          name: 'A Completely Different Desk Name',
+          slug: 'competition-desk',
+          profilePath: '/authors/competition-desk/',
+        },
+      }),
+    ) as { author: Record<string, unknown> };
+    expect(renamed.author['@id']).toBe(withProfile.author['@id']);
+  });
+
+  /** §8 forbids fabricating sameAs references. */
+  it('emits sameAs only when the owner entered one', () => {
+    expect((seo.articleJsonLd(article()).author as Record<string, unknown>).sameAs).toBeUndefined();
+    const withSame = seo.articleJsonLd(
+      article({ author: { name: 'Reporter Name', role: 'Staff Writer', sameAs: ['https://example.org/desk'] } }),
+    ).author as Record<string, unknown>;
+    expect(withSame.sameAs).toEqual(['https://example.org/desk']);
   });
 
   it('fabricates no ratings, offers, awards or results', () => {

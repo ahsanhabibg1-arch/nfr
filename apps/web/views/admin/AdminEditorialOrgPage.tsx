@@ -1,18 +1,21 @@
 'use client';
 
-import React, { useState, useTransition } from 'react';
+import React, { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
 import { AdminTabs } from '../../components/admin/AdminTabs';
 import { AdminModal } from '../../components/admin/AdminModal';
 import { MediaPickerModal } from '../../components/admin/editor/MediaPickerModal';
 import type { CategoryRow, TagRow, AuthorRow, SubcategoryRow } from '../../lib/cms/taxonomyService';
+import { AuthorWorkspace, STATE_LABEL, type AuthorFormState, type AuthorSeoValues } from './AuthorWorkspace';
 import type { ArticleTypeRow } from '../../lib/cms/articleTypeService';
 import type { ArticleSchemaTypeName } from '../../lib/content/articleTypeShape';
 import {
   createCategoryAction, updateCategoryAction, deleteCategoryAction,
   createTagAction, updateTagAction, deleteTagAction,
-  createAuthorAction, updateAuthorAction, deleteAuthorAction,
+  createAuthorAction, updateAuthorAction, deleteAuthorAction, saveAuthorSeoAction,
+  publishAuthorProfileAction, setAuthorProfileHiddenAction, unpublishAuthorProfileAction,
+  setAuthorArchivedAction,
   createSubcategoryAction, updateSubcategoryAction,
   setSubcategoryArchivedAction, deleteSubcategoryAction,
 } from '../../app/admin/taxonomy-actions';
@@ -33,6 +36,8 @@ export interface ArticleTypeAuditEntry {
 
 interface Props {
   categories: CategoryRow[]; tags: TagRow[]; authors: AuthorRow[];
+  /** AUTH-01F — each author's stored EntitySeo row, keyed by author id. */
+  authorSeo: Record<string, AuthorSeoValues>;
   /** Batch 04-B — includes archived rows; the tab filters them client-side. */
   subcategories: SubcategoryRow[];
   canTaxonomy: boolean; canAuthors: boolean;
@@ -61,8 +66,20 @@ interface Props {
   canArticleTypeSchema?: boolean;
 }
 
+/** FIX-01 Task 02 — one row style for every item in the Actions menu. */
+const ACTION_ITEM = 'block w-full rounded px-2.5 py-1.5 text-left text-[11px] text-stone-700 hover:bg-stone-100 disabled:opacity-40';
+
+/** Publication-state badge tones, keyed by the same states the service reports. */
+const STATE_TONE: Record<string, string> = {
+  live: 'bg-emerald-100 text-emerald-800',
+  hidden: 'bg-amber-100 text-amber-900',
+  draft: 'bg-stone-200 text-stone-700',
+  unpublished: 'bg-stone-200 text-stone-700',
+  archived: 'bg-rose-100 text-rose-800',
+};
+
 export const AdminEditorialOrgPage: React.FC<Props> = ({
-  categories, tags, authors, subcategories, canTaxonomy, canAuthors,
+  categories, tags, authors, authorSeo, subcategories, canTaxonomy, canAuthors,
   articleTypes = [], articleTypeAudit = [], articleTypeSource = 'fallback', articleTypeMissing = [],
   canArticleTypes = false, canArticleTypeSeo = false, canArticleTypeSchema = false,
 }) => {
@@ -163,25 +180,144 @@ export const AdminEditorialOrgPage: React.FC<Props> = ({
       router.refresh();
     });
   };
-  const [authForm, setAuthForm] = useState({ name: '', role: '', bio: '', credentials: '', editorialBeat: '' });
-  const [originalAuthorDetails, setOriginalAuthorDetails] = useState({ bio: '', credentials: '', editorialBeat: '' });
+  /**
+   * AUTH-01B — the byline editor is now the AUTHOR WORKSPACE.
+   *
+   * `authRow` carries the whole row rather than just its id, because the
+   * workspace prefills forty controls and `AuthorRow` is already the shape the
+   * list was given. `authSeo` is the author's shared `EntitySeo` row, fetched by
+   * the page and passed down, so the SEO group opens with the stored values
+   * instead of blank fields that would then be saved over them.
+   */
+  /**
+   * FIX-01 — the open byline is DERIVED from the list, not copied from it.
+   *
+   * It used to be a snapshot taken when the dialog opened, which went stale the
+   * moment anything changed: creating an author left the workspace still
+   * believing `row` was null, so Coverage & Articles kept saying "save this
+   * byline first" about a byline that had just been saved, and the footer never
+   * learned it now had a published version. Deriving from `authors` means every
+   * `router.refresh()` flows straight back into the open dialog.
+   */
+  const authRow = useMemo(() => authors.find((a) => a.id === authId) ?? null, [authors, authId]);
+  /* FIX-01 Task 02 — list search and status filter. */
+  const [authQuery, setAuthQuery] = useState('');
+  const [authState, setAuthState] = useState('all');
+  const visibleAuthors = useMemo(() => {
+    const q = authQuery.trim().toLowerCase();
+    return authors.filter((a) => {
+      if (authState !== 'all' && a.publicationState !== authState) return false;
+      if (!q) return true;
+      return `${a.name} ${a.slug} ${a.role}`.toLowerCase().includes(q);
+    });
+  }, [authors, authQuery, authState]);
   const openAuth = (a?: AuthorRow) => {
     setAuthId(a?.id ?? null);
-    setAuthForm({ name: a?.name ?? '', role: a?.role ?? '', bio: a?.bio ?? '', credentials: a?.credentials ?? '', editorialBeat: a?.editorialBeat ?? '' });
-    setOriginalAuthorDetails({ bio: a?.bio ?? '', credentials: a?.credentials ?? '', editorialBeat: a?.editorialBeat ?? '' });
+    setAuthNotice(null);
     setAuthModal(true);
   };
-  const saveAuth = () => startTransition(async () => {
-    const { name, role, bio, credentials, editorialBeat } = authForm;
-    const r = authId ? await updateAuthorAction(authId, {
-      name,
-      role,
-      bio: bio === originalAuthorDetails.bio ? undefined : bio,
-      credentials: credentials === originalAuthorDetails.credentials ? undefined : credentials,
-      editorialBeat: editorialBeat === originalAuthorDetails.editorialBeat ? undefined : editorialBeat,
-    }) : await createAuthorAction(authForm);
-    if (r.ok) { setAuthModal(false); flash('Author saved.'); router.refresh(); } else flash(r.error);
+
+  /**
+   * ONE SAVE, TWO SERVICES — and they are genuinely two stores.
+   *
+   * Identity, profile, media, presentation and publishing live on `Author`;
+   * SEO lives in the shared `EntitySeo` table every other landing entity uses.
+   * The byline is saved first, because the SEO row is keyed by the author id and
+   * a create has no id until it exists. A failed SEO save is reported without
+   * claiming the byline failed, since the byline really was written.
+   */
+  const [authNotice, setAuthNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+
+  /**
+   * FIX-01 Task 03 — Save Draft and Publish are one save followed by an
+   * optional publish, in that order and never the other way round.
+   *
+   * Publishing copies the DRAFT COLUMNS to the snapshot, so the draft has to be
+   * written first or Publish would ship the previously saved version and the
+   * operator's newest edit would vanish. `publish` is therefore a flag on the
+   * same path rather than a separate one.
+   */
+  const saveAuthInner = (form: AuthorFormState, publish: boolean) => startTransition(async () => {
+    const payload = {
+      name: form.name,
+      role: form.role,
+      slug: form.slugManual ? form.slug : undefined,
+      entityType: form.entityType,
+      monogram: form.monogram,
+      profileIntro: form.profileIntro,
+      bio: form.bio,
+      credentials: form.credentials,
+      editorialBeat: form.editorialBeat,
+      profileBody: form.profileBody,
+      avatar: form.avatar.url,
+      avatarAlt: form.avatar.alt,
+      coverImage: form.cover.url,
+      coverImageAlt: form.cover.alt,
+      presentation: form.presentation,
+      sameAs: form.sameAs.filter((u) => u.trim()),
+      profileStatus: form.profileStatus,
+      archived: form.archived,
+      featuredArticleIds: form.featuredArticleIds,
+    };
+
+    let id = authId;
+    let redirectNote = '';
+    if (id) {
+      const r = await updateAuthorAction(id, payload);
+      if (!r.ok) { setAuthNotice({ tone: 'error', text: r.error }); return; }
+      if (r.redirectWritten) redirectNote = ` A permanent redirect to /authors/${r.slug}/ was recorded.`;
+    } else {
+      const r = await createAuthorAction(payload);
+      if (!r.ok) { setAuthNotice({ tone: 'error', text: r.error }); return; }
+      id = r.id;
+      setAuthId(id);
+    }
+
+    const seo = await saveAuthorSeoAction(id, {
+      seoTitle: form.seoTitle,
+      metaDescription: form.metaDescription,
+      canonicalOverride: form.canonicalOverride,
+      ogImage: form.ogImage,
+      ogTitle: form.ogTitle,
+      ogDescription: form.ogDescription,
+      noindex: form.noindex,
+    });
+    if (!seo.ok) { setAuthNotice({ tone: 'error', text: `Draft saved, but its SEO settings were not: ${seo.error}` }); router.refresh(); return; }
+
+    if (publish) {
+      const p = await publishAuthorProfileAction(id);
+      if (!p.ok) { setAuthNotice({ tone: 'error', text: `Draft saved, but publishing failed: ${p.error}` }); router.refresh(); return; }
+      setAuthNotice({ tone: 'ok', text: `Published. The public profile now shows these changes.${redirectNote}` });
+    } else {
+      setAuthNotice({ tone: 'ok', text: `Draft saved. The public profile is unchanged until you press Publish.${redirectNote}` });
+    }
+    router.refresh();
   });
+
+  const saveAuth = (form: AuthorFormState) => saveAuthInner(form, false);
+  const publishAuth = (form: AuthorFormState) => saveAuthInner(form, true);
+
+  /**
+   * FIX-01 Task 02 — the list's lifecycle actions.
+   *
+   * Each confirms before acting, because every one of them changes what the
+   * public sees. `window.confirm` rather than a bespoke dialog: this page
+   * already uses `AdminModal` for destructive deletes, and a second modal
+   * system for four one-line confirmations would be more surface than the
+   * question deserves.
+   */
+  const runLifecycle = (
+    label: string,
+    confirmText: string | null,
+    fn: () => Promise<{ ok: true } | { ok: false; error: string }>,
+  ) => {
+    if (confirmText && !window.confirm(confirmText)) return;
+    startTransition(async () => {
+      const r = await fn();
+      flash(r.ok ? `${label} done.` : r.error);
+      router.refresh();
+    });
+  };
 
   /**
    * Batch 04-B — Subcategory modal and filters.
@@ -664,31 +800,195 @@ export const AdminEditorialOrgPage: React.FC<Props> = ({
 
       {tab === 'authors' && (
         <div className="space-y-3">
-          {canAuthors && <button onClick={() => openAuth()} className="px-3 py-1.5 bg-[#0F1115] text-[#D4A757] text-xs font-semibold rounded-xs">+ Add Author Byline</button>}
+          {/*
+            FIX-01 Task 02 — search and status filter.
+
+            Client-side over an already-loaded roster: the list is the
+            publication's editorial desks, not a corpus, so a round trip per
+            keystroke would be slower and no more correct.
+          */}
+          <div className="flex flex-wrap items-center gap-2">
+            {canAuthors && (
+              <button onClick={() => openAuth()} className="px-3 py-1.5 bg-[#0F1115] text-[#D4A757] text-xs font-semibold rounded-xs">
+                + Add Author Byline
+              </button>
+            )}
+            <input
+              value={authQuery}
+              onChange={(e) => setAuthQuery(e.target.value)}
+              placeholder="Search name, slug or title…"
+              aria-label="Search author bylines"
+              className="min-w-[14rem] flex-1 rounded-xs border border-stone-300 bg-white p-1.5 text-xs"
+            />
+            <label className="flex items-center gap-1.5 text-[11px] text-stone-600">
+              <span className="font-mono uppercase tracking-wider text-stone-400">Status</span>
+              <select
+                value={authState}
+                onChange={(e) => setAuthState(e.target.value)}
+                className="rounded-xs border border-stone-300 bg-white p-1.5 text-xs"
+                aria-label="Filter by publication state"
+              >
+                <option value="all">All</option>
+                <option value="live">Live</option>
+                <option value="hidden">Hidden</option>
+                <option value="draft">Draft</option>
+                <option value="unpublished">Unpublished</option>
+                <option value="archived">Archived</option>
+              </select>
+            </label>
+          </div>
+
           <div className="bg-white border border-stone-200 rounded-sm overflow-x-auto">
             <table className="w-full text-left text-xs font-sans">
-              <thead><tr className="bg-stone-50 border-b border-stone-200 text-stone-600 uppercase text-[10px] tracking-wider"><th className="py-2.5 px-4">Byline</th><th className="py-2.5 px-4">Role</th><th className="py-2.5 px-4 text-right">Articles</th><th className="py-2.5 px-4 text-right">Actions</th></tr></thead>
+              <thead>
+                <tr className="bg-stone-50 border-b border-stone-200 text-stone-600 uppercase text-[10px] tracking-wider">
+                  <th className="py-2.5 px-4">Byline</th>
+                  <th className="py-2.5 px-4">Editorial title</th>
+                  <th className="py-2.5 px-4">Type</th>
+                  <th className="py-2.5 px-4">Status</th>
+                  <th className="py-2.5 px-4 text-right">Articles</th>
+                  <th className="py-2.5 px-4 text-right">Actions</th>
+                </tr>
+              </thead>
               <tbody className="divide-y divide-stone-100">
-                {authors.map((a) => (
-                  <tr key={a.id} className="hover:bg-stone-50/60">
-                    <td className="py-2.5 px-4 font-semibold text-stone-900">
-                      {a.name}
-                      <span className="block font-mono font-normal text-[10px] text-stone-400">{a.slug}</span>
+                {visibleAuthors.map((a) => (
+                  <tr key={a.id} className="hover:bg-stone-50/60 align-top">
+                    <td className="py-2.5 px-4">
+                      <div className="flex items-center gap-2.5">
+                        {a.avatar ? (
+                          <img src={a.avatar} alt="" width={32} height={32} className="h-8 w-8 shrink-0 rounded-full border border-stone-200 object-cover" />
+                        ) : (
+                          <span aria-hidden="true" className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[#0F1115] font-serif text-[10px] font-bold tracking-wide text-[#D4A757]">
+                            {a.effectiveMonogram}
+                          </span>
+                        )}
+                        <span className="min-w-0">
+                          <span className="block font-semibold text-stone-900">{a.name}</span>
+                          <span className="block font-mono text-[10px] text-stone-400">{a.slug}</span>
+                        </span>
+                      </div>
                     </td>
                     <td className="py-2.5 px-4 text-stone-600">{a.role}</td>
-                    <td className="py-2.5 px-4 text-right font-mono text-stone-600">{a.articleCount}</td>
-                    <td className="py-2.5 px-4 text-right space-x-2">
-                      {canAuthors ? <>
-                        <button onClick={() => openAuth(a)} className="text-[#8B5E3C] hover:underline font-bold">Edit</button>
-                        <button onClick={() => openDeleteAuthor(a)} className="text-rose-600 hover:underline">Delete</button>
-                      </> : <span className="text-stone-400">read-only</span>}
+                    <td className="py-2.5 px-4">
+                      <span className="rounded bg-stone-100 px-1.5 py-0.5 font-mono text-[10px] uppercase text-stone-600">
+                        {a.entityType === 'PERSON' ? 'Person' : 'Org'}
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-4">
+                      <span className={`inline-block rounded px-1.5 py-0.5 text-[10px] font-semibold ${STATE_TONE[a.publicationState]}`}>
+                        {STATE_LABEL[a.publicationState]}
+                      </span>
+                      {a.hasUnpublishedChanges && a.hasPublishedVersion && (
+                        <span className="mt-1 block text-[10px] text-amber-700">● unpublished draft changes</span>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-4 text-right font-mono text-stone-600">
+                      {a.publishedArticleCount}
+                      <span className="text-stone-400"> / {a.articleCount}</span>
+                    </td>
+                    <td className="py-2.5 px-4 text-right">
+                      {canAuthors ? (
+                        /*
+                          FIX-01 Task 02 — CONTEXTUAL actions. §2: "Do not
+                          expose actions that are invalid for the current
+                          state." So Publish is absent once live with no
+                          pending changes, Hide only where there is something
+                          to hide, Show only where it is hidden, Restore only
+                          where archived, and Delete only where it is safe.
+                        */
+                        <details className="relative inline-block text-left">
+                          <summary className="cursor-pointer list-none rounded-xs border border-stone-300 px-2 py-1 text-[11px] text-stone-700 hover:bg-stone-50">
+                            Actions ▾
+                          </summary>
+                          <div className="absolute right-0 z-20 mt-1 w-56 rounded border border-stone-200 bg-white p-1 text-left shadow-lg">
+                            <button type="button" className={ACTION_ITEM} onClick={() => openAuth(a)}>Edit</button>
+
+                            {a.publicationState === 'live' ? (
+                              <a className={ACTION_ITEM} href={`/authors/${a.slug}/`} target="_blank" rel="noreferrer">View public profile ↗</a>
+                            ) : (
+                              <a className={ACTION_ITEM} href={`/authors/${a.slug}/?preview=1`} target="_blank" rel="noreferrer">Preview draft ↗</a>
+                            )}
+
+                            {(a.publicationState === 'draft' || a.publicationState === 'unpublished' || a.hasUnpublishedChanges) && a.publicationState !== 'archived' && (
+                              <button type="button" className={ACTION_ITEM} disabled={isPending}
+                                onClick={() => runLifecycle(
+                                  a.hasPublishedVersion ? 'Publish changes' : 'Publish',
+                                  a.hasPublishedVersion
+                                    ? `Publish the current draft of "${a.name}"? The public profile will update immediately.`
+                                    : `Publish "${a.name}"? The profile becomes public at /authors/${a.slug}/.`,
+                                  () => publishAuthorProfileAction(a.id),
+                                )}>
+                                {a.hasPublishedVersion ? 'Publish changes' : 'Publish profile'}
+                              </button>
+                            )}
+
+                            {a.publicationState === 'live' && (
+                              <button type="button" className={ACTION_ITEM} disabled={isPending}
+                                onClick={() => runLifecycle('Hide', `Hide "${a.name}" from the public site? The published version is kept and Show restores it exactly. Articles keep this author.`, () => setAuthorProfileHiddenAction(a.id, true))}>
+                                Hide profile
+                              </button>
+                            )}
+                            {a.publicationState === 'hidden' && (
+                              <button type="button" className={ACTION_ITEM} disabled={isPending}
+                                onClick={() => runLifecycle('Show', null, () => setAuthorProfileHiddenAction(a.id, false))}>
+                                Show profile
+                              </button>
+                            )}
+
+                            {a.hasPublishedVersion && a.publicationState !== 'archived' && (
+                              <button type="button" className={`${ACTION_ITEM} text-amber-800`} disabled={isPending}
+                                onClick={() => runLifecycle('Unpublish', `Unpublish "${a.name}"? The published version is DISCARDED — the profile must be published again from its draft. Articles keep this author.`, () => unpublishAuthorProfileAction(a.id))}>
+                                Unpublish
+                              </button>
+                            )}
+
+                            {a.publicationState === 'archived' ? (
+                              <button type="button" className={ACTION_ITEM} disabled={isPending}
+                                onClick={() => runLifecycle('Restore', null, () => setAuthorArchivedAction(a.id, false))}>
+                                Restore
+                              </button>
+                            ) : (
+                              <button type="button" className={`${ACTION_ITEM} text-amber-800`} disabled={isPending}
+                                onClick={() => runLifecycle('Archive', `Archive "${a.name}"? The public profile is withdrawn and the row, its articles and its audit trail are kept.`, () => setAuthorArchivedAction(a.id, true))}>
+                                Archive
+                              </button>
+                            )}
+
+                            {/*
+                              §2 — "Prevent deletion of authors with existing
+                              article relationships unless a safe, explicitly
+                              authorized reassignment workflow exists." One
+                              does: the delete dialog requires a replacement
+                              byline. So Delete is offered either way and the
+                              dialog enforces the condition, while the menu
+                              says which case this is.
+                            */}
+                            <button type="button" className={`${ACTION_ITEM} text-rose-700`} onClick={() => openDeleteAuthor(a)}>
+                              {a.articleCount > 0 ? `Delete (reassign ${a.articleCount})…` : 'Delete'}
+                            </button>
+                          </div>
+                        </details>
+                      ) : (
+                        <span className="text-stone-400">read-only</span>
+                      )}
                     </td>
                   </tr>
                 ))}
+                {visibleAuthors.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="py-8 px-4 text-center text-stone-500">
+                      No author byline matches this search and status filter.
+                    </td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>
-          <p className="text-[11px] text-stone-400">Author bylines are public editorial identities and are distinct from CMS login users. Email addresses are never shown publicly.</p>
+          <p className="text-[11px] text-stone-400">
+            Author bylines are public editorial identities and are distinct from CMS login users.
+            Email addresses are never shown publicly. Hiding or unpublishing a profile never removes
+            the author from articles that already carry it.
+          </p>
         </div>
       )}
 
@@ -959,33 +1259,16 @@ export const AdminEditorialOrgPage: React.FC<Props> = ({
       )}
 
       {authModal && (
-        <AdminModal isOpen onClose={() => setAuthModal(false)} title={authId ? 'Edit Author Byline' : 'Add Author Byline'}
-          footerActions={<div className="flex gap-2"><button onClick={() => setAuthModal(false)} className="px-3 py-1.5 border border-stone-300 rounded-xs text-xs">Cancel</button><button onClick={saveAuth} disabled={isPending} className="px-3.5 py-1.5 bg-[#0F1115] text-[#D4A757] text-xs font-semibold rounded-xs disabled:opacity-50">Save</button></div>}>
-          <div className="space-y-3 text-xs font-sans">
-            <div><label className="block text-[10px] font-mono uppercase text-stone-500 mb-1">Name</label><input value={authForm.name} onChange={(e) => setAuthForm({ ...authForm, name: e.target.value })} className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs" /></div>
-            <div><label className="block text-[10px] font-mono uppercase text-stone-500 mb-1">Role / Title</label><input value={authForm.role} onChange={(e) => setAuthForm({ ...authForm, role: e.target.value })} className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs" /></div>
-            <div>
-              <label className="block text-[10px] font-mono uppercase text-stone-500 mb-1">Bio <span className="text-stone-400 normal-case">({authForm.bio.length}/1000)</span></label>
-              {/* Desk bylines run close to the 1000-character limit; two rows hid nearly all of it. */}
-              <textarea rows={7} maxLength={1000} value={authForm.bio} onChange={(e) => setAuthForm({ ...authForm, bio: e.target.value })} className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs leading-relaxed" />
-            </div>
-            <div>
-              <label className="block text-[10px] font-mono uppercase text-stone-500 mb-1">Credentials <span className="text-stone-400 normal-case">({authForm.credentials.length}/300)</span></label>
-              <input maxLength={300} value={authForm.credentials} onChange={(e) => setAuthForm({ ...authForm, credentials: e.target.value })} className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs" />
-            </div>
-            {/*
-              The byline card has always rendered an "Editorial Beat" line, but
-              nothing in the CMS could write it — the column existed, the
-              renderer read it, and the only values in the database came from
-              seed data. This is that missing control.
-            */}
-            <div>
-              <label className="block text-[10px] font-mono uppercase text-stone-500 mb-1" htmlFor="author-beat">Editorial beat <span className="text-stone-400 normal-case">({authForm.editorialBeat.length}/200)</span></label>
-              <input id="author-beat" maxLength={200} value={authForm.editorialBeat} onChange={(e) => setAuthForm({ ...authForm, editorialBeat: e.target.value })} className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs" placeholder="Spectator Logistics, Television Rights &amp; Arena Operations" />
-              <p className="mt-1 text-[10px] text-stone-400">Shown under Credentials on the article byline card. Leave empty to omit the line.</p>
-            </div>
-          </div>
-        </AdminModal>
+        <AuthorWorkspace
+          row={authRow}
+          initialSeo={authRow ? authorSeo[authRow.id] ?? null : null}
+          saving={isPending}
+          canEdit={canAuthors}
+          notice={authNotice}
+          onSave={saveAuth}
+          onPublish={publishAuth}
+          onClose={() => { setAuthModal(false); setAuthNotice(null); }}
+        />
       )}
     </div>
   );

@@ -6,6 +6,9 @@ import { FIXTURE_PREFIX } from '../../prisma/fixtures';
 import { prisma } from '../db';
 import { PRIMARY_SECTIONS } from '../../config/routes';
 import { normalizeQuery, highlightTokens, buildExcerpt } from './query';
+import { resolveMonogram } from '../cms/authorProfile';
+import { readAuthorSnapshot } from '../cms/authorSnapshot';
+import { publicAuthorWhere } from '../cms/authorContent';
 import type {
   PublicSearchResult,
   SearchFilters,
@@ -23,8 +26,8 @@ import type {
  * prevents SQL injection and gives safe, Google-like operator handling of quotes,
  * OR/‑term, and stray punctuation (§5 special-character/Unicode/long-query cases).
  *
- * Disciplines (7) and primary sections (5) are a tiny, bounded set, so they are
- * ranked in-memory with a deterministic, explainable scorer — never an unbounded
+ * Disciplines (7), primary sections (5) and author profiles (a handful) are tiny,
+ * bounded sets, so they are ranked in-memory with a deterministic, explainable scorer — never an unbounded
  * wildcard body scan. Only entities with a real public canonical URL are returned.
  *
  * RANKING (documented): articles → `ts_rank_cd('{D,C,B,A}', vector, query)` with
@@ -74,7 +77,7 @@ function clampPageSize(n: unknown): number {
   return Math.min(PAGE_SIZE_MAX, Math.max(1, Math.floor(v)));
 }
 function normType(t: unknown): SearchTypeFilter {
-  return t === 'article' || t === 'discipline' || t === 'section' || t === 'rodeo' ? t : 'all';
+  return t === 'article' || t === 'discipline' || t === 'section' || t === 'rodeo' || t === 'author' ? t : 'all';
 }
 function normSort(s: unknown): SearchSort {
   return s === 'newest' ? 'newest' : 'relevance';
@@ -108,7 +111,7 @@ export async function runPublicSearch(input: Partial<SearchFilters> & { q?: stri
   const empty: SearchResponse = {
     query: input.q ?? '', normalizedQuery: q, tokens, filters, emptyQuery: true,
     articles: { rows: [], total: 0, page, pageSize, totalPages: 0 },
-    disciplines: [], sections: [], rodeo: [], totalResults: 0, zeroResult: false,
+    disciplines: [], sections: [], rodeo: [], authors: [], totalResults: 0, zeroResult: false,
   };
   if (!q) return empty;
 
@@ -116,6 +119,7 @@ export async function runPublicSearch(input: Partial<SearchFilters> & { q?: stri
   const wantDisciplines = type === 'all' || type === 'discipline';
   const wantSections = type === 'all' || type === 'section';
   const wantRodeo = type === 'all' || type === 'rodeo';
+  const wantAuthors = type === 'all' || type === 'author';
 
   // ---- Articles: PostgreSQL FTS (parameterized) ----
   let articles = { rows: [] as PublicSearchResult[], total: 0, page, pageSize, totalPages: 0 };
@@ -253,7 +257,82 @@ export async function runPublicSearch(input: Partial<SearchFilters> & { q?: stri
     rodeo = scored.sort((a, b) => b._s - a._s || a.title.localeCompare(b.title)).slice(0, SIDE_LIMIT).map(({ _s, ...r }) => { void _s; return r; });
   }
 
-  const totalResults = articles.total + disciplines.length + sections.length + rodeo.length;
+  /*
+    ---- Public author profiles (bounded, in-memory) ----
+
+    THE DEFECT THIS CLOSES. Searching an author's name returned nothing,
+    because this engine had four result types and `author` was not one of
+    them. The profile existed, was PUBLISHED and served a 200 at its own URL;
+    nothing ever looked for it.
+
+    SAME SHAPE AS DISCIPLINES, for the same reason: a publication has a
+    handful of editorial desks, so they are fetched once and ranked by the
+    deterministic `scoreText` rather than being given their own `tsvector`
+    column and a GIN index that would index six rows.
+
+    ELIGIBILITY IS PUBLISHED-AND-NOT-ARCHIVED, AND NOTHING ELSE. In
+    particular it is NOT the sitemap's substantive-profile rule: §1 requires
+    that "an author with zero assigned articles must still be discoverable
+    through internal public search", and separately that "search-engine
+    indexing eligibility [stay] separate from internal website search
+    eligibility". Those are two predicates and this is the looser one. Draft,
+    archived and hidden profiles are excluded here, as §1 also requires.
+
+    WHAT IS MATCHED: display name, slug, editorial title, editorial expertise,
+    editorial beat and the short introduction. `scoreText` lower-cases both
+    sides, so matching is case-insensitive, and it scores an exact hit, a
+    prefix, a substring and each individual token separately — which is what
+    makes "moynul", "Md Moynul" and "MD MOYNUL HASAN" all find the same
+    person.
+  */
+  let authors: PublicSearchResult[] = [];
+  if (wantAuthors) {
+    const rows = await prisma.author.findMany({
+      // FIX-01 — the SHARED predicate. A local copy of it is what left hidden
+      // profiles searchable after they had already left the directory.
+      where: publicAuthorWhere(),
+      select: {
+        id: true, slug: true, name: true, role: true, monogram: true, avatar: true,
+        profileIntro: true, bio: true, credentials: true, editorialBeat: true, entityType: true,
+        publishedSnapshot: true,
+      },
+      orderBy: { name: 'asc' },
+    });
+    authors = rows
+      .map((a) => {
+        /*
+          FIX-01 — SEARCH READS THE PUBLISHED VERSION, like every other public
+          surface. Scoring the draft columns would make an unpublished edit
+          findable by its new text and then show the old text on the page it
+          led to.
+        */
+        const snap = readAuthorSnapshot(a.publishedSnapshot);
+        const row = snap ? { ...a, ...snap } : a;
+        return {
+          row,
+          score: scoreText([row.name, a.slug, row.role, row.credentials, row.editorialBeat, row.profileIntro], tokens, q),
+        };
+      })
+      .filter((x) => x.score > 0)
+      .sort((a, b) => b.score - a.score || a.row.name.localeCompare(b.row.name))
+      .slice(0, SIDE_LIMIT)
+      .map((x) => ({
+        type: 'author' as const,
+        id: x.row.id,
+        title: x.row.name,
+        url: `/authors/${x.row.slug}/`,
+        excerpt: buildExcerpt(x.row.profileIntro || x.row.bio || x.row.editorialBeat || '', tokens),
+        contentType: x.row.entityType === 'PERSON' ? 'Author' : 'Editorial Desk',
+        category: x.row.role || null,
+        imageUrl: x.row.avatar ?? null,
+        date: null,
+        rank: x.score,
+        analyticsEntityType: 'AUTHOR',
+        monogram: resolveMonogram(x.row),
+      }));
+  }
+
+  const totalResults = articles.total + disciplines.length + sections.length + rodeo.length + authors.length;
   return {
     query: input.q ?? '',
     normalizedQuery: q,
@@ -264,6 +343,7 @@ export async function runPublicSearch(input: Partial<SearchFilters> & { q?: stri
     disciplines,
     sections,
     rodeo,
+    authors,
     totalResults,
     zeroResult: totalResults === 0,
   };

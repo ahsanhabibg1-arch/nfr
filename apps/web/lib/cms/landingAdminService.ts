@@ -34,6 +34,17 @@ export interface LandingEntityGroup { type: LandingEntityType; label: string; it
 const GROUP_LABEL: Record<LandingEntityType, string> = {
   RODEO_HUB: 'Rodeo Hubs', RODEO_EVENT: 'Rodeo Events', RODEO_EDITION: 'Event Editions', DISCIPLINE: 'Disciplines', CATEGORY: 'Categories',
   VENUE: 'Venues', COMPETITOR: 'Competitors', SECTION: 'Primary Sections', SUBCATEGORY: 'Subcategories', INFO_PAGE: 'Information & Policy Pages',
+  /**
+   * AUTH-01F — present so this map stays total over `LandingEntityType`, which
+   * is what makes the compiler the thing that catches a missing label.
+   *
+   * Author SEO is EDITED IN THE AUTHOR WORKSPACE, beside the identity it
+   * describes, rather than in this generic list — §4 Group 06 integrates author
+   * SEO "with the existing SEO architecture", which is the STORE, not a second
+   * place to find the control. `listLandingEntities` therefore emits no AUTHOR
+   * group, and this label exists for completeness and for any future listing.
+   */
+  AUTHOR: 'Author Profiles',
 };
 
 export async function listLandingEntities(actor: Actor): Promise<LandingEntityGroup[]> {

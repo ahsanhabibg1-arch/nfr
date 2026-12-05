@@ -14,7 +14,7 @@ import { PRIMARY_SECTIONS } from '../../config/routes';
  * (see deleteEntitySeoForEntity / deleteFaqsForEntity wired into rodeoService +
  * taxonomy delete).
  */
-export const LANDING_TYPES: LandingEntityType[] = ['DISCIPLINE', 'SUBCATEGORY', 'INFO_PAGE', 'CATEGORY', 'RODEO_HUB', 'RODEO_EVENT', 'RODEO_EDITION', 'VENUE', 'COMPETITOR', 'SECTION'];
+export const LANDING_TYPES: LandingEntityType[] = ['DISCIPLINE', 'SUBCATEGORY', 'INFO_PAGE', 'CATEGORY', 'RODEO_HUB', 'RODEO_EVENT', 'RODEO_EDITION', 'VENUE', 'COMPETITOR', 'SECTION', 'AUTHOR'];
 
 /** Owning permission per landing entity (reuses existing RBAC — no new permissions).
  *  CATEGORY → taxonomy.manage; SECTION → system.config; everything else → rodeo.manage. */
@@ -23,6 +23,13 @@ export function permForEntity(t: LandingEntityType): Permission {
   if (t === 'CATEGORY' || t === 'SUBCATEGORY') return 'taxonomy.manage';
   // Info pages answer to the same permission their own CRUD does.
   if (t === 'INFO_PAGE') return 'system.config';
+  /**
+   * AUTH-01F — an author's SEO answers to the permission that governs the
+   * author, so the person who may edit the byline is the person who may edit
+   * its search appearance. Reuses the existing `author.manage`; no new
+   * permission is introduced.
+   */
+  if (t === 'AUTHOR') return 'author.manage';
   if (t === 'SECTION') return 'system.config';
   return 'rodeo.manage';
 }
@@ -44,6 +51,7 @@ export async function entityExists(t: LandingEntityType, id: string): Promise<bo
     case 'RODEO_EDITION': return !!(await prisma.rodeoEventEdition.findUnique({ where: { id }, select: { id: true } }));
     case 'VENUE': return !!(await prisma.venue.findUnique({ where: { id }, select: { id: true } }));
     case 'COMPETITOR': return !!(await prisma.competitor.findUnique({ where: { id }, select: { id: true } }));
+    case 'AUTHOR': return !!(await prisma.author.findUnique({ where: { id }, select: { id: true } }));
     case 'SECTION': return id in PRIMARY_SECTIONS;
     default: return false;
   }

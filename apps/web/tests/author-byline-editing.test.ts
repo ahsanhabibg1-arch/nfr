@@ -147,17 +147,59 @@ describe('author byline — the write path', () => {
 
 describe('author byline — the editor', () => {
   const page = () => readFileSync(resolve(process.cwd(), 'views/admin/AdminEditorialOrgPage.tsx'), 'utf8');
+  /**
+   * AUTH-01B moved the prefill out of the tab page and into the author
+   * workspace's `authorFormFrom`. The DEFECT this suite pins is unchanged —
+   * "the editor must prefill from the row, not from literal blanks" — so the
+   * assertion follows the code rather than being deleted, and is widened to
+   * every field the workspace now edits. A field added to the workspace without
+   * a prefill is the same silent-erase bug in a new place.
+   */
+  const workspace = () => readFileSync(resolve(process.cwd(), 'views/admin/AuthorWorkspace.tsx'), 'utf8');
 
   it('prefills every field from the row instead of hardcoding blanks', () => {
-    const src = page();
-    expect(src).toMatch(/bio:\s*a\?\.bio\s*\?\?\s*''/);
-    expect(src).toMatch(/credentials:\s*a\?\.credentials\s*\?\?\s*''/);
-    // The exact shape of the original defect: literal blanks in `openAuth`.
-    expect(src).not.toMatch(/setAuthForm\(\{[^}]*bio:\s*''\s*,\s*credentials:\s*''\s*\}\)/);
+    const src = workspace();
+    for (const field of [
+      'name', 'slug', 'role', 'monogram', 'profileIntro', 'bio', 'credentials',
+      'editorialBeat', 'profileBody',
+    ]) {
+      // A literal substring rather than a built regular expression: the thing
+      // being pinned is an exact expression, and escaping `?` and `.` into a
+      // dynamic pattern is how this assertion silently stops checking anything.
+      expect(src, `${field} must be prefilled from the row`)
+        .toContain(`${field}: row?.${field} ??`);
+    }
+    // Media, presentation, featured articles and publishing state too — these
+    // read through a conditional or a default rather than `?? ''`.
+    expect(src).toMatch(/avatar:\s*row\?\.avatar\s*\?/);
+    expect(src).toMatch(/cover:\s*row\?\.coverImage\s*\?/);
+    expect(src).toMatch(/featuredArticleIds:\s*row\?\.featuredArticleIds\s*\?\?/);
+    expect(src).toMatch(/presentation:\s*row\?\.presentation\s*\?\?/);
+    expect(src).toMatch(/profileStatus:\s*row\?\.profileStatus\s*\?\?/);
+    // And the SEO group reads the stored EntitySeo row, not blanks.
+    expect(src).toMatch(/seoTitle:\s*seo\?\.seoTitle\s*\?\?/);
+    expect(src).toMatch(/metaDescription:\s*seo\?\.metaDescription\s*\?\?/);
+
+    // The exact shape of the original defect: literal blanks on open.
+    expect(src).not.toMatch(/setForm\(\{[^}]*bio:\s*''\s*,\s*credentials:\s*''\s*\}\)/);
   });
 
   it('shows the frozen identifier, which a rename does not move', () => {
     expect(page()).toMatch(/\{a\.slug\}/);
+  });
+
+  /**
+   * AUTH-01A §3 — "protection against accidental slug changes when editing
+   * display names". The workspace sends `slug` only when the operator has taken
+   * manual control of it, and the service leaves the stored slug alone when the
+   * key is absent. Both halves are asserted, because either one alone would let
+   * a rename move a public URL.
+   */
+  it('a rename alone never sends a slug, so the public URL cannot move by accident', () => {
+    expect(page()).toMatch(/slug:\s*form\.slugManual\s*\?\s*form\.slug\s*:\s*undefined/);
+    const service = readFileSync(resolve(process.cwd(), 'lib/cms/taxonomyService.ts'), 'utf8');
+    expect(service).toMatch(/let slug = existing\.slug;/);
+    expect(service).toMatch(/if \(v\.slug !== undefined\) \{/);
   });
 });
 

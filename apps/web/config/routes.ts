@@ -56,6 +56,18 @@ export const ROUTES = {
   VENUE_PATTERN: '/venues/:slug',
   COMPETITOR: (slug: string) => `/competitors/${slug}/`,
   COMPETITOR_PATTERN: '/competitors/:slug',
+  /**
+   * AUTH-01D/E — the public editorial author directory and profiles.
+   *
+   * `/authors/` is its OWN namespace, which is why an author slug is not
+   * subject to `RESERVED_SUBCATEGORY_SLUGS`: a desk called `search` would live
+   * at `/authors/search/` and shadow nothing. The directory path itself does
+   * join that reserved set, because `/authors/` is a depth-1 static route and a
+   * subcategory slugged `authors` would be permanently unreachable.
+   */
+  AUTHORS: '/authors/',
+  AUTHOR: (slug: string) => `/authors/${slug}/`,
+  AUTHOR_PATTERN: '/authors/:slug',
 
   // Admin CMS Routes (12 Modules)
   ADMIN: '/admin/',
@@ -125,6 +137,8 @@ export const RESERVED_SUBCATEGORY_SLUGS: ReadonlySet<string> = new Set([
   'about', 'account', 'affiliate-disclosure', 'articles', 'categories',
   // Stage 06-R (R-04) — the site-wide editorial archive at /coverage/.
   'coverage',
+  // AUTH-01E — the public authors directory at /authors/.
+  'authors',
   'competitors', 'contact', 'corrections', 'disciplines', 'editorial-policy',
   'forgot-password', 'info', 'login', 'privacy', 'register', 'reset-password',
   'search', 'terms', 'venues',
