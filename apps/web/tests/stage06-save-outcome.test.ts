@@ -59,3 +59,57 @@ describe('Stage 06 Task 6 — save outcome wiring [structural]', () => {
     expect(EDITOR).toMatch(/publish[\s\S]{0,200}window\.confirm/i);
   });
 });
+
+/**
+ * The refusal must outlive its toast, and Publish must not route around it.
+ *
+ * The incident: a Plan & Watch count of 10 was refused server-side, reported
+ * in a six-second toast, and then Publish put the previous draft live and said
+ * "Published — live on the public site." Both halves were needed to produce a
+ * page that would not change while the CMS reported success, so both are
+ * pinned. Structural for the same reason as the block above — the handlers run
+ * inside `startTransition` and this runner has no DOM.
+ */
+describe('save refusal is persistent, and publish cannot bypass it [structural]', () => {
+  it('a refused save sets persistent state, not only a toast [structural]', () => {
+    expect(EDITOR).toContain('setSaveError(');
+    // Set on the non-conflict failure path, cleared on success.
+    expect(EDITOR).toMatch(/setSaveError\(r\.error \|\|/);
+    expect(EDITOR).toContain('setSaveError(null)');
+  });
+
+  it('the refusal is rendered as a banner with a stable hook [structural]', () => {
+    expect(EDITOR).toContain('data-nfr-save-error="1"');
+    expect(EDITOR).toMatch(/\{saveError && \(/);
+    // Same treatment the conflict banner gets, for the same reason.
+    expect(EDITOR).toMatch(/data-nfr-save-error="1"[\s\S]{0,400}Not saved/);
+  });
+
+  it('the banner is announced, like the conflict banner [structural]', () => {
+    const at = EDITOR.indexOf('data-nfr-save-error="1"');
+    expect(at).toBeGreaterThan(-1);
+    expect(EDITOR.slice(Math.max(0, at - 200), at)).toContain('role="alert"');
+  });
+
+  it('publish saves first when there are unsaved changes [structural]', () => {
+    // `publishLayoutAction` publishes the STORED draft, so publishing while
+    // dirty used to put something other than what is on screen live.
+    expect(EDITOR).toMatch(/const publish = \(\) => \{\s*if \(dirty\) \{/);
+    expect(EDITOR).toMatch(/if \(!\(await persistDraft\(\)\)\)/);
+  });
+
+  it('a refused save ABORTS the publish [structural]', () => {
+    const guard = EDITOR.indexOf('if (!(await persistDraft()))');
+    expect(guard, 'publish must consult the save result').toBeGreaterThan(-1);
+    const after = EDITOR.slice(guard, guard + 300);
+    expect(after, 'it must return before publishing').toContain('return;');
+    expect(after.indexOf('return;'))
+      .toBeLessThan(after.indexOf('publishLayoutAction'));
+  });
+
+  it('the save logic is shared, not duplicated into publish [structural]', () => {
+    // One implementation of "save and interpret the result". Two would drift,
+    // which is the fault this whole change exists to remove.
+    expect(EDITOR.split('saveDraftAction(activeKey, slots, loadedVersion)').length - 1).toBe(1);
+  });
+});

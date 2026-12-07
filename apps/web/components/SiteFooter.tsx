@@ -4,22 +4,22 @@ import React from 'react';
 import { SiteLogo } from './SiteLogo';
 import type { Branding } from '../lib/cms/brandingShared';
 import Link from 'next/link';
-import { ROUTES } from '../config/routes';
 import { LEGAL_PAGES } from '../config/legalPages';
 import type { NavLink } from '../lib/cms/navTypes';
 import { CANONICAL } from '../lib/cms/navCanonical';
 import type { FooterConfig } from '../lib/cms/siteConfigService';
 
-// Static fallbacks mirror the original footer menus; used when the DB-backed
-// navigation is empty or unavailable.
-const SECTIONS_FALLBACK: NavLink[] = [
-  { label: 'NFR Competition & Disciplines', url: ROUTES.COMPETITION, isExternal: false },
-  { label: 'NFR Entertainment & Concerts', url: ROUTES.ENTERTAINMENT, isExternal: false },
-  { label: 'Cowboy Christmas & Shopping', url: ROUTES.EVENTS_SHOPPING, isExternal: false },
-  { label: 'NFR Plan & Watch Guides', url: ROUTES.PLAN_WATCH, isExternal: false },
-  { label: 'More Rodeo (Hubs & Major Events)', url: ROUTES.MORE_RODEO, isExternal: false },
-];
-// Same links as the canonical footer-academy menu (lib/cms/navCanonical.ts).
+/*
+  Static fallbacks, used when the DB-backed navigation is empty or unavailable.
+
+  Both now READ the canonical menus rather than restating them. `footer-sections`
+  used to be a hand-written copy sitting beside `footer-academy`, which already
+  referenced `CANONICAL` — so the same idea was expressed two ways in adjacent
+  lines, and only one of them would have followed an edit to the canonical list.
+  That is the same shape as the defect this change exists to fix: what the public
+  sees must be the thing the CMS imports, not a lookalike of it.
+*/
+const SECTIONS_FALLBACK: NavLink[] = CANONICAL['footer-sections'];
 const ACADEMY_FALLBACK: NavLink[] = CANONICAL['footer-academy'];
 
 // Batch 15/16: public directory links always surface in the footer, independent of the

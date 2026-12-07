@@ -6,6 +6,17 @@ export interface NavLink {
   label: string;
   url: string;
   isExternal: boolean;
+  /**
+   * Supporting line beneath the label. Only the Quick Access cards render one;
+   * header and footer menus omit it.
+   *
+   * It is on `NavLink` rather than on a Quick-Access-only type because
+   * `CANONICAL` is keyed by location and must be able to describe every
+   * location's built-in links — including the one whose links carry a
+   * description. Without it, quick-access could not be expressed as canonical
+   * data, which is exactly why its links were unreachable from the CMS.
+   */
+  description?: string;
 }
 
 export const NAV_LOCATIONS = ['header', 'footer-sections', 'footer-academy', 'quick-access'] as const;

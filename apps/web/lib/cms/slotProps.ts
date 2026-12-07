@@ -16,6 +16,26 @@
  * both sides.
  */
 
+/**
+ * The ceiling a homepage article feed's `articleCount` is read and validated
+ * against — the registry's declared `max`, the resolver's clamp, the pin
+ * reservation count and the Builder's inspector all use THIS number.
+ *
+ * It was four hardcoded literals that had drifted apart: the registry allowed 8
+ * on a category section and 12 on Latest Coverage, while the resolver clamped
+ * everything to 12. An editor who typed 10 into Plan & Watch had the whole save
+ * REJECTED by server-side validation (`must be at most 8`), saw only a
+ * transient toast, and then published the untouched draft — so the page kept
+ * rendering the old count and nothing in the UI said why.
+ *
+ * It is deliberately a large bound rather than no bound at all. Asking for more
+ * articles than a category holds is already harmless — the query returns what
+ * exists and the section renders that — so a ceiling this far above any real
+ * editorial need costs an admin nothing, while still stopping a mistyped 5000
+ * from reaching a query and a render.
+ */
+export const MAX_SECTION_ARTICLES = 48;
+
 /** Clamped integer read. An out-of-range stored value can never reach a query. */
 export function numProp(props: Record<string, unknown>, key: string, fallback: number, min: number, max: number): number {
   const raw = props[key];

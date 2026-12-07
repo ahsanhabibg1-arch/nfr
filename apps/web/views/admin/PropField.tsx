@@ -96,6 +96,118 @@ export function describedBy(blockId: string, prop: PropDef, unmet: string | null
   return prop.helpText || unmet ? propFieldIds(blockId, prop.key).helpId : undefined;
 }
 
+/**
+ * Numeric property control.
+ *
+ * WHAT WENT WRONG WITHOUT IT. `max` was an HTML attribute and nothing else: a
+ * browser does not stop you TYPING past it, and the handler stored
+ * `Number(e.target.value)` unclamped. So an out-of-range number reached the
+ * slot, `saveDraft` rejected the WHOLE layout server-side (`must be at most
+ * N`), and the Builder reported that in a toast that cleared itself after six
+ * seconds. The draft kept its old value, and the next Publish put that old
+ * value live — the page looked like it was ignoring the setting when the
+ * setting had never been stored at all. Plan & Watch sat at 6 through three
+ * consecutive publishes that way.
+ *
+ * THE RULE NOW. What reaches the slot is always inside the declared range, so
+ * a numeric bound can no longer fail a save. Typing is not fought — the raw
+ * text stays on screen while an amber line names the value that will actually
+ * be stored — and the field settles onto the stored number when it loses
+ * focus, so the panel never ends up stating something the layout does not say.
+ *
+ * An EMPTY field is treated as mid-edit rather than as zero. It used to store
+ * `Number('') === 0`, which silently turned "I am retyping this" into "show no
+ * articles"; blurring an empty field now restores what is stored. Typing an
+ * explicit `0` still means zero.
+ */
+export function numberBounds(prop: PropDef): { min: number; max: number } {
+  return { min: prop.min ?? 0, max: prop.max ?? 99 };
+}
+
+/**
+ * The value a typed string will actually be stored as, or `null` for "store
+ * nothing" — an empty or unparseable field, which is mid-edit, not a number.
+ *
+ * Exported so the clamp can be asserted directly. The panel renders through
+ * `renderToStaticMarkup` in tests, which cannot fire a change event, and a
+ * clamp that is only reachable through an event handler is a clamp no test can
+ * reach. Matches `numProp`'s rounding so the editor and the resolver agree on
+ * what a given input means.
+ */
+export function clampPropNumber(prop: PropDef, raw: string): number | null {
+  if (raw.trim() === '') return null;
+  const n = Number(raw);
+  if (!Number.isFinite(n)) return null;
+  const { min, max } = numberBounds(prop);
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+/**
+ * The amber line shown while the typed text is outside the declared range, or
+ * null when it is inside it (or not a number yet).
+ */
+export function numberRangeNote(prop: PropDef, raw: string): string | null {
+  const { min, max } = numberBounds(prop);
+  const n = raw.trim() === '' ? NaN : Number(raw);
+  if (!Number.isFinite(n) || (n >= min && n <= max)) return null;
+  return `Allowed range is ${min}–${max}. ${clampPropNumber(prop, raw)} will be saved.`;
+}
+
+function NumberField({ blockId, slot, prop, def, onChange }: SimpleFieldProps) {
+  const { min, max } = numberBounds(prop);
+
+  const stored = slot.props[prop.key];
+  const storedStr = stored === undefined || stored === null ? '' : String(stored);
+  const [raw, setRaw] = React.useState(storedStr);
+
+  /*
+    Re-sync when the panel moves to a different block or property. Adjusted
+    during render — React's documented alternative to a sync effect — so the
+    control can never paint one block's number under another block's label.
+  */
+  const identity = `${slot.id}:${prop.key}`;
+  const showing = React.useRef(identity);
+  if (showing.current !== identity) {
+    showing.current = identity;
+    setRaw(storedStr);
+  }
+
+  const rangeNote = numberRangeNote(prop, raw);
+  const outOfRange = rangeNote !== null;
+
+  const unmet = unmetDependency(slot, prop, def);
+  /*
+    Both messages ride the shell's existing description slot, so they are
+    announced through the same `aria-describedby` the help text already uses
+    and no caller needs a new prop.
+  */
+  const note = [unmet, rangeNote].filter(Boolean).join(' ') || null;
+  const { id } = propFieldIds(blockId, prop.key);
+
+  return (
+    <PropFieldShell blockId={blockId} prop={prop} unmet={note}>
+      <input
+        id={id}
+        type="number"
+        value={raw}
+        min={min}
+        max={max}
+        aria-invalid={outOfRange || undefined}
+        aria-describedby={describedBy(blockId, prop, note)}
+        className={`w-full p-2 bg-stone-50 border rounded text-xs ${outOfRange ? 'border-amber-400' : 'border-stone-200'}`}
+        onChange={(e) => {
+          const next = e.target.value;
+          setRaw(next);
+          const value = clampPropNumber(prop, next);
+          if (value === null) return; // empty or unparseable: mid-edit, not zero
+          onChange(prop.key, value);
+        }}
+        onBlur={() => setRaw(storedStr)}
+      />
+    </PropFieldShell>
+  );
+}
+
 interface SimpleFieldProps {
   blockId: string;
   slot: SectionSlot;
@@ -130,6 +242,10 @@ export function SimplePropField({ blockId, slot, prop, def, onChange }: SimpleFi
   if (prop.type === 'ctaList') {
     return <CtaListField blockId={blockId} slot={slot} prop={prop} def={def} onChange={onChange} />;
   }
+  /* Its own component because it keeps local state; hooks cannot live in a branch. */
+  if (prop.type === 'number') {
+    return <NumberField blockId={blockId} slot={slot} prop={prop} def={def} onChange={onChange} />;
+  }
 
   const val = slot.props[prop.key];
   const strVal = val === undefined || val === null ? '' : String(val);
@@ -137,16 +253,6 @@ export function SimplePropField({ blockId, slot, prop, def, onChange }: SimpleFi
   const { id } = propFieldIds(blockId, prop.key);
   const described = describedBy(blockId, prop, unmet);
   const base = 'w-full p-2 bg-stone-50 border border-stone-200 rounded text-xs';
-
-  if (prop.type === 'number') {
-    return (
-      <PropFieldShell blockId={blockId} prop={prop} unmet={unmet}>
-        <input id={id} type="number" value={strVal} min={prop.min ?? 0} max={prop.max ?? 99}
-          aria-describedby={described} className={base}
-          onChange={(e) => onChange(prop.key, Number(e.target.value))} />
-      </PropFieldShell>
-    );
-  }
 
   if (prop.type === 'boolean') {
     /**

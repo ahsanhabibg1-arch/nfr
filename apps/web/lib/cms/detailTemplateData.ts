@@ -3,6 +3,7 @@ import type { Article } from '../../types';
 import { getRelatedPublishedArticles, getPublishedArticlesBySection, getPublishedArticlesByCategory, toCardArticle } from '../content';
 import { getPublishedSections, getDraftSections } from './pageLayoutService';
 import { getKnownSectionTypes, type SectionSlot } from './sectionRegistry';
+import { MAX_SECTION_ARTICLES } from './slotProps';
 import { selectRenderableSlots } from './slotSelection';
 
 export interface DetailSlotData {
@@ -19,16 +20,27 @@ export interface ResolvedDetailSlot {
 
 /**
  * Stage 04 Task C: `detail-related.articleCount` was `Number(..) || 3` with no
- * clamp, so a large stored value became an unbounded Prisma `take`. The
- * declared max is 6. A stored `0` previously fell through to 3; it now returns
- * the default too, because a visible related-content block showing nothing is
- * not a useful state.
+ * clamp, so a large stored value became an unbounded Prisma `take`. A stored
+ * `0` previously fell through to 3; it still returns the default, because a
+ * visible related-content block showing nothing is not a useful state.
+ *
+ * The ceiling is `MAX_SECTION_ARTICLES`, the SAME number the registry declares
+ * for this property. It was a literal 6 here beside a declared max of 6 — two
+ * copies of one number, which is precisely how the homepage feeds came to
+ * disagree with their own registry and reject counts an editor could type.
  */
 const RELATED_MIN = 1;
-const RELATED_MAX = 6;
+const RELATED_MAX = MAX_SECTION_ARTICLES;
 const RELATED_DEFAULT = 3;
 
-function relatedCount(raw: unknown): number {
+/**
+ * Exported so the bound can be asserted directly. The resolvers around it read
+ * a STORED layout, so a count cannot be injected without writing to the
+ * database — which would have left this clamp reachable only by a test that
+ * mutates shared data, i.e. in practice untested. That is how the literal 6
+ * here outlived its registry twin unnoticed.
+ */
+export function relatedCount(raw: unknown): number {
   const n = Math.trunc(Number(raw));
   if (!Number.isFinite(n) || n === 0) return RELATED_DEFAULT;
   return Math.min(RELATED_MAX, Math.max(RELATED_MIN, n));

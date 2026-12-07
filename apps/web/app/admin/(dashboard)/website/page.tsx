@@ -84,6 +84,17 @@ const toReg = (defs: typeof HOMEPAGE_SECTIONS, sources: Record<string, SelectOpt
     excludeFromDefaultsIn: s.excludeFromDefaultsIn,
     systemContent: s.systemContent,
     retiredBy: s.retiredBy,
+    /**
+     * Where a block's content is edited when it is not edited in the panel —
+     * Quick Access's links, More Rodeo's hubs, Competition's disciplines.
+     *
+     * Added to this list for the same reason `retired` and `familyLimits`
+     * were, and the reason is worth stating plainly: this function is a
+     * hand-written field-by-field copy, so declaring a field on `SectionDef`
+     * does NOT deliver it to the editor. Every omission here looks exactly
+     * like a feature that was never built.
+     */
+    managedAt: s.managedAt,
     defaultProps: s.defaultProps,
     editableProps: withManagedOptions(s.editableProps, sources),
   }));

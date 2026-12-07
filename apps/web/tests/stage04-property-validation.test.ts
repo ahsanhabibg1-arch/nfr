@@ -1,4 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { MAX_SECTION_ARTICLES } from '@/lib/cms/slotProps';
 
 /**
  * Stage 04 Task C — property validation is enforced from the real PropDef list.
@@ -104,6 +105,42 @@ describe('Stage 04 Task C — numeric properties', () => {
 
   it('REJECTS a fractional value', async () => {
     expect(await trySave('homepage', [slot('latest-coverage', { articleCount: 2.5 })])).toMatch(/whole number/i);
+  });
+
+  /**
+   * The reported defect, pinned as a test.
+   *
+   * Every homepage article feed declared `max: 8` except Latest Coverage,
+   * which declared 12, while the resolver clamped all of them to 12. An
+   * editor who set Plan & Watch to 10 had the ENTIRE save rejected
+   * server-side; the Builder reported it in a transient toast, the draft kept
+   * the old number, and the next Publish put that old number live. The page
+   * looked like it was ignoring the setting when it was never stored at all.
+   *
+   * All five feeds now share `MAX_SECTION_ARTICLES`, so a count an editor can
+   * type is a count that saves.
+   */
+  it('ACCEPTS the count that the reported defect rejected', async () => {
+    expect(await trySave('homepage', [slot('plan-and-watch', { articleCount: 10 })])).toBeNull();
+  });
+
+  it('accepts the shared maximum on every homepage article feed', async () => {
+    for (const type of ['latest-coverage', 'plan-and-watch', 'entertainment', 'events-shopping', 'learning']) {
+      expect(
+        await trySave('homepage', [slot(type, { articleCount: MAX_SECTION_ARTICLES })]),
+        `${type} must accept the shared maximum`,
+      ).toBeNull();
+    }
+  });
+
+  /**
+   * The bound is raised, not removed: a mistyped count must still never reach
+   * a query or a render.
+   */
+  it('REJECTS a count above the shared maximum', async () => {
+    const err = await trySave('homepage', [slot('plan-and-watch', { articleCount: MAX_SECTION_ARTICLES + 1 })]);
+    expect(err).toMatch(/at most/i);
+    expect(createMock, 'nothing may be written when validation fails').not.toHaveBeenCalled();
   });
 });
 

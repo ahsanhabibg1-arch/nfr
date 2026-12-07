@@ -235,7 +235,11 @@ suite('Batch 04 — editorial modules integration', () => {
   it('navigation: restoreCanonicalNav materializes protected system rows that the public read then uses', async () => {
     await prisma.navigationItem.deleteMany({});
     const { created } = await nav.restoreCanonicalNav(actors.admin);
-    expect(created).toBe(15);
+    // Asserted against the seed, not a literal. The literal was 15 and went
+    // stale the moment `quick-access` stopped declaring an empty menu — the
+    // very omission that left the homepage's Quick Access cards uneditable.
+    // Its sibling tests below already read `CANONICAL_NAV_SEED.length`.
+    expect(created).toBe(CANONICAL_NAV_SEED.length);
     const systemHeader = await prisma.navigationItem.findFirst({ where: { location: 'header', isSystem: true } });
     expect(systemHeader).toBeTruthy();
     await expect(nav.deleteNavItem(actors.admin, systemHeader!.id)).rejects.toMatchObject({ code: 'forbidden' });

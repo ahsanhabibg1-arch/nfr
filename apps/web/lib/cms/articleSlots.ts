@@ -25,7 +25,7 @@
  * database — resolvability is supplied by the caller as a predicate.
  */
 
-import { numProp, idListProp } from './slotProps';
+import { numProp, idListProp, MAX_SECTION_ARTICLES } from './slotProps';
 
 /** Homepage category sections and the `PRIMARY_SECTIONS` key each draws from. */
 export const SECTION_CATEGORY: Record<string, string> = {
@@ -82,7 +82,7 @@ export function reservableCount(slot: PinnableSlot): number {
   if (slot.sectionType === 'editorial-hero') {
     return 1 + numProp(slot.props, 'secondaryCount', 2, 0, 4);
   }
-  return numProp(slot.props, 'articleCount', DEFAULT_COUNTS[slot.sectionType] ?? 4, 0, 12);
+  return numProp(slot.props, 'articleCount', DEFAULT_COUNTS[slot.sectionType] ?? 4, 0, MAX_SECTION_ARTICLES);
 }
 
 /**

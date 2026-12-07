@@ -36,6 +36,13 @@ interface SectionDef {
   excludeFromDefaultsIn?: string[];
   /** Stage 07 Task F: content comes from authoritative CMS queries, not slot props. */
   systemContent?: boolean;
+  /**
+   * Where this block's content is edited, when it is not edited here. Mirrors
+   * `SectionDef.managedAt` in the registry — this interface is the shape the
+   * SERVER payload carries, and a field missing from it never reaches the
+   * editor however well the registry declares it.
+   */
+  managedAt?: { tab?: string; href?: string; label: string; focus?: string };
   /** Stage 07: which owner decision retired this block. */
   retiredBy?: string;
   defaultProps: Record<string, unknown>;
@@ -73,6 +80,13 @@ interface Props {
   registries: Record<string, SectionDef[]>;
   canManage: boolean;
   knownPageKeys: { key: string; label: string }[];
+  /**
+   * Switch the Site Experience screen to another tab, for a block whose
+   * content lives there. Supplied by `AdminWebsitePage`, which owns the tab
+   * state; a callback rather than a link because navigating away would discard
+   * unsaved layout edits.
+   */
+  onOpenTab?: (tab: string, focus?: string) => void;
 }
 
 function resolveFamily(key: string): string {
@@ -187,7 +201,7 @@ const FeaturedPickerLoader: React.FC<{
   return <>{children}</>;
 };
 
-export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, canManage, knownPageKeys }) => {
+export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, canManage, knownPageKeys, onOpenTab }) => {
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [notice, setNotice] = useState<{ text: string; type: 'ok' | 'error' } | null>(null);
@@ -263,6 +277,22 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
    * not an adequate response to "your work was not saved" (Task B requirement 3).
    */
   const [conflict, setConflict] = useState<{ currentVersion: number; lastEditedBy: string | null; lastEditedAt: string | null } | null>(null);
+  /**
+   * Set when the server REFUSES a save for any reason other than staleness —
+   * in practice a property the layout may not store.
+   *
+   * It exists for the same reason `conflict` does, and the incident that added
+   * it was the same shape. A Plan & Watch count of 10 was rejected server-side
+   * (`must be at most 8`); the refusal was a six-second toast; the draft kept
+   * its old count; Publish then put that old count live and reported success.
+   * Three publishes in four minutes went that way, and nothing on screen said
+   * why the page would not change.
+   *
+   * So the refusal persists until the operator deals with it, and `dirty`
+   * stays true underneath — the rejected edits are still on screen, never
+   * discarded.
+   */
+  const [saveError, setSaveError] = useState<string | null>(null);
   const [selectedBlockId, setSelectedBlockId] = useState<string | null>(null);
   const savedRef = useRef(JSON.stringify(layout?.draftSections ?? []));
   const [mediaPicker, setMediaPicker] = useState<{ blockId: string; propKey: string } | null>(null);
@@ -531,7 +561,15 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
 
   /* ── Actions ─────────────────────────────────────────────────── */
 
-  const saveDraft = () => startTransition(async () => {
+  /**
+   * Save the draft and report whether the server accepted it.
+   *
+   * Split out of the button handler so Publish can save FIRST and then stop if
+   * the save was refused. Publish used to put the stored draft live without
+   * consulting the editor at all, which is how a rejected edit turned into a
+   * successful-looking publish of the old value.
+   */
+  const persistDraft = async (): Promise<boolean> => {
     const r = await saveDraftAction(activeKey, slots, loadedVersion);
     // Refresh the canvas ONLY on a confirmed save (Stage 06 Task 6). A failed
     // save leaves the canvas showing the last good draft, so the panel never
@@ -543,12 +581,15 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
       setDirty(false);
       setTouched(false);
       setConflict(null);
+      setSaveError(null);
       // Advance the token to what the server just stored, so a second save
       // from this same editor is not rejected as stale.
       if (typeof r.version === 'number') setLoadedVersion(r.version);
       flash('Draft saved.');
       router.refresh();
-    } else if (r.code === 'conflict') {
+      return true;
+    }
+    if (r.code === 'conflict') {
       /**
        * Stage 08 Task B requirement 3 + Task I.
        *
@@ -564,8 +605,35 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
         lastEditedAt: d.lastEditedAt ?? null,
       });
       flash('Not saved — this page was changed by someone else.', 'error');
-    } else flash(r.error || 'Error saving draft.', 'error');
-  });
+      return false;
+    }
+    // Every other refusal: persistent, for the reason given on `saveError`.
+    setSaveError(r.error || 'The server refused this draft.');
+    flash(r.error || 'Error saving draft.', 'error');
+    return false;
+  };
+
+  const saveDraft = () => startTransition(() => { void persistDraft(); });
+
+  /**
+   * Open the screen where a block's content is actually edited.
+   *
+   * A tab switch stays inside this page and so is always safe. A different
+   * admin page is a real navigation, which would throw away unsaved layout
+   * edits without asking — so it asks. `dirty` is the right test here and not
+   * `touched`: the question is whether anything would be LOST, not whether the
+   * operator has interacted.
+   */
+  const openManagedAt = (target: { tab?: string; href?: string; focus?: string }) => {
+    if (target.tab) { onOpenTab?.(target.tab, target.focus); return; }
+    if (!target.href) return;
+    if (dirty && !window.confirm(
+      'You have unsaved changes to this layout.\n\n'
+      + 'Leaving this page now would discard them.\n\n'
+      + 'OK — leave anyway.\nCancel — stay and save first.',
+    )) return;
+    router.push(target.href);
+  };
 
   /**
    * Discard local edits and reload the server's current draft (Task I).
@@ -581,7 +649,40 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
     router.refresh();
   };
 
+  /**
+   * Publish, and never publish something other than what the editor shows.
+   *
+   * `publishLayoutAction` puts the STORED draft live; it cannot see unsaved
+   * edits. So with unsaved changes on screen the old behaviour published the
+   * previous draft and reported "Published — live on the public site", which
+   * is true and useless: the operator had just been told their change was live
+   * when it was not. If the unsaved change was one the server had already
+   * refused, the loop could repeat indefinitely — and did.
+   *
+   * Unsaved changes are therefore saved first, and a refused save ABORTS the
+   * publish. The failure is then explained by the save banner rather than by a
+   * success message about the wrong version.
+   */
   const publish = () => {
+    if (dirty) {
+      if (!window.confirm(
+        'You have unsaved changes.\n\n'
+        + 'Publishing puts the last SAVED draft live, so these edits would be left out.\n\n'
+        + 'OK — save them first, then publish.\n'
+        + 'Cancel — stop and change nothing.',
+      )) return;
+      startTransition(async () => {
+        if (!(await persistDraft())) {
+          flash('Not published — your changes could not be saved.', 'error');
+          return;
+        }
+        const r = await publishLayoutAction(activeKey);
+        flash(r.ok ? 'Saved and published — live on the public site.' : r.error || 'Error', r.ok ? 'ok' : 'error');
+        if (r.ok) router.refresh();
+      });
+      return;
+    }
+
     if (!window.confirm('Publish this layout? It will immediately affect the public website.')) return;
     startTransition(async () => {
       const r = await publishLayoutAction(activeKey);
@@ -1307,6 +1408,37 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
                 Information Panel group is now long enough for that to matter.
               */}
               <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-3">
+                {/**
+                  * CONTENT MANAGED ELSEWHERE.
+                  *
+                  * Shown on every tab, because it is a fact about the block
+                  * rather than about one group of its fields, and first,
+                  * because it answers the question an operator arrives with:
+                  * "where do I set where these go?"
+                  *
+                  * Quick Access declared that answer in `description` and in a
+                  * `helpText` for months. Both were prose. An administrator
+                  * opened this panel, found Kicker, Title and Description, and
+                  * reasonably concluded the CMS could not set the links at
+                  * all. A sentence that names a screen is not a way to reach
+                  * it.
+                  */}
+                {selectedDef.managedAt && (
+                  <div data-testid="managed-at" className="rounded border border-sky-200 bg-sky-50/70 px-3 py-2">
+                    <p className="text-[10px] leading-snug text-sky-900">
+                      This block&rsquo;s content is managed outside the Page Builder. The fields here set only
+                      its heading and copy.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={() => openManagedAt(selectedDef.managedAt!)}
+                      className="mt-1.5 rounded-xs bg-[#0F1115] px-2.5 py-1 text-[11px] font-semibold text-[#D4A757]"
+                    >
+                      {selectedDef.managedAt.label} →
+                    </button>
+                  </div>
+                )}
+
                 {/* ── Content Source inspector (Stage 06 Task 8) ──────
                  * Describes what the raw `featuredIds` / `articleCount` fields
                  * will actually produce, using the resolvers' own readers so
@@ -1461,6 +1593,40 @@ export const AdminPageLayoutEditor: React.FC<Props> = ({ layouts, registries, ca
             </button>
             <button onClick={() => setConflict(null)} className="text-[11px] text-rose-700 underline">
               Keep editing without reloading
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/**
+        * SAVE-REFUSED BANNER.
+        *
+        * The sibling of the conflict banner above, for the same reason: a
+        * message that says "your work was not saved" must outlive the six
+        * seconds a toast gets, or the operator carries on — and publishes —
+        * believing it was.
+        *
+        * It names the server's own sentence, which identifies the block and
+        * the property ("Block \"plan-and-watch\" property \"articleCount\":
+        * must be at most 48."), so the fix is one reading away. The rejected
+        * edits stay on screen and the page stays dirty; nothing here discards
+        * anything.
+        */}
+      {saveError && (
+        <div
+          role="alert"
+          data-nfr-save-error="1"
+          className="rounded border border-rose-300 bg-rose-50 px-4 py-3 text-xs text-rose-900"
+        >
+          <p className="font-semibold">Not saved — the server refused this draft.</p>
+          <p className="mt-1 leading-relaxed">{saveError}</p>
+          <p className="mt-1 leading-relaxed">
+            Your changes are still here on screen and have <strong className="font-semibold">not</strong> been stored.
+            Publishing now would put the last saved draft live instead, so correct the value above and save again.
+          </p>
+          <div className="mt-2">
+            <button onClick={() => setSaveError(null)} className="text-[11px] text-rose-700 underline">
+              Dismiss
             </button>
           </div>
         </div>

@@ -5,6 +5,7 @@ import { useRouter } from 'next/navigation';
 import { AdminModal } from '../../components/admin/AdminModal';
 import type { NavItemRow } from '../../lib/cms/navigationService';
 import type { NavLocation } from '../../lib/cms/navTypes';
+import { CANONICAL } from '../../lib/cms/navCanonical';
 import type { LinkTargetGroup } from '../../lib/cms/linkTargets';
 import { InfoPageCreateForm } from '../../components/admin/InfoPageCreateForm';
 import {
@@ -29,9 +30,20 @@ interface Props {
   linkTargets?: LinkTargetGroup[];
   /** Whether this user may create an Info & Legal page from inside the picker. */
   canCreatePage?: boolean;
+  /**
+   * A menu to scroll to and ring on arrival, set when the Page Builder sent
+   * the operator here from a block whose links live in that menu. Without it
+   * the jump lands at the top of four stacked tables and the operator is back
+   * to hunting for the right one.
+   */
+  focusLocation?: string | null;
 }
 
-export const AdminWebsiteNavPage: React.FC<Props> = ({ items, canManage, linkTargets = [], canCreatePage = false }) => {
+export const AdminWebsiteNavPage: React.FC<Props> = ({ items, canManage, linkTargets = [], canCreatePage = false, focusLocation = null }) => {
+  const focusRef = React.useRef<HTMLElement | null>(null);
+  React.useEffect(() => {
+    if (focusLocation) focusRef.current?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, [focusLocation]);
   const router = useRouter();
   const [isPending, startTransition] = useTransition();
   const [notice, setNotice] = useState<string | null>(null);
@@ -86,8 +98,13 @@ export const AdminWebsiteNavPage: React.FC<Props> = ({ items, canManage, linkTar
 
       {LOCATIONS.map((loc) => {
         const group = items.filter((i) => i.location === loc).sort((a, b) => a.sortOrder - b.sortOrder);
+        const focused = focusLocation === loc;
         return (
-          <section key={loc} className="space-y-2">
+          <section
+            key={loc}
+            ref={focused ? focusRef : undefined}
+            className={`space-y-2 ${focused ? 'rounded-sm ring-2 ring-[#D4A757] ring-offset-4' : ''}`}
+          >
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold uppercase tracking-wider text-stone-700">{LOCATION_LABELS[loc]}</h3>
               {canManage && <button onClick={() => openNew(loc)} className="px-2.5 py-1 bg-[#0F1115] text-[#D4A757] text-[11px] font-semibold rounded-xs">+ Add</button>}
@@ -96,7 +113,53 @@ export const AdminWebsiteNavPage: React.FC<Props> = ({ items, canManage, linkTar
               <table className="w-full text-left text-xs font-sans">
                 <thead><tr className="bg-stone-50 border-b border-stone-200 text-stone-600 uppercase text-[10px] tracking-wider"><th className="py-2 px-4">Order</th><th className="py-2 px-4">Label</th><th className="py-2 px-4">URL</th><th className="py-2 px-4">State</th><th className="py-2 px-4 text-right">Actions</th></tr></thead>
                 <tbody className="divide-y divide-stone-100">
-                  {group.length === 0 && <tr><td colSpan={5} className="py-3 px-4 text-stone-400">No custom rows — static fallback in use for this menu.</td></tr>}
+                  {/**
+                    * EMPTY LOCATION — show WHAT the fallback renders, not just that one exists.
+                    *
+                    * "Static fallback in use for this menu" was true and unusable: it named a
+                    * state without naming its contents, so an administrator looking for the
+                    * homepage's Quick Access links found an empty table and concluded the CMS
+                    * had nowhere to manage them. It did not — `quick-access` declared no
+                    * canonical links, so Import created nothing and the five cards on the live
+                    * homepage stayed compiled into the source.
+                    *
+                    * The links are listed here as they will be imported, so the screen agrees
+                    * with the page, and Import is offered on the spot rather than in a control
+                    * further up that reads as being about some other menu.
+                    */}
+                  {group.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-3 px-4 text-stone-500 bg-amber-50/40">
+                        <p>
+                          No database rows for this menu — the public site is rendering the{' '}
+                          <strong className="font-semibold">built-in links below</strong>, which cannot be edited
+                          until they are imported.
+                        </p>
+                        {canManage && (
+                          <button
+                            onClick={() => run(restoreCanonicalNavAction(), 'Canonical links imported.')}
+                            disabled={isPending}
+                            className="mt-2 px-2.5 py-1 bg-[#0F1115] text-[#D4A757] text-[11px] font-semibold rounded-xs disabled:opacity-50"
+                          >
+                            Import these links to edit them
+                          </button>
+                        )}
+                      </td>
+                    </tr>
+                  )}
+                  {group.length === 0 && CANONICAL[loc].map((link, i) => (
+                    <tr key={`fallback-${loc}-${i}`} className="bg-stone-50/60 text-stone-500">
+                      <td className="py-2 px-4 font-mono">{i + 1}</td>
+                      <td className="py-2 px-4">
+                        {link.label}
+                        <span className="ml-2 text-[9px] font-mono text-stone-500 bg-stone-100 border border-stone-200 px-1 rounded">BUILT-IN</span>
+                        {link.description && <span className="block text-[10px] text-stone-400">{link.description}</span>}
+                      </td>
+                      <td className="py-2 px-4 font-mono text-[11px] max-w-[280px] truncate">{link.url}</td>
+                      <td className="py-2 px-4">Visible</td>
+                      <td className="py-2 px-4 text-right text-stone-400">not editable yet</td>
+                    </tr>
+                  ))}
                   {group.map((r) => (
                     <tr key={r.id} className={`hover:bg-stone-50/60 ${!r.visible ? 'opacity-50' : ''}`}>
                       <td className="py-2 px-4 font-mono text-stone-500">{r.sortOrder}</td>

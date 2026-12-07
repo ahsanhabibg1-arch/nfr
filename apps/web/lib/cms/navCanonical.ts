@@ -14,9 +14,18 @@
  */
 import type { PrismaClient } from '@prisma/client';
 import { ROUTES, PRIMARY_SECTIONS } from '../../config/routes';
+import { QUICK_ACCESS_LINKS } from '../../config/quickAccess';
 import { NavLink, NavLocation, NAV_LOCATIONS } from './navTypes';
 
-/** Built-in static menus — mirror the pre-DB header/footer exactly. */
+/**
+ * Built-in static menus — what the public site renders when a location has no
+ * database rows, and the exact set the seed and the admin's "Restore canonical
+ * links" materialize.
+ *
+ * Every location must be represented. A location left empty here can never be
+ * imported, so its fallback becomes permanent and uneditable — see
+ * `quick-access` below.
+ */
 export const CANONICAL: Record<NavLocation, NavLink[]> = {
   header: Object.values(PRIMARY_SECTIONS).map((s) => ({ label: s.name, url: s.path, isExternal: false })),
   'footer-sections': [
@@ -35,14 +44,52 @@ export const CANONICAL: Record<NavLocation, NavLink[]> = {
     { label: 'Rodeo Events Directory', url: ROUTES.MORE_RODEO, isExternal: false },
     { label: 'Search NFRGuide', url: '/search/', isExternal: false },
   ],
-  'quick-access': [],
+  /**
+   * The homepage's Quick Access cards.
+   *
+   * THIS WAS AN EMPTY ARRAY, and that one fact made the cards uneditable.
+   *
+   * `getQuickAccessLinks` renders `config/quickAccess.ts` whenever the
+   * `quick-access` location has no rows — and because nothing canonical was
+   * declared here, neither the Prisma seed nor the admin's "Restore canonical
+   * links" button ever created any. So the location was permanently empty, the
+   * fallback was permanently in use, and the five cards on the live homepage
+   * had no label, URL or description an administrator could reach from any
+   * screen. The CMS offered a Quick Access block with no way to say where its
+   * links went.
+   *
+   * Derived from the same config the fallback renders, rather than retyped, so
+   * importing the canonical links cannot change what the page shows.
+   */
+  'quick-access': QUICK_ACCESS_LINKS.map((qa) => ({
+    label: qa.title,
+    url: qa.targetRoute ?? '/',
+    isExternal: false,
+    description: qa.description,
+  })),
 };
 
-export interface CanonicalNavSeedRow { id: string; location: NavLocation; label: string; url: string; sortOrder: number; isExternal: boolean; }
+export interface CanonicalNavSeedRow {
+  id: string;
+  location: NavLocation;
+  label: string;
+  url: string;
+  sortOrder: number;
+  isExternal: boolean;
+  description?: string;
+}
 
 /** Deterministic canonical rows; stable ids (`nav-<location>-<n>`) make the seed idempotent. */
 export const CANONICAL_NAV_SEED: CanonicalNavSeedRow[] = NAV_LOCATIONS.flatMap((location) =>
-  CANONICAL[location].map((link, i) => ({ id: `nav-${location}-${i + 1}`, location, label: link.label, url: link.url, sortOrder: i + 1, isExternal: link.isExternal })),
+  CANONICAL[location].map((link, i) => ({
+    id: `nav-${location}-${i + 1}`,
+    location,
+    label: link.label,
+    url: link.url,
+    sortOrder: i + 1,
+    isExternal: link.isExternal,
+    description: link.description,
+  })),
 );
 
 /**
@@ -58,7 +105,19 @@ export async function seedCanonicalNavigation(db: Pick<PrismaClient, 'navigation
     const existing = await db.navigationItem.findUnique({ where: { id: row.id } });
     if (existing) { skipped++; continue; }
     await db.navigationItem.create({
-      data: { id: row.id, location: row.location, label: row.label, url: row.url, sortOrder: row.sortOrder, isExternal: row.isExternal, isSystem: true, visible: true },
+      data: {
+        id: row.id,
+        location: row.location,
+        label: row.label,
+        url: row.url,
+        sortOrder: row.sortOrder,
+        isExternal: row.isExternal,
+        // Carried through, or an imported Quick Access card would lose the line
+        // the homepage prints under its title.
+        description: row.description ?? null,
+        isSystem: true,
+        visible: true,
+      },
     });
     created++;
   }

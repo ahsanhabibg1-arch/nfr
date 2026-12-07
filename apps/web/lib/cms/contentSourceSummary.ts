@@ -18,7 +18,7 @@
  * with what the page renders.
  */
 
-import { numProp, idListProp, stringProp, enumProp } from './slotProps';
+import { numProp, idListProp, stringProp, enumProp, MAX_SECTION_ARTICLES } from './slotProps';
 import { SECTION_LAYOUTS } from './sectionRegistry';
 
 export type ContentSourceMode =
@@ -170,7 +170,7 @@ export function describeContentSource(
   if (countDef) {
     const fallbackRaw = def?.defaultProps?.articleCount;
     const fallback = typeof fallbackRaw === 'number' ? fallbackRaw : 0;
-    requestedCount = numProp(props, 'articleCount', fallback, countDef.min ?? 0, countDef.max ?? 12);
+    requestedCount = numProp(props, 'articleCount', fallback, countDef.min ?? 0, countDef.max ?? MAX_SECTION_ARTICLES);
   }
 
   const phrase = sourcePhrase(sectionType);

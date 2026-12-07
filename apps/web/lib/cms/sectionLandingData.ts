@@ -2,6 +2,7 @@ import 'server-only';
 import { getSectionMeta, getPublishedArticlesBySection, getAllDisciplines, toCardArticles } from '../content';
 import { getPublishedSections, getDraftSections } from './pageLayoutService';
 import { idListProp, limitList, pickedThenAuto } from './slotUtils';
+import { MAX_SECTION_ARTICLES } from './slotProps';
 import type { SectionSlot } from './sectionRegistry';
 import { selectRenderableSlots, orderAfter } from './slotSelection';
 import type { Article, Discipline } from '../../types';
@@ -161,10 +162,15 @@ export async function resolveSectionLandingSlots(
       out.push({ slot, data: { ...base, featuredStory } });
     } else if (t === 'landing-grid') {
       // Stage 04 Task D: `landing-grid.articleCount` was declared but ignored —
-      // the full secondary list was passed through unsliced. Declared max is 20;
-      // an unset or zero value keeps the previous "show all" behaviour, so
-      // layouts stored before the fix render exactly as before.
-      const limited = limitList(secondaryStories, slot.props, 'articleCount', 20);
+      // the full secondary list was passed through unsliced. An unset or zero
+      // value keeps the previous "show all" behaviour, so layouts stored before
+      // the fix render exactly as before.
+      //
+      // The bound is MAX_SECTION_ARTICLES, the SAME number the registry declares
+      // for this property. It used to be a literal 20 here against a declared max
+      // of 20 — two copies of one number, which is exactly how the homepage feeds
+      // came to disagree with their own registry.
+      const limited = limitList(secondaryStories, slot.props, 'articleCount', MAX_SECTION_ARTICLES);
       out.push({ slot, data: { ...base, secondaryStories: limited } });
     } else {
       out.push({ slot, data: base });

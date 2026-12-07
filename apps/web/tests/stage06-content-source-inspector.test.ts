@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest';
+import { MAX_SECTION_ARTICLES } from '@/lib/cms/slotProps';
 
 /**
  * Stage 06 Task 8 + Task 12.16 — content source inspector accuracy.
@@ -28,11 +29,11 @@ type Def = { editableProps: readonly { key: string; min?: number; max?: number }
 const def = (type: string): Def =>
   [...HOMEPAGE_SECTIONS, ...SECTION_LANDING_SECTIONS, ...DETAIL_TEMPLATE_SECTIONS].find((d) => d.type === type) as unknown as Def;
 
-const LATEST = def('latest-coverage');       // featuredIds + articleCount (max 12)
-const PLAN = def('plan-and-watch');          // featuredIds + articleCount (max 8)
+const LATEST = def('latest-coverage');       // featuredIds + articleCount
+const PLAN = def('plan-and-watch');          // featuredIds + articleCount
 const HERO = def('editorial-hero');          // featuredIds, no articleCount
 const GRID = def('landing-grid');            // articleCount only, no picker
-const RELATED = def('detail-related');       // articleCount only (max 6)
+const RELATED = def('detail-related');       // articleCount only, no picker
 const QUICK = def('quick-access');           // no content source at all
 
 /* ── Shared readers, not a second implementation ───────────────────── */
@@ -132,16 +133,27 @@ describe('Stage 06 Task 8 — the inspector warns about settings that silently d
   });
 
   it('describes the CLAMPED count, not the raw stored value', () => {
-    // Stored 99 against a max of 12 — the page will show 12, so must the text.
+    // Stored 99 against the feed's maximum — the page will show the clamped
+    // number, so must the text. Asserted against the CONSTANT, not a literal:
+    // the registry max and this expectation drifted apart once already.
     const d = describeContentSource('latest-coverage', { articleCount: 99 }, LATEST);
-    expect(d.requestedCount).toBe(12);
-    expect(d.headline).toContain('12');
+    expect(d.requestedCount).toBe(MAX_SECTION_ARTICLES);
+    expect(d.headline).toContain(String(MAX_SECTION_ARTICLES));
     expect(d.headline).not.toContain('99');
   });
 
-  it('respects a tighter family maximum', () => {
-    const d = describeContentSource('detail-related', { articleCount: 99 }, RELATED);
-    expect(d.requestedCount).toBe(6);
+  /**
+   * The inspector must take the bound from the DEF it is handed, never from a
+   * number of its own. Asserted with a synthetic def rather than a real block,
+   * because every shipped article feed now declares the same maximum — and if
+   * the inspector had its own copy, that agreement would hide the bug instead
+   * of exposing it.
+   */
+  it('takes the maximum from the definition it is given, not from a constant of its own', () => {
+    const tight = { editableProps: [{ key: 'articleCount', max: 2 }] } as typeof RELATED;
+    expect(describeContentSource('detail-related', { articleCount: 99 }, tight).requestedCount).toBe(2);
+    expect(describeContentSource('detail-related', { articleCount: 99 }, RELATED).requestedCount)
+      .toBe(MAX_SECTION_ARTICLES);
   });
 
   it('falls back to the registry default when the prop is absent', () => {

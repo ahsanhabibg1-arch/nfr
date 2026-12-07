@@ -27,6 +27,12 @@ interface SectionDef {
   duplicatable?: boolean;
   defaultProps: Record<string, unknown>;
   editableProps: PropDef[];
+  /**
+   * Mirrors `SectionDef.managedAt`. Declared here too because this interface
+   * is a third hand-maintained copy of the registry's shape, and a field it
+   * omits is a field the Page Builder never receives.
+   */
+  managedAt?: { tab?: string; href?: string; label: string; focus?: string };
 }
 
 interface LayoutRow {
@@ -70,6 +76,21 @@ export const AdminWebsitePage: React.FC<Props> = ({
   announcements, globalBlocks, siteConfigs, linkTargets = [],
 }) => {
   const [tab, setTab] = useState<TabId>('overview');
+  /**
+   * The navigation section to scroll to and highlight on arrival, when the
+   * Page Builder sent the operator here to edit a specific menu. Landing at
+   * the top of four stacked tables and hunting for "Homepage — Quick Access"
+   * is most of the problem this jump exists to remove.
+   */
+  const [navFocus, setNavFocus] = useState<string | null>(null);
+
+  /** Open the tab a block's content is managed on. See `SectionDef.managedAt`. */
+  const openTab = (next: string, focus?: string) => {
+    if (!TABS.some((t) => t.id === next)) return;
+    setTab(next as TabId);
+    setNavFocus(focus ?? null);
+  };
+
   const canManage = canLayout;
 
   const footerConfig = siteConfigs.find((c) => c.key === 'footer');
@@ -134,12 +155,21 @@ export const AdminWebsitePage: React.FC<Props> = ({
         </div>
       )}
 
-      {tab === 'layout' && <AdminPageLayoutEditor layouts={layouts} registries={registries} canManage={canLayout} knownPageKeys={knownPageKeys} />}
+      {tab === 'layout' && (
+        <AdminPageLayoutEditor
+          layouts={layouts}
+          registries={registries}
+          canManage={canLayout}
+          knownPageKeys={knownPageKeys}
+          onOpenTab={openTab}
+        />
+      )}
       {tab === 'nav' && (
         <AdminWebsiteNavPage
           items={items}
           canManage={canNav}
           linkTargets={linkTargets}
+          focusLocation={navFocus}
           /* Creating a page writes an InfoPage, which is `system.config` —
              the same permission the Info & Legal screen itself requires.
              Someone who may only reorder menus must not gain page creation

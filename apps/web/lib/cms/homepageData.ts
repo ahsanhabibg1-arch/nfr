@@ -20,7 +20,7 @@ import { listPublicHubs, listPublicEvents } from '../rodeoContent';
 import { getQuickAccessLinks } from './navigationService';
 import { PRIMARY_SECTIONS, ROUTES, categoryArchiveSlug } from '../../config/routes';
 import { numProp, idListProp, pickedThenAuto, createSelectionContext } from './slotUtils';
-import { stringProp, enumProp } from './slotProps';
+import { stringProp, enumProp, MAX_SECTION_ARTICLES } from './slotProps';
 import { resolveResponsiveImage } from '../media/responsiveUrls';
 import type { Article, Discipline } from '../../types';
 import type { QuickAccessLink } from './navTypes';
@@ -497,7 +497,7 @@ export async function resolveHomepageSlots(slots: SectionSlot[]): Promise<Resolv
 
   const resolveArticleSlot = async (slot: SectionSlot): Promise<void> => {
     const t = slot.sectionType;
-    const count = numProp(slot.props, 'articleCount', DEFAULT_COUNTS[t] ?? 4, 0, 12);
+    const count = numProp(slot.props, 'articleCount', DEFAULT_COUNTS[t] ?? 4, 0, MAX_SECTION_ARTICLES);
     const data: HomeSlotData = {};
     data.layout = enumProp(slot.props, 'layout', SECTION_LAYOUTS, 'grid');
 

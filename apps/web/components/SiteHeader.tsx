@@ -5,8 +5,8 @@ import { SiteLogo } from './SiteLogo';
 import type { Branding } from '../lib/cms/brandingShared';
 import Link from 'next/link';
 import { usePathname, useRouter } from 'next/navigation';
-import { ROUTES } from '../config/routes';
 import type { NavLink } from '../lib/cms/navTypes';
+import { CANONICAL } from '../lib/cms/navCanonical';
 import { ThemeSwitcher } from './ThemeSwitcher';
 import { AccountMenu } from './account/AccountMenu';
 
@@ -17,15 +17,17 @@ interface SiteHeaderProps {
   navItems?: NavLink[];
 }
 
-// Static fallback mirrors the five canonical primary sections; used when the
-// DB-backed navigation is empty or unavailable.
-const NAV_FALLBACK: NavLink[] = [
-  { name: 'NFR Competition', path: ROUTES.COMPETITION },
-  { name: 'NFR Entertainment', path: ROUTES.ENTERTAINMENT },
-  { name: 'NFR Events & Shopping', path: ROUTES.EVENTS_SHOPPING },
-  { name: 'NFR Plan & Watch', path: ROUTES.PLAN_WATCH },
-  { name: 'More Rodeo', path: ROUTES.MORE_RODEO },
-].map((r) => ({ label: r.name, url: r.path, isExternal: false }));
+/*
+  Static fallback for when the DB-backed navigation is empty or unavailable.
+
+  It READS the canonical header menu instead of restating it. The hand-written
+  copy that used to live here listed the same five primary sections a second
+  time, so an edit to the canonical list would have changed what Import creates
+  while leaving what the public sees untouched — the public fallback and the
+  importable set must be one thing, which is the whole lesson of the Quick
+  Access defect.
+*/
+const NAV_FALLBACK: NavLink[] = CANONICAL.header;
 
 /*
   Short enough to READ in the field it sits in. The old copy — "Search NFR

@@ -8,6 +8,8 @@ import {
   SECTION_BACKGROUND_OPTIONS, CONTENT_BACKGROUND_OPTIONS,
   SECTION_SPACING_OPTIONS, CARD_GAP_OPTIONS,
 } from './sectionAppearance';
+import { MAX_SECTION_ARTICLES } from './slotProps';
+import { ROUTES } from '../../config/routes';
 
 /* ── Slot shape stored in DB JSON ───────────────────────────────── */
 
@@ -157,6 +159,31 @@ export interface SectionDef {
    * stricter declared cap was unreachable. One definition now carries both.
    */
   familyLimits?: Record<string, number>;
+  /**
+   * Where this block's CONTENT is edited, when that is not the properties
+   * panel itself.
+   *
+   * Several blocks draw their content from elsewhere: Quick Access from the
+   * navigation table, More Rodeo from the hub and event directories,
+   * Competition from the discipline records. Their panels therefore offer
+   * nothing but copy fields, and the only thing pointing at the real editor
+   * was a SENTENCE of help text — readable, unclickable, and easy to miss. An
+   * administrator looking for "where do I set where these links go?" found a
+   * panel with three text boxes and no way onward.
+   *
+   * A declared destination turns that sentence into a control. `tab` stays on
+   * the Site Experience screen and switches in place, which matters because a
+   * navigation would discard any unsaved layout edits; `href` is for a
+   * destination on another admin page, and the editor warns before leaving
+   * with unsaved work. `focus` names the section to scroll to on arrival, so
+   * the operator lands on the right list rather than at the top of a long one.
+   */
+  managedAt?: {
+    tab?: string;
+    href?: string;
+    label: string;
+    focus?: string;
+  };
   duplicatable?: boolean;
   /**
    * Retired block (Stage 05, owner decision D-11). The definition is kept so a
@@ -682,7 +709,7 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 12, tab: 'data' },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: MAX_SECTION_ARTICLES, tab: 'data' },
       { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'data', helpText: 'Shown first, in this order. Remaining slots fill with the newest articles.' },
       { key: 'ctaText', label: 'Link text', type: 'text', tab: 'actions' },
       { key: 'ctaUrl', label: 'Link URL', type: 'url', tab: 'actions', requires: ['ctaText'] },
@@ -711,6 +738,8 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     category: 'info',
     icon: 'Zap',
     maxInstances: 1,
+    // A tab, not an href: switching in place cannot discard unsaved layout work.
+    managedAt: { tab: 'nav', focus: 'quick-access', label: 'Manage these links' },
     defaultProps: { kicker: 'Quick Links', title: 'NFR Quick Access', description: '', spacing: '', containerWidth: '', cardGap: '' },
     editableProps: [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content', helpText: 'The links shown here are managed in Admin → Header & Nav under "Homepage — Quick Access".' },
@@ -739,6 +768,7 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     category: 'rodeo',
     icon: 'Trophy',
     maxInstances: 1,
+    managedAt: { href: ROUTES.ADMIN_RODEO_COVERAGE, label: 'Manage disciplines' },
     defaultProps: { kicker: 'Competition', title: 'The Seven NFR Disciplines', description: '', showFilters: true, background: '', spacing: '', containerWidth: '' },
     editableProps: [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
@@ -770,7 +800,7 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
        * to, so every layout saved before this shipped renders identically.
        */
       { key: 'layout', label: 'Layout', type: 'select', tab: 'layout', options: [{ value: 'grid', label: 'Equal card grid (default)' }, { value: 'featured-sidebar', label: 'Featured article + related sidebar' }], helpText: 'Featured + sidebar shows the first article large with the rest in a column beside it, stacking on mobile.' },
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'data', helpText: 'In Featured + sidebar this is the TOTAL: 5 gives one featured article and four in the sidebar.' },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: MAX_SECTION_ARTICLES, tab: 'data', helpText: 'In Featured + sidebar this is the TOTAL: 5 gives one featured article and four in the sidebar.' },
       { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'data', helpText: 'Shown first, in this order. In Featured + sidebar the FIRST pin becomes the large featured article and never repeats in the sidebar. Remaining slots fill automatically from the content source below.' },
       { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'actions' },
       { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'actions', requires: ['ctaText'] },
@@ -803,7 +833,7 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'data' },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: MAX_SECTION_ARTICLES, tab: 'data' },
       { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'data', helpText: 'Shown first, in this order. Remaining slots fill automatically from this section.' },
       { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'actions' },
       { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'actions', requires: ['ctaText'] },
@@ -829,7 +859,7 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'data' },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: MAX_SECTION_ARTICLES, tab: 'data' },
       { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'data', helpText: 'Shown first, in this order. Remaining slots fill automatically from this section.' },
       { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'actions' },
       { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'actions', requires: ['ctaText'] },
@@ -851,6 +881,7 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
     category: 'rodeo',
     icon: 'LayoutGrid',
     maxInstances: 1,
+    managedAt: { href: ROUTES.ADMIN_RODEO_COVERAGE, label: 'Manage hubs & events' },
     defaultProps: { kicker: 'More Rodeo', title: 'More Rodeo: Hubs & Recurring Events', description: '', defaultTab: 'events', background: '', spacing: '', containerWidth: '' },
     editableProps: [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
@@ -876,7 +907,7 @@ const HOMEPAGE_SECTIONS: SectionDef[] = [
       { key: 'kicker', label: 'Kicker', type: 'text', tab: 'content' },
       { key: 'title', label: 'Title', type: 'text', tab: 'content' },
       { key: 'description', label: 'Description', type: 'textarea', tab: 'content' },
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 8, tab: 'data' },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: MAX_SECTION_ARTICLES, tab: 'data' },
       { key: 'featuredIds', label: 'Pinned articles', type: 'featured', tab: 'data', helpText: 'Shown first, in this order. Remaining slots fill automatically from the content source below.' },
       { key: 'ctaText', label: 'CTA button text', type: 'text', tab: 'actions' },
       { key: 'ctaUrl', label: 'CTA link URL', type: 'url', tab: 'actions', requires: ['ctaText'] },
@@ -1029,7 +1060,7 @@ const SECTION_LANDING_SECTIONS: SectionDef[] = [
     maxInstances: 1,
     defaultProps: { articleCount: 9, ctaText: 'View Category Archive' },
     editableProps: [
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 20, tab: 'content' },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: MAX_SECTION_ARTICLES, tab: 'content' },
       { key: 'ctaText', label: 'CTA text', type: 'text', tab: 'content' },
     ],
   },
@@ -1167,7 +1198,7 @@ const DETAIL_TEMPLATE_SECTIONS: SectionDef[] = [
     defaultProps: { articleCount: 3, title: 'Related Coverage' },
     editableProps: [
       { key: 'title', label: 'Section title', type: 'text', tab: 'content' },
-      { key: 'articleCount', label: 'Article count', type: 'number', max: 6, tab: 'content' },
+      { key: 'articleCount', label: 'Article count', type: 'number', max: MAX_SECTION_ARTICLES, tab: 'content' },
     ],
   },
   {
