@@ -5,6 +5,7 @@ import { articleInclude, toArticle } from '../mappers';
 import { sectionCategorySlug } from '../content';
 import type { Article } from '../../types';
 import { PRIMARY_SECTIONS } from '../../config/routes';
+import { hasMeaningfulEditorialContent } from '../content/editorialText';
 
 /**
  * The public subcategory archive — `/<subcategory>/`.
@@ -49,17 +50,59 @@ export const SUBCATEGORY_INDEX_THRESHOLD = 3;
  * An editor's explicit `EntitySeo.noindex` is NOT consulted here and must not
  * be: it is applied on top, most-restrictively, by `mergeSeoMeta` for the page
  * and by `effectiveRobots` for the sitemap, so it still wins in both places.
+ *
+ * SEO-INT-01A (Task D) — THE SECOND SIGNAL READS THE WRONG FIELD.
+ *
+ * The rule above describes the intro as "an EXISTING per-page control", and on
+ * that basis treats it as the editorial act that rescues a thin archive. It is
+ * not reachable. `EntitySeo.intro` can only be written from the Landing SEO
+ * manager, whose entity whitelist omitted `SUBCATEGORY`, so no subcategory in
+ * production has ever had an `EntitySeo` row at all — the second signal has
+ * been unavailable since the day it was added, and the rule has silently
+ * behaved as the bare `count >= 3` test it was written to replace.
+ *
+ * Meanwhile the editorial act it is looking for had already happened, in a
+ * different column. `Subcategory.guide` holds the landing page's own prose —
+ * the paragraphs `SubcategoryArchiveView` renders under the hero — and an
+ * operator writes it in the subcategory editor. Fifteen archives carry three
+ * to twelve paragraphs of it while being withheld from search for having too
+ * few articles.
+ *
+ * So `guide` joins `intro` as an editorial signal (owner decision D-02). The
+ * question the rule asks is unchanged — "did an editor write copy for this
+ * page?" — it now reads both of the places an editor can answer it.
+ *
+ * WHY `hasMeaningfulEditorialContent` RATHER THAN A TRUTHINESS TEST. `guide`
+ * is a JSON column, so `[]`, `[""]`, `["<p></p>"]` and `["TBD"]` are all
+ * non-null and all empty. The helper strips markup and formatting markers and
+ * requires one surviving sentence, which is what keeps the "genuinely empty
+ * archive" protection intact; see `lib/content/editorialText.ts` for the five
+ * criteria. `intro` goes through the same helper, which tightens it slightly:
+ * an intro of `"   "` or `"**"` used to qualify and no longer does.
+ *
+ * STILL NOT EVERY THIN ARCHIVE. Rules 1 and 2 are untouched: archived stays
+ * ineligible, and an archive listing NOTHING stays ineligible however much
+ * copy it carries (D-02 keeps the one-article minimum for this mission). An
+ * archive with one article and no copy anywhere stays `noindex`, exactly as
+ * before.
  */
 export function isSubcategoryArchiveIndexable(input: {
   archived: boolean;
   publishedArticleCount: number;
   /** `EntitySeo.intro` for this subcategory, when an editor has written one. */
   intro?: string | null;
+  /**
+   * `Subcategory.guide` — the landing page's own editorial paragraphs, as
+   * stored (a JSON array of strings today). Passed raw; the helper decides
+   * whether it holds prose.
+   */
+  guide?: unknown;
 }): boolean {
   if (input.archived) return false;
   if (input.publishedArticleCount < 1) return false;
   if (input.publishedArticleCount >= SUBCATEGORY_INDEX_THRESHOLD) return true;
-  return (input.intro ?? '').trim().length > 0;
+  return hasMeaningfulEditorialContent(input.intro)
+    || hasMeaningfulEditorialContent(input.guide);
 }
 
 export interface PublicSubcategory {
@@ -142,6 +185,9 @@ export async function getSubcategoryBySlug(slug: string): Promise<PublicSubcateg
       archived: !!row.archivedAt,
       publishedArticleCount: articles.length,
       intro: introRow?.intro,
+      // SEO-INT-01A — the same `guide` the view renders below, so the page's
+      // own copy and its indexability cannot disagree about what exists.
+      guide: row.guide,
     }),
   };
 }

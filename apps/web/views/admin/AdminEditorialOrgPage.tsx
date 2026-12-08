@@ -2,6 +2,7 @@
 
 import React, { useMemo, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
+import { ROUTES } from '../../config/routes';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
 import { AdminTabs } from '../../components/admin/AdminTabs';
 import { AdminModal } from '../../components/admin/AdminModal';
@@ -453,6 +454,8 @@ export const AdminEditorialOrgPage: React.FC<Props> = ({
                     <td className="py-2.5 px-4 text-stone-600">{c.sortOrder}</td>
                     <td className="py-2.5 px-4 text-right font-mono text-stone-600">{c.articleCount}</td>
                     <td className="py-2.5 px-4 text-right space-x-2">
+                      {/* SEO-INT-01A — same contextual route for a category archive. */}
+                      <a href={`${ROUTES.ADMIN_LANDING_SEO}?type=CATEGORY&id=${encodeURIComponent(c.id)}`} className="text-[#1E293B] hover:underline">SEO</a>
                       {canTaxonomy ? <>
                         <button onClick={() => openCat(c)} className="text-[#8B5E3C] hover:underline font-bold">Edit</button>
                         {c.protected ? (
@@ -519,6 +522,19 @@ export const AdminEditorialOrgPage: React.FC<Props> = ({
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono text-stone-600">{s.articleCount}</td>
                     <td className="py-2.5 px-4 text-right space-x-2">
+                      {/*
+                        SEO-INT-01A (Task B) — the contextual route to this
+                        subcategory's SEO and indexing settings.
+
+                        A subcategory is MANAGED here but its search metadata
+                        lives in the shared EntitySeo store, edited in the
+                        Landing SEO manager. Without this link the two screens
+                        had nothing joining them, which is a large part of why
+                        the control was never found. Shown regardless of
+                        `canTaxonomy`: SEO editing answers to its own
+                        permission, and the destination enforces it.
+                      */}
+                      <a href={`${ROUTES.ADMIN_LANDING_SEO}?type=SUBCATEGORY&id=${encodeURIComponent(s.id)}`} className="text-[#1E293B] hover:underline">SEO</a>
                       {canTaxonomy ? <>
                         <button onClick={() => openSub(s)} className="text-[#8B5E3C] hover:underline font-bold">Edit</button>
                         <button type="button" disabled={isPending} onClick={() => run(setSubcategoryArchivedAction(s.id, !s.archivedAt), s.archivedAt ? 'Subcategory reactivated.' : 'Subcategory archived. Select Show archived to find it again.')} className="text-stone-600 hover:underline disabled:opacity-50">

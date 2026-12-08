@@ -170,6 +170,18 @@ const MODULE_GROUPS: NavGroup[] = [
         ),
       },
       {
+        // SEO-INT-01A — placed directly under SEO Intelligence, which is where
+        // an operator looking for an indexing control will be looking.
+        id: 'landing-seo',
+        name: 'Landing SEO & FAQ',
+        path: ROUTES.ADMIN_LANDING_SEO,
+        icon: (p) => (
+          <svg {...p} fill="none" viewBox="0 0 24 24" stroke="currentColor">
+            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M7 7h10M7 11h10M7 15h5m-6.5 6h13a2 2 0 002-2V5a2 2 0 00-2-2h-13a2 2 0 00-2 2v14a2 2 0 002 2z" />
+          </svg>
+        ),
+      },
+      {
         id: 'redirects',
         name: 'URL Redirects Engine',
         path: ROUTES.ADMIN_REDIRECTS,

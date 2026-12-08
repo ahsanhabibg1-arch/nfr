@@ -30,6 +30,24 @@ export const CMS_MODULES: CmsModule[] = [
   { id: 'media', label: 'Media Library', path: '/admin/media/', view: 'media.view' },
   { id: 'sources', label: 'Sources & References', path: '/admin/sources/', view: 'cms.access' },
   { id: 'seo', label: 'SEO Intelligence', path: '/admin/seo/', view: 'seo.audit.view' },
+  /**
+   * SEO-INT-01A (Task B) — the Landing SEO & FAQ manager gets a navigation
+   * entry of its own.
+   *
+   * It had none. The module existed, was permission-guarded and was the only
+   * screen in the CMS that edits landing-page SEO, but it was absent from this
+   * registry — so it never appeared in the sidebar, and its sole entry point
+   * was a "Landing SEO & FAQ →" button on the Rodeo Coverage page. An owner
+   * looking for a subcategory's indexing control had to pass through an
+   * unrelated rodeo screen to reach it, and would not find it by browsing.
+   *
+   * `view` is `seo.config`, matching `canUseLandingManager`'s new third branch,
+   * so the link appears for Super Admin, Administrator and SEO Manager.
+   * Editors reach it from Rodeo Coverage and the taxonomy screens as before:
+   * hiding a link is not the security boundary, and the page's own guard still
+   * admits `taxonomy.manage` and `rodeo.manage`.
+   */
+  { id: 'landing-seo', label: 'Landing SEO & FAQ', path: '/admin/landing-seo/', view: 'seo.config' },
   { id: 'redirects', label: 'URL Redirects Engine', path: '/admin/seo/redirects/', view: 'redirect.view' },
   { id: 'website', label: 'Website & Navigation', path: '/admin/website/', view: 'cms.access' },
   { id: 'analytics', label: 'Analytics & Search', path: '/admin/analytics/', view: 'analytics.view' },

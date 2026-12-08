@@ -7,7 +7,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import type { LandingEntityType } from '@prisma/client';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
-import type { LandingEntityGroup, LandingDetail } from '../../lib/cms/landingAdminService';
+import type { LandingEntityGroup, LandingDetail, LandingSelectionNotice } from '../../lib/cms/landingAdminService';
 import {
   upsertEntitySeoAction,
   createFaqAction,
@@ -27,9 +27,14 @@ import {
 export interface AdminLandingSeoPageProps {
   groups: LandingEntityGroup[];
   selected: LandingDetail | null;
+  /**
+   * SEO-INT-01A — set when a selection was made but no editor could be opened.
+   * Optional so the existing tests and any other caller keep compiling.
+   */
+  notice?: LandingSelectionNotice | null;
 }
 
-export const AdminLandingSeoPage: React.FC<AdminLandingSeoPageProps> = ({ groups, selected }) => {
+export const AdminLandingSeoPage: React.FC<AdminLandingSeoPageProps> = ({ groups, selected, notice = null }) => {
   const router = useRouter();
   const [toast, setToast] = useState<string | null>(null);
   const notify = (m: string) => { setToast(m); setTimeout(() => setToast(null), 3500); };
@@ -39,8 +44,8 @@ export const AdminLandingSeoPage: React.FC<AdminLandingSeoPageProps> = ({ groups
       {toast && <div className="fixed bottom-6 right-6 z-50 bg-[#0F1115] text-[#D4A757] border border-[#D4A757]/40 px-4 py-2.5 rounded-xs shadow-xl text-xs font-mono">{toast}</div>}
       <AdminPageHeader
         title="Landing-Page SEO & FAQ"
-        description="Editor-controlled SEO overrides, editorial intros and FAQs for rodeo hubs, events, editions, disciplines, categories, venues and competitors. Empty fields fall back to the page's derived metadata."
-        breadcrumbs={[{ label: 'Admin', path: '/admin/' }, { label: 'Landing SEO & FAQ' }]}
+        description="Editor-controlled SEO overrides, editorial intros and FAQs for primary sections, subcategories, categories, disciplines, rodeo hubs, events, editions, venues and competitors. Empty fields fall back to the page's derived metadata. Information pages and author profiles are listed here but edited in their own workspaces."
+        breadcrumbs={[{ label: 'Admin', path: '/admin/' }, { label: 'SEO Intelligence', path: '/admin/seo/' }, { label: 'Landing SEO & FAQ' }]}
       />
       <div className="grid grid-cols-1 lg:grid-cols-[280px_1fr] gap-6">
         {/* Entity picker */}
@@ -68,7 +73,33 @@ export const AdminLandingSeoPage: React.FC<AdminLandingSeoPageProps> = ({ groups
 
         {/* Editor */}
         <section>
-          {!selected ? (
+          {!selected && notice ? (
+            /*
+              SEO-INT-01A — a click that cannot open an editor says so here.
+              A delegated family is informational (its SEO is edited elsewhere
+              and the link goes there); every other kind is a problem with the
+              selection, so it reads as a warning.
+            */
+            <div
+              data-testid="landing-seo-notice"
+              data-notice-kind={notice.kind}
+              className={`border rounded-xs p-6 ${notice.kind === 'delegated' ? 'bg-sky-50/70 border-sky-200' : 'bg-amber-50/70 border-amber-200'}`}
+            >
+              <p className={`text-[11px] font-mono uppercase tracking-wider font-semibold ${notice.kind === 'delegated' ? 'text-sky-700' : 'text-amber-800'}`}>
+                {notice.kind === 'delegated' ? 'Edited elsewhere' : 'Cannot open'}
+              </p>
+              <h2 className="font-serif text-lg font-bold text-stone-900 mt-1">{notice.title}</h2>
+              <p className="text-sm text-stone-700 mt-2 max-w-prose">{notice.body}</p>
+              {notice.linkPath && (
+                <Link
+                  href={notice.linkPath}
+                  className="inline-block mt-4 px-3.5 py-1.5 text-xs font-sans font-semibold text-white bg-[#0F1115] hover:bg-stone-800 rounded-xs"
+                >
+                  {notice.linkLabel ?? 'Open editor'} &rarr;
+                </Link>
+              )}
+            </div>
+          ) : !selected ? (
             <div className="bg-stone-50 border border-stone-200 rounded-xs p-8 text-center text-sm text-stone-500">Select an entity on the left to edit its SEO and FAQs.</div>
           ) : (
             <LandingEditor key={`${selected.entityType}:${selected.entityId}`} detail={selected} notify={notify} refresh={() => router.refresh()} />

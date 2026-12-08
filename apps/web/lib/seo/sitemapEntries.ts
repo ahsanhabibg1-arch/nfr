@@ -97,7 +97,10 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
     prisma.pageLayout.findMany({ where: { pageKey: { in: ['homepage', ...sectionKeys.map((k) => `section:${k}`)] } }, select: { pageKey: true, publishedAt: true } }),
     prisma.category.findMany({ select: { id: true, slug: true } }),
     prisma.discipline.findMany({ where: ACTIVE_ONLY, orderBy: { sortOrder: 'asc' }, select: { id: true, slug: true } }),
-    prisma.subcategory.findMany({ orderBy: { sortOrder: 'asc' }, select: { id: true, slug: true, archivedAt: true } }),
+    // SEO-INT-01A: `guide` joins the select because subcategory indexability
+    // now reads it as an editorial signal alongside `EntitySeo.intro`. Omitting
+    // it here would make the sitemap disagree with the page it describes.
+    prisma.subcategory.findMany({ orderBy: { sortOrder: 'asc' }, select: { id: true, slug: true, archivedAt: true, guide: true } }),
     prisma.rodeoHub.findMany({
       where: publicRodeoWhere(),
       select: { id: true, slug: true, hubEvents: { select: { event: { select: { slug: true } } } }, _count: { select: { articles: { where: { article: publicArticleWhere() } } } } },
@@ -275,6 +278,7 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
       archived: !!sub.archivedAt,
       publishedArticleCount: count,
       intro: seoBy.get(`SUBCATEGORY:${sub.id}`)?.intro,
+      guide: sub.guide,
     })) continue;
     out.push({
       family: 'category',

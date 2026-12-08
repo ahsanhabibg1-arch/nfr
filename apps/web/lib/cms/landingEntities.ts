@@ -34,8 +34,72 @@ export function permForEntity(t: LandingEntityType): Permission {
   return 'rodeo.manage';
 }
 
+/**
+ * SEO-INT-01A (Task C) — the permission that grants SEO EDITING across landing
+ * entities, as an alternative to holding each entity's own management right.
+ *
+ * WHY AN ALTERNATIVE AND NOT A WIDER `permForEntity`. `permForEntity` answers
+ * "who OWNS this entity", and that answer is correct: a subcategory is taxonomy
+ * and a venue is rodeo coverage. The SEO Manager owns neither. Before this
+ * change the role could not edit any landing SEO at all, because the only gate
+ * was the owning permission — so an SEO specialist had to be handed
+ * `taxonomy.manage` and `rodeo.manage`, which carry full CRUD over categories,
+ * subcategories, hubs, events, editions, venues and competitors. That is the
+ * privilege escalation owner decision D-06 rejects.
+ *
+ * WHY `seo.config` AND NOT A NEW PERMISSION. It already means "configure SEO"
+ * (`PERMISSION_CATALOGUE`), already gates the SEO Intelligence module's rules
+ * and thresholds, and is already held by exactly the two roles that should
+ * carry site-wide SEO authority — Super Admin and SEO Manager — plus
+ * Administrator. Per-entity search metadata is the same kind of authority over
+ * the same subject, so a second permission would split one responsibility in
+ * two with no one holding a different set.
+ *
+ * It is deliberately NOT `seo.audit.view`, which Author and Editor hold: that
+ * is the read-only SEO permission, and keying mutation off it would let any
+ * author edit every landing page's search metadata.
+ *
+ * WHAT IT DOES NOT GRANT. Nothing beyond `EntitySeo` and `EntityFaq`.
+ * `requireEntityPerm` has exactly three callers — `entitySeoService`,
+ * `faqService` and the `canEdit` flag in `landingAdminService` — so widening it
+ * reaches SEO rows and FAQ rows and no other table. It confers no taxonomy or
+ * rodeo CRUD, no publication approval, no private-content access and no
+ * administrative capability; the owning permission is still the only way to
+ * create, rename, archive or delete any entity.
+ */
+export const SEO_ENTITY_EDIT_PERMISSION: Permission = 'seo.config';
+
+/**
+ * Entity families whose SEO is NOT reachable through `seo.config`, because the
+ * entity has its own authoritative publication workflow that the generic
+ * editor must not bypass.
+ *
+ *   - INFO_PAGE — SEO lives in `publishedSnapshot.seo` and reaches the public
+ *     page only through draft → approve → publish (`legalPageMetadata` reads
+ *     the snapshot, never the live row). A generic live write to `EntitySeo`
+ *     would record a decision that rendering ignores, and would sidestep the
+ *     approval the page's own editor enforces. `system.config` stays required.
+ *   - AUTHOR — edited in the Author workspace beside the identity it describes,
+ *     under `author.manage`, so that an author's byline and its search
+ *     appearance answer to one permission.
+ *
+ * Both remain editable by their owning permission exactly as before; this set
+ * only withholds the SEO-wide shortcut.
+ */
+export const SEO_EDIT_DELEGATED_TYPES: ReadonlySet<LandingEntityType> = new Set<LandingEntityType>([
+  'INFO_PAGE',
+  'AUTHOR',
+]);
+
+/** Whether this actor may edit the SEO/FAQ rows of this entity family. */
+export function canEditEntitySeo(actor: Actor, t: LandingEntityType): boolean {
+  if (roleHasPermission(actor.roles, permForEntity(t))) return true;
+  if (SEO_EDIT_DELEGATED_TYPES.has(t)) return false;
+  return roleHasPermission(actor.roles, SEO_ENTITY_EDIT_PERMISSION);
+}
+
 export function requireEntityPerm(actor: Actor, t: LandingEntityType): void {
-  if (!roleHasPermission(actor.roles, permForEntity(t))) {
+  if (!canEditEntitySeo(actor, t)) {
     throw new ServiceError('forbidden', `Not permitted to manage ${t} landing content.`);
   }
 }

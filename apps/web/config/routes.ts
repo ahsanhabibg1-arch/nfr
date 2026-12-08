@@ -80,6 +80,8 @@ export const ROUTES = {
   ADMIN_MEDIA: '/admin/media/',
   ADMIN_SOURCES: '/admin/sources/',
   ADMIN_SEO: '/admin/seo/',
+  /** SEO-INT-01A — the Landing SEO & FAQ manager, now a first-class nav entry. */
+  ADMIN_LANDING_SEO: '/admin/landing-seo/',
   ADMIN_REDIRECTS: '/admin/seo/redirects/',
   ADMIN_WEBSITE: '/admin/website/',
   ADMIN_INFO_PAGES: '/admin/info-pages/',

@@ -14,7 +14,11 @@ describe('Batch 09 — permission registry', () => {
   it('registers the complete CMS module inventory', () => {
     expect(CMS_MODULES.map((m) => m.id)).toEqual([
       'overview', 'articles', 'rodeo-coverage', 'venues', 'competitors', 'competition', 'editorial-organization', 'comments', 'readers', 'media', 'sources',
-      'seo', 'redirects', 'website', 'analytics', 'monetization', 'team', 'info-pages', 'settings',
+      // SEO-INT-01A — `landing-seo` joins the inventory. The Landing SEO & FAQ
+      // manager existed and was permission-guarded but was absent from this
+      // registry, so it never appeared in the sidebar and was reachable only
+      // from a button on the Rodeo Coverage page.
+      'seo', 'landing-seo', 'redirects', 'website', 'analytics', 'monetization', 'team', 'info-pages', 'settings',
     ]);
   });
 
@@ -25,7 +29,8 @@ describe('Batch 09 — permission registry', () => {
     expect(sa).toContain('comments');
     expect(sa).toContain('readers');
     expect(sa).toContain('info-pages');
-    expect(sa.length).toBe(19);
+    expect(sa).toContain('landing-seo'); // SEO-INT-01A
+    expect(sa.length).toBe(20);
 
     const admin = visibleModuleIds(['administrator']);
     expect(admin).toContain('team');
@@ -43,6 +48,18 @@ describe('Batch 09 — permission registry', () => {
     // Editors moderate comments but cannot administer reader accounts.
     expect(visibleModuleIds(['editor'])).toContain('comments');
     expect(visibleModuleIds(['seo_manager'])).toContain('redirects');
+    /*
+      SEO-INT-01A — the SEO Manager now sees the landing SEO editor, which is
+      the whole point of the permission change: the role is built for this work
+      and previously could not open the only screen that does it.
+
+      An Editor does NOT get the sidebar link (it is gated on `seo.config`) but
+      still reaches the manager contextually from Rodeo Coverage and the
+      taxonomy tables, and the page's own guard still admits `taxonomy.manage`.
+      Hiding a link has never been the security boundary here.
+    */
+    expect(visibleModuleIds(['seo_manager'])).toContain('landing-seo');
+    expect(visibleModuleIds(['editor'])).not.toContain('landing-seo');
     expect(visibleModuleIds(['reader'])).toEqual([]); // readers see no CMS modules at all
   });
 

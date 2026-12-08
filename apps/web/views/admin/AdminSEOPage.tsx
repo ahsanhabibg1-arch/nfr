@@ -1,7 +1,9 @@
 'use client';
 
 import React, { useState, useTransition } from 'react';
+import Link from 'next/link';
 import { useRouter } from 'next/navigation';
+import { ROUTES } from '../../config/routes';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
 import { AdminTabs } from '../../components/admin/AdminTabs';
 import type { SeoDashboard, FindingListResult, FindingRow } from '../../lib/cms/seoService';
@@ -60,7 +62,21 @@ export const AdminSEOPage: React.FC<Props> = ({ dashboard, findings, filters, ru
   return (
     <div className="space-y-6">
       <AdminPageHeader title="SEO Intelligence" description="Database-backed, deterministic SEO auditing of real CMS content. Findings are explainable diagnostics and recommendations — they do not block publishing."
-        actions={canRun ? <button onClick={runAudit} disabled={pending} className="px-3.5 py-1.5 bg-[#0F1115] text-[#D4A757] text-xs font-semibold uppercase tracking-wider rounded-xs disabled:opacity-50">{pending ? 'Running…' : 'Run full audit'}</button> : undefined}
+        actions={(
+          /*
+            SEO-INT-01A (Task B) — the per-page SEO editor, reachable from the
+            module it belongs to. It was previously only linked from Rodeo
+            Coverage, so an operator reading a finding about a landing page's
+            metadata had no way from here to the screen that edits it.
+
+            Shown to everyone who can open this module: the link is a pointer,
+            and the manager's own guard decides admission.
+          */
+          <div className="flex items-center gap-2">
+            <Link href={ROUTES.ADMIN_LANDING_SEO} className="px-3.5 py-1.5 text-xs font-sans font-semibold text-stone-800 bg-white border border-stone-300 hover:bg-stone-50 rounded-xs">Landing SEO &amp; FAQ &rarr;</Link>
+            {canRun && <button onClick={runAudit} disabled={pending} className="px-3.5 py-1.5 bg-[#0F1115] text-[#D4A757] text-xs font-semibold uppercase tracking-wider rounded-xs disabled:opacity-50">{pending ? 'Running…' : 'Run full audit'}</button>}
+          </div>
+        )}
       />
       {notice && <div role="status" aria-live="polite" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xs">{notice}</div>}
       {dashboard.scopedToOwn && <div className="p-2 bg-sky-50 border border-sky-200 text-sky-800 text-xs rounded-xs">You are viewing SEO findings for your own articles only.</div>}

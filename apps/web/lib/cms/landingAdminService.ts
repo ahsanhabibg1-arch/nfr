@@ -4,7 +4,13 @@ import { prisma } from '../db';
 import { Actor } from './guard';
 import { roleHasPermission } from '../auth/rbac';
 import { ServiceError } from './articleService';
-import { assertEntityExists, requireEntityPerm } from './landingEntities';
+import {
+  assertEntityExists,
+  canEditEntitySeo,
+  LANDING_TYPES,
+  SEO_EDIT_DELEGATED_TYPES,
+  SEO_ENTITY_EDIT_PERMISSION,
+} from './landingEntities';
 import { getEntitySeo } from './entitySeoService';
 import { listFaqsAdmin } from './faqService';
 import { PRIMARY_SECTIONS, ROUTES, categoryArchiveUrl } from '../../config/routes';
@@ -16,8 +22,87 @@ import { listAssignableClassifications, type PublicClassification } from './disc
  * either landing permission (rodeo.manage or taxonomy.manage); per-entity editing is
  * still enforced by the services. Public URL + label are computed for the UI.
  */
+/**
+ * SEO-INT-01A (Task C) — `seo.config` now also opens this screen.
+ *
+ * The two entity-management permissions stay, so every existing holder keeps
+ * the access they had. The addition is what lets the SEO Manager in: the role
+ * is built for exactly this work and held neither of the other two, so the
+ * only screen in the CMS that edits landing SEO was closed to it.
+ *
+ * Listing is the weaker of the two gates on purpose, as before: it shows which
+ * entities exist and whether each carries SEO. Editing any one of them is
+ * decided per entity by `canEditEntitySeo`, which is what `canEdit` reports and
+ * what every mutation independently enforces — so a viewer who can open this
+ * page still cannot write to a family they do not hold.
+ */
 export function canUseLandingManager(actor: Actor): boolean {
-  return roleHasPermission(actor.roles, 'rodeo.manage') || roleHasPermission(actor.roles, 'taxonomy.manage');
+  return roleHasPermission(actor.roles, 'rodeo.manage')
+    || roleHasPermission(actor.roles, 'taxonomy.manage')
+    || roleHasPermission(actor.roles, SEO_ENTITY_EDIT_PERMISSION);
+}
+
+/**
+ * SEO-INT-01A (Task A) — which families this generic editor may open, DERIVED
+ * from the authoritative list rather than restated.
+ *
+ * WHAT WAS WRONG. The admin page kept its own literal array of seven types.
+ * `LANDING_TYPES` holds eleven, `listLandingEntities` emits ten groups, and
+ * `permForEntity`, `entityExists` and `upsertEntitySeoAction` all accept every
+ * one of them — so three families (SUBCATEGORY, SECTION, INFO_PAGE) appeared in
+ * the picker, were fully supported by every layer beneath, and were silently
+ * dropped by a whitelist the page re-declared. Selecting one produced an empty
+ * editor and no error. Git history shows the array only ever grew additively as
+ * families were added, and these three were never appended.
+ *
+ * Deriving it means a family added to `LANDING_TYPES` in future is editable
+ * here, or is explicitly delegated below. It can no longer be forgotten.
+ */
+export const LANDING_MANAGER_TYPES: ReadonlyArray<LandingEntityType> =
+  LANDING_TYPES.filter((t) => !SEO_EDIT_DELEGATED_TYPES.has(t));
+
+/**
+ * Where an entity whose SEO is NOT edited here is edited instead.
+ *
+ * Requirement A-3 is that every family the manager lists has a valid
+ * destination, and requirement A-7 is that a valid selection never renders an
+ * empty editor. For these two the destination is another screen, not this one:
+ * writing their SEO from here would create a second, live-write path around a
+ * publication workflow that exists for a reason. So the picker still lists them
+ * and selecting one hands the operator the authoritative editor.
+ */
+export const DELEGATED_SEO_EDITORS: Readonly<Partial<Record<LandingEntityType, { module: string; path: string; reason: string }>>> = {
+  INFO_PAGE: {
+    module: 'Info & Legal Pages',
+    path: '/admin/info-pages/',
+    reason:
+      'An information or policy page publishes its SEO through its draft → approve → publish snapshot, '
+      + 'which is what the public page and the sitemap both read. Editing it here would write a live value '
+      + 'that neither reads, and would bypass the approval step.',
+  },
+  AUTHOR: {
+    module: 'Organization & Taxonomy → Authors',
+    path: '/admin/editorial-organization/',
+    reason:
+      'An author profile keeps its search metadata in the Author workspace, beside the byline it describes, '
+      + 'so the person who may edit the identity is the person who may edit how it appears in search.',
+  },
+};
+
+/**
+ * SEO-INT-01A (Task A-7/A-8) — why a selection did not open an editor.
+ *
+ * The empty state ("select an entity on the left") must mean ONLY that nothing
+ * was selected. Every other outcome — an unknown type, a missing id, a deleted
+ * row, a family edited elsewhere, a permission the actor lacks — carries one of
+ * these instead, so the screen never answers a click with silence.
+ */
+export interface LandingSelectionNotice {
+  kind: 'delegated' | 'unsupported-type' | 'missing-id' | 'not-found' | 'forbidden';
+  title: string;
+  body: string;
+  linkLabel?: string;
+  linkPath?: string;
 }
 
 export interface LandingEntityRow {
@@ -200,9 +285,39 @@ export async function getLandingDetail(actor: Actor, entityType: LandingEntityTy
   else if (entityType === 'VENUE') { const v = await prisma.venue.findUniqueOrThrow({ where: { id: entityId }, select: { name: true, slug: true } }); label = v.name; publicUrl = `/venues/${v.slug}/`; }
   else if (entityType === 'COMPETITOR') { const c = await prisma.competitor.findUniqueOrThrow({ where: { id: entityId }, select: { fullName: true, slug: true } }); label = c.fullName; publicUrl = `/competitors/${c.slug}/`; }
   else if (entityType === 'SECTION') { const s = PRIMARY_SECTIONS[entityId]; if (s) { label = s.name; publicUrl = s.path; } }
-  // canEdit = holds the entity's owning permission.
-  let canEdit = true;
-  try { requireEntityPerm(actor, entityType); } catch { canEdit = false; }
+  /*
+    SEO-INT-01A (Task A-4) — SUBCATEGORY and INFO_PAGE had no branch here.
+
+    They were unreachable, so nothing exposed it: the generic fallbacks left
+    `label` as the raw UUID and `publicUrl` as "#", which would have shown the
+    operator a hex string above a dead "View page" link the moment the
+    whitelist was fixed. Both now resolve the same way their rows do in
+    `listLandingEntities`, so the picker and the editor agree.
+  */
+  else if (entityType === 'SUBCATEGORY') {
+    const s = await prisma.subcategory.findUniqueOrThrow({
+      where: { id: entityId },
+      select: { name: true, slug: true, archivedAt: true, category: { select: { name: true } } },
+    });
+    // The parent section is in the label but not the URL — the flat route drops
+    // it, and the label is the only place an operator still sees which section
+    // a subcategory belongs to.
+    label = `${s.name} — ${s.category.name}${s.archivedAt ? ' — archived' : ''}`;
+    publicUrl = ROUTES.SUBCATEGORY(s.slug);
+  }
+  else if (entityType === 'INFO_PAGE') {
+    const p = await prisma.infoPage.findUniqueOrThrow({
+      where: { id: entityId },
+      select: { title: true, slug: true, archivedAt: true },
+    });
+    label = `${p.title}${p.archivedAt ? ' — archived' : ''}`;
+    // A legacy policy slug is served from its own top-level route; anything
+    // else lives under /info/. Matching `LegalPageView`'s own resolution.
+    publicUrl = (LEGACY_SLUGS as readonly string[]).includes(p.slug) ? `/${p.slug}/` : `/info/${p.slug}/`;
+  }
+  // canEdit = holds the entity's owning permission, or site-wide SEO editing
+  // for a family that is not delegated to its own workflow (SEO-INT-01A).
+  const canEdit = canEditEntitySeo(actor, entityType);
   const [seo, faqs] = await Promise.all([getEntitySeo(entityType, entityId), listFaqsAdmin(actor, entityType, entityId).catch(() => [])]);
   return { entityType, entityId, label, publicUrl, canEdit, seo, faqs, disciplineFields };
 }
