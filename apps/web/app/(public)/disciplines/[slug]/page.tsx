@@ -46,7 +46,11 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
     image: d.image,
     // An archived discipline keeps this URL reachable at HTTP 200 but must not
     // be indexed, per the owner-approved archive policy.
-    derivedNoindex: !!d.archivedAt,
+    // SEO-INT-02 — archived is a MANDATORY protection: no owner preference indexes a withdrawn page.
+    protection: d.archivedAt ? 'archived' : null,
+    // Unchanged directive: an archived discipline has always rendered
+    // `noindex, nofollow`, so the protection does not keep `follow` here.
+    protectionKeepsFollow: false,
   }));
 }
 

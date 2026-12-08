@@ -1,5 +1,7 @@
 'use client';
 
+import { normalizeSameSiteCanonical } from '@/lib/seo/canonical';
+
 import React, { useMemo, useState } from 'react';
 import { WorkflowStatus } from '@prisma/client';
 import { AdminModal } from '@/components/admin/AdminModal';
@@ -10,7 +12,7 @@ import { AuthorProfileHeader } from '@/components/editorial/AuthorProfileHeader'
 import { AuthorIdentityCard } from '@/components/editorial/AuthorIdentityCard';
 import {
   DEFAULT_AUTHOR_PRESENTATION, MONOGRAM_RE, RESERVED_AUTHOR_SLUGS,
-  authorProfilePath, authorVocabulary, resolveMonogram,
+  authorProfilePath, authorVocabulary, resolveMonogram, isProfileSubstantive,
   type AuthorPresentation,
 } from '@/lib/cms/authorProfile';
 import { normalizeSlug, slugShapeError } from '@/lib/cms/slugRules';
@@ -24,6 +26,9 @@ import type { AuthorRow, AssignableArticle } from '@/lib/cms/taxonomyService';
 /** Serialised across the server-action boundary, so dates arrive as strings. */
 export type AssignableArticleRow = Omit<AssignableArticle, 'publishedAt'> & { publishedAt: string | Date | null };
 import type { Author } from '@/types';
+import { SeoIndexingControl } from '@/components/admin/SeoIndexingControl';
+import type { IndexingPreference, FollowingPreference } from '@/lib/seo/policy';
+import { SITE_URL } from '@/lib/seo';
 
 /**
  * AUTH-01B — the author management WORKSPACE.
@@ -102,6 +107,9 @@ export interface AuthorFormState {
   metaDescription: string;
   canonicalOverride: string;
   noindex: boolean;
+  /** SEO-INT-02 — the unified preferences; `noindex` stays as the mirror. */
+  indexing: IndexingPreference;
+  following: FollowingPreference;
   ogTitle: string;
   ogDescription: string;
   ogImage: string;
@@ -119,6 +127,9 @@ export interface AuthorSeoValues {
   ogTitle: string | null;
   ogDescription: string | null;
   noindex: boolean;
+  /** SEO-INT-02 — absent (an older caller) falls back to the legacy boolean. */
+  indexPolicy?: IndexingPreference | null;
+  followPolicy?: FollowingPreference | null;
 }
 
 export function authorFormFrom(row: AuthorRow | null, seo: AuthorSeoValues | null): AuthorFormState {
@@ -142,6 +153,8 @@ export function authorFormFrom(row: AuthorRow | null, seo: AuthorSeoValues | nul
     metaDescription: seo?.metaDescription ?? '',
     canonicalOverride: seo?.canonicalOverride ?? '',
     noindex: seo?.noindex ?? false,
+    indexing: seo?.indexPolicy ?? (seo?.noindex ? 'NOINDEX' : 'AUTO'),
+    following: seo?.followPolicy ?? 'AUTO',
     ogTitle: seo?.ogTitle ?? '',
     ogDescription: seo?.ogDescription ?? '',
     ogImage: seo?.ogImage ?? '',
@@ -1025,8 +1038,8 @@ const SeoPanel: React.FC<PanelProps> = ({ form, set, disabled, row }) => {
   const derivedDesc = form.profileIntro.trim() || form.bio.trim() || '';
   const effectiveTitle = form.seoTitle.trim() || derivedTitle;
   const effectiveDesc = form.metaDescription.trim() || derivedDesc;
-  const published = form.profileStatus === 'PUBLISHED' && !form.archived;
-  const thin = !form.bio.trim() && !form.profileBody.trim() && !form.credentials.trim() && !form.editorialBeat.trim();
+  const published = row?.publicationState === 'live';
+  const thin = !isProfileSubstantive({ ...form, publishedArticleCount: row?.publishedArticleCount ?? 0 });
 
   const setSameAs = (i: number, v: string) => {
     const next = [...form.sameAs];
@@ -1067,24 +1080,36 @@ const SeoPanel: React.FC<PanelProps> = ({ form, set, disabled, row }) => {
         </Field>
       </div>
 
+      {/*
+        SEO-INT-02 §4 — the shared control replaces the single checkbox here
+        too. The profile's PUBLICATION STATE is passed as a mandatory
+        protection, so an INDEX preference can lift the thin-profile
+        restriction and can never index a draft or archived profile. The
+        profile content still follows its publication workflow.
+      */}
       <div className={card}>
-        <Check
-          id="a-noindex"
-          label="Keep this profile out of search results (noindex)"
-          hint="Links on the page are still followed. This can only ever make indexing more restrictive — it cannot force a thin or unpublished profile into the index."
-          checked={form.noindex}
+        <SeoIndexingControl
+          idPrefix="a-policy"
+          indexing={form.indexing}
+          following={form.following}
           disabled={disabled}
-          onChange={(v) => set({ noindex: v })}
+          onChange={(next) => set({ indexing: next.indexing, following: next.following, noindex: next.indexing === 'NOINDEX' })}
+          context={{
+            path: authorProfilePath(slug),
+            canonical: normalizeSameSiteCanonical(form.canonicalOverride, SITE_URL),
+            siteUrl: SITE_URL,
+            protection: !published ? (form.archived ? 'archived' : 'draft') : null,
+            contentEligible: !thin,
+            contentEligibleKeepsFollow: true,
+          }}
+          workflowNotice={
+            published
+              ? undefined
+              : 'This profile is not public yet. The preference is saved with the draft and takes effect when the profile is published.'
+          }
         />
         <p className="rounded border border-stone-200 bg-white p-2 text-[10px] leading-snug text-stone-600">
-          <strong>Effective indexing:</strong>{' '}
-          {!published
-            ? 'not public, so not indexable and not in the sitemap.'
-            : form.noindex
-              ? 'noindex, follow — withheld by this setting.'
-              : thin
-                ? 'noindex, follow — withheld automatically because the profile has no biography, expertise, beat or published article.'
-                : 'indexable, and listed in the sitemap.'}
+          Automatic eligibility requires a published article and a biography, profile body, credentials, or editorial beat.
         </p>
       </div>
 
@@ -1158,7 +1183,7 @@ const SeoPanel: React.FC<PanelProps> = ({ form, set, disabled, row }) => {
 
 const PublishingPanel: React.FC<PanelProps & { articleCount: number }> = ({ form, set, disabled, row, articleCount }) => {
   const slug = normalizeSlug(form.slug.trim() || form.name) || '…';
-  const published = form.profileStatus === 'PUBLISHED' && !form.archived;
+  const published = row?.publicationState === 'live';
   return (
     <div className="space-y-4">
       {/*
@@ -1203,8 +1228,6 @@ const PublishingPanel: React.FC<PanelProps & { articleCount: number }> = ({ form
           <p className="font-mono text-[11px] text-stone-500">{authorProfilePath(slug)} — not public</p>
         )}
         <dl className="grid grid-cols-2 gap-2 text-[10px]">
-          <div><dt className="font-mono uppercase text-stone-400">In sitemap</dt><dd className="text-stone-700">{published && !form.noindex ? 'yes, if substantive' : 'no'}</dd></div>
-          <div><dt className="font-mono uppercase text-stone-400">Search indexing</dt><dd className="text-stone-700">{published && !form.noindex ? 'eligible' : 'withheld'}</dd></div>
           <div><dt className="font-mono uppercase text-stone-400">Published articles</dt><dd className="font-mono text-stone-700">{articleCount}</dd></div>
           <div><dt className="font-mono uppercase text-stone-400">First published</dt><dd className="text-stone-700">{row?.profilePublishedAt ? new Date(row.profilePublishedAt).toLocaleDateString() : '—'}</dd></div>
         </dl>

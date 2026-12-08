@@ -184,6 +184,7 @@ describe('Stage 08 Task D — publishing invalidates exactly its own paths', () 
     expect(seen).toEqual([
       { path: ADMIN_LAYOUT_PATH, type: undefined },
       { path: '/', type: 'page' },
+      { path: '/sitemap.xml', type: undefined },
     ]);
   });
 
@@ -191,7 +192,7 @@ describe('Stage 08 Task D — publishing invalidates exactly its own paths', () 
     record();
     await actions.publishLayoutAction('section:entertainment');
     const seen = record();
-    expect(seen.map((c) => c.path)).toEqual([ADMIN_LAYOUT_PATH, '/entertainment']);
+    expect(seen.map((c) => c.path)).toEqual([ADMIN_LAYOUT_PATH, '/entertainment', '/sitemap.xml']);
   });
 
   it('a detail-template publish revalidates its route pattern, not the root', async () => {
@@ -241,7 +242,7 @@ describe('Stage 08 Task D — the internal revalidate endpoint is unchanged and 
 
   it('allows only an explicit path allow-list, so it is not a general cache-flush endpoint', () => {
     // Requirement 7: no broad unauthorized cache-flush endpoint.
-    expect(src).toContain("const ALLOWED_PATHS = new Set(['/'])");
+    expect(src).toContain("path !== '/' && path !== '/sitemap.xml'");
     expect(src).toContain("return NextResponse.json({ error: 'invalid_target' }, { status: 400 })");
   });
 

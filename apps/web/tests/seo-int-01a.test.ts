@@ -375,7 +375,8 @@ describe('SEO-INT-01A Task D — subcategory editorial eligibility', () => {
       {
         id: 'x', entityType: 'SUBCATEGORY', entityId: 'y', seoTitle: null, metaDescription: null,
         canonicalOverride: null, ogImage: null, ogTitle: null, ogDescription: null,
-        noindex: true, intro: null, updatedById: null, updatedAt: new Date(),
+        noindex: true, indexPolicy: 'NOINDEX', followPolicy: 'AUTO',
+        intro: null, updatedById: null, updatedAt: new Date(),
       },
       { title: 't', description: 'd', path: '/x/', derivedNoindex: false, derivedNoindexKeepsFollow: true },
     );
@@ -425,7 +426,8 @@ describe('SEO-INT-01A Task G — bounded sitemap revalidation', () => {
   });
 
   it('keeps immediate local revalidation after an SEO mutation', () => {
-    expect(src('app/admin/landing-seo-actions.ts')).toContain("revalidatePath('/sitemap.xml')");
+    expect(src('app/admin/landing-seo-actions.ts')).toContain('await revalidateSeoCaches()');
+    expect(src('lib/cms/seoCache.ts')).toContain("revalidatePath('/sitemap.xml')");
   });
 
   it('adds no database read to the proxy', () => {
@@ -459,13 +461,26 @@ describe('SEO-INT-01A Task H — preserved protections', () => {
     const proxy = src('proxy.ts');
     expect(proxy).toMatch(/pathname === '\/admin' \|\| pathname\.startsWith\('\/admin\/'\)/);
     expect(proxy).toMatch(/isIndexableHost/);
-    expect(proxy).toMatch(/'X-Robots-Tag', 'noindex, nofollow'/);
+    expect(proxy).toContain("'X-Robots-Tag', robotsToString(LEGACY_NOINDEX)");
   });
 
   it('leaves the empty-edition policies untouched', () => {
     for (const f of ['results', 'schedule', 'standings']) {
-      expect(src(`app/(public)/rodeo-events/[slug]/[edition]/${f}/page.tsx`))
-        .toMatch(/noindex: rows\.length === 0|noindex: entries\.length === 0|noindex: \w+\.length === 0/);
+      /*
+        SEO-INT-02 restated this rule WITHOUT weakening it. The pages used to
+        pass `noindex: rows.length === 0` to `buildMetadata`, which emitted
+        `noindex, nofollow`. They now pass
+        `protection: rows.length === 0 ? 'empty-placeholder' : null` to the
+        unified resolver, which emits the SAME `noindex, nofollow` — and, being
+        a MANDATORY protection rather than an editorial restriction, it cannot
+        be lifted by an owner INDEX preference either. So the regex accepts the
+        new expression as well; what it must keep refusing is a page with no
+        empty-coverage rule at all.
+      */
+      const text = src(`app/(public)/rodeo-events/[slug]/[edition]/${f}/page.tsx`);
+      expect(text).toMatch(
+        /noindex: \w+\.length === 0|protection: \w+\.length === 0 \? 'empty-placeholder' : null/,
+      );
     }
   });
 });

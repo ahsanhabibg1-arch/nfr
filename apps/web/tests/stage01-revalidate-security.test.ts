@@ -131,10 +131,10 @@ describe('Stage 01 — restricts revalidation targets', () => {
     }
   });
 
-  it('a non-string path falls back to the permitted default rather than being coerced', async () => {
+  it('rejects an explicitly supplied non-string path', async () => {
     const res = await POST(makeReq({ secret: VALID_SECRET, path: 999 }));
-    expect(res.status).toBe(200);
-    expect(revalidatePathMock).toHaveBeenCalledWith('/', 'layout');
+    expect(res.status).toBe(400);
+    expect(revalidatePathMock).not.toHaveBeenCalled();
   });
 });
 

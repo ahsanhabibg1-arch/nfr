@@ -1,4 +1,5 @@
 import 'server-only';
+import { listVenueSeoSubjects, listCompetitorSeoSubjects } from '../batch12Content';
 import type { LandingEntityType, EntityFaq, EntitySeo } from '@prisma/client';
 import { prisma } from '../db';
 import { Actor } from './guard';
@@ -10,7 +11,16 @@ import {
   LANDING_TYPES,
   SEO_EDIT_DELEGATED_TYPES,
   SEO_ENTITY_EDIT_PERMISSION,
+  HOMEPAGE_ENTITY_ID,
+  COVERAGE_PAGE_SECTIONS,
+  coveragePageEntityId,
+  parseCoveragePageEntityId,
 } from './landingEntities';
+import { listPublicCoverageEditions } from './competitionService';
+import { isSubcategoryArchiveIndexable, subcategoryIndexProtection } from './subcategoryContent';
+import { readIndexingPolicyConfig } from './indexingPolicySettings';
+import { publicArticleWhere, isHiddenFixtureSlug } from '../fixturePolicy';
+import type { MandatoryProtection } from '../seo/policy';
 import { getEntitySeo } from './entitySeoService';
 import { listFaqsAdmin } from './faqService';
 import { PRIMARY_SECTIONS, ROUTES, categoryArchiveUrl } from '../../config/routes';
@@ -130,11 +140,19 @@ const GROUP_LABEL: Record<LandingEntityType, string> = {
    * group, and this label exists for completeness and for any future listing.
    */
   AUTHOR: 'Author Profiles',
+  /**
+   * SEO-INT-02 — the homepage and edition coverage pages. Both ARE listed by
+   * `listLandingEntities`: unlike AUTHOR and INFO_PAGE they have no editor of
+   * their own that owns a publication workflow, so the Landing SEO manager is
+   * their authoritative editor.
+   */
+  HOMEPAGE: 'Homepage',
+  COVERAGE_PAGE: 'Edition Coverage Pages',
 };
 
 export async function listLandingEntities(actor: Actor): Promise<LandingEntityGroup[]> {
   if (!canUseLandingManager(actor)) throw new ServiceError('forbidden', 'Not permitted to manage landing content.');
-  const [hubs, events, editions, disciplines, categories, subcategories, infoPages, venues, competitors, seoRows, faqRows] = await Promise.all([
+  const [hubs, events, editions, disciplines, categories, subcategories, infoPages, venues, competitors, seoRows, faqRows, coverage] = await Promise.all([
     prisma.rodeoHub.findMany({ orderBy: { title: 'asc' }, select: { id: true, title: true, slug: true } }),
     prisma.rodeoEvent.findMany({ orderBy: { name: 'asc' }, select: { id: true, name: true, slug: true } }),
     prisma.rodeoEventEdition.findMany({ orderBy: [{ year: 'desc' }], select: { id: true, label: true, editionSlug: true, event: { select: { slug: true } } } }),
@@ -162,6 +180,12 @@ export async function listLandingEntities(actor: Actor): Promise<LandingEntityGr
     prisma.competitor.findMany({ orderBy: [{ sortOrder: 'asc' }, { fullName: 'asc' }], select: { id: true, fullName: true, slug: true } }),
     prisma.entitySeo.findMany({ select: { entityType: true, entityId: true, noindex: true } }),
     prisma.entityFaq.groupBy({ by: ['entityType', 'entityId'], _count: { _all: true } }),
+    /*
+      SEO-INT-02 — the editions that have at least one PUBLISHED coverage
+      section, which is exactly the set of coverage URLs that exist. One batched
+      query, reused from the sitemap loader, so this screen adds no per-row read.
+    */
+    listPublicCoverageEditions(),
   ]);
   const seoBy = new Map(seoRows.map((s) => [`${s.entityType}:${s.entityId}`, s]));
   const faqBy = new Map(faqRows.map((f) => [`${f.entityType}:${f.entityId}`, f._count._all]));
@@ -196,6 +220,30 @@ export async function listLandingEntities(actor: Actor): Promise<LandingEntityGr
     { type: 'VENUE', label: GROUP_LABEL.VENUE, items: venues.map((v) => row('VENUE', v.id, v.name, `/venues/${v.slug}/`)) },
     { type: 'COMPETITOR', label: GROUP_LABEL.COMPETITOR, items: competitors.map((c) => row('COMPETITOR', c.id, c.fullName, `/competitors/${c.slug}/`)) },
     { type: 'SECTION', label: GROUP_LABEL.SECTION, items: Object.values(PRIMARY_SECTIONS).map((s) => row('SECTION', s.id, s.name, s.path)) },
+    /*
+      SEO-INT-02 — the homepage, as one row. It is listed here rather than given
+      a screen of its own because its indexing policy is resolved by the same
+      resolver and stored in the same table as every other family's.
+    */
+    { type: 'HOMEPAGE', label: GROUP_LABEL.HOMEPAGE, items: [row('HOMEPAGE', HOMEPAGE_ENTITY_ID, 'Homepage', '/')] },
+    /*
+      SEO-INT-02 — one row per PUBLISHED coverage section, because the schedule,
+      results and standings of an edition are three URLs indexed on their own
+      merits. A section with nothing published is not listed: it is an empty
+      placeholder that no preference may index, so there is nothing to decide.
+    */
+    {
+      type: 'COVERAGE_PAGE',
+      label: GROUP_LABEL.COVERAGE_PAGE,
+      items: coverage.flatMap((c) => COVERAGE_PAGE_SECTIONS
+        .filter((section) => c[section])
+        .map((section) => row(
+          'COVERAGE_PAGE',
+          coveragePageEntityId(c.editionId, section),
+          `${c.eventSlug} ${c.editionSlug} — ${section}`,
+          `/rodeo-events/${c.eventSlug}/${c.editionSlug}/${section}/`,
+        ))),
+    },
   ];
 }
 
@@ -207,6 +255,23 @@ export interface LandingDetail {
   canEdit: boolean;
   seo: EntitySeo | null;
   faqs: EntityFaq[];
+  /**
+   * SEO-INT-02 §4 — everything the shared indexing control needs to resolve
+   * this page's policy, computed from the SAME rules the public page applies.
+   * It is NOT a second decision: the control feeds it to `resolveSeoPolicy`,
+   * which is the one resolver, so what the operator is shown is what the page
+   * emits.
+   */
+  policyContext: {
+    protection: MandatoryProtection | null;
+    protectionKeepsFollow?: boolean;
+    contentEligible: boolean;
+    contentEligibleKeepsFollow?: boolean;
+    overridable: boolean;
+    typeDefaultIndex: boolean;
+    /** Why automatic eligibility decided as it did, for the editor's notice. */
+    eligibilityNote?: string;
+  };
   /**
    * Editable discipline fields. Issue 03 added `name`, `image`, `imageCredit`
    * and the evergreen `guide` — previously the loader exposed four fields and
@@ -332,9 +397,119 @@ export async function getLandingDetail(actor: Actor, entityType: LandingEntityTy
     // else lives under /info/. Matching `LegalPageView`'s own resolution.
     publicUrl = (LEGACY_SLUGS as readonly string[]).includes(p.slug) ? `/${p.slug}/` : `/info/${p.slug}/`;
   }
+  else if (entityType === 'HOMEPAGE') { label = 'Homepage'; publicUrl = '/'; }
+  else if (entityType === 'COVERAGE_PAGE') {
+    // `assertEntityExists` has already rejected a malformed id and a missing
+    // edition, so this parse cannot fail; it is re-checked rather than asserted
+    // so a future caller reaching here without the assertion cannot produce a
+    // detail with a dead "View page" link.
+    const parsed = parseCoveragePageEntityId(entityId);
+    if (parsed) {
+      const ed = await prisma.rodeoEventEdition.findUniqueOrThrow({
+        where: { id: parsed.editionId },
+        select: { label: true, editionSlug: true, event: { select: { name: true, slug: true } } },
+      });
+      label = `${ed.event.name} ${ed.label} — ${parsed.section}`;
+      publicUrl = `/rodeo-events/${ed.event.slug}/${ed.editionSlug}/${parsed.section}/`;
+    }
+  }
   // canEdit = holds the entity's owning permission, or site-wide SEO editing
   // for a family that is not delegated to its own workflow (SEO-INT-01A).
   const canEdit = canEditEntitySeo(actor, entityType);
   const [seo, faqs] = await Promise.all([getEntitySeo(entityType, entityId), listFaqsAdmin(actor, entityType, entityId).catch(() => [])]);
-  return { entityType, entityId, label, publicUrl, canEdit, seo, faqs, disciplineFields };
+  const policyContext = await loadLandingPolicyContext(entityType, entityId, seo);
+  return { entityType, entityId, label, publicUrl, canEdit, seo, faqs, disciplineFields, policyContext };
+}
+
+/**
+ * SEO-INT-02 §4 — the page's automatic eligibility and any mandatory
+ * protection, per family, mirroring the rule the public page uses.
+ *
+ * Only the families whose pages actually HAVE a content rule are computed; the
+ * rest are eligible with the page type's default, which is what their pages
+ * render. A family added later without a branch here is shown as eligible —
+ * the same default its page would take — rather than silently mis-reported as
+ * restricted.
+ */
+async function loadLandingPolicyContext(
+  entityType: LandingEntityType,
+  entityId: string,
+  seo: EntitySeo | null,
+): Promise<LandingDetail['policyContext']> {
+  const base = { protection: null as MandatoryProtection | null, contentEligible: true, overridable: true, typeDefaultIndex: true };
+
+  if (entityType === 'SUBCATEGORY') {
+    const [sub, count, config] = await Promise.all([
+      prisma.subcategory.findUniqueOrThrow({ where: { id: entityId }, select: { archivedAt: true, guide: true } }),
+      prisma.article.count({ where: { ...publicArticleWhere(), subcategoryId: entityId } }),
+      readIndexingPolicyConfig(),
+    ]);
+    const eligible = isSubcategoryArchiveIndexable({
+      archived: !!sub.archivedAt,
+      publishedArticleCount: count,
+      intro: seo?.intro,
+      guide: sub.guide,
+      minPublishedArticles: config.minPublishedArticles,
+    });
+    return {
+      ...base,
+      protection: subcategoryIndexProtection({ archived: !!sub.archivedAt, publishedArticleCount: count }),
+      protectionKeepsFollow: true,
+      contentEligible: eligible,
+      contentEligibleKeepsFollow: true,
+      eligibilityNote: `${count} published article(s); the configured minimum is ${config.minPublishedArticles}, `
+        + 'and an editor-written intro or guide also qualifies.',
+    };
+  }
+
+  if (entityType === 'DISCIPLINE') {
+    const d = await prisma.discipline.findUniqueOrThrow({ where: { id: entityId }, select: { archivedAt: true } });
+    return {
+      ...base,
+      protection: d.archivedAt ? 'archived' : null,
+      protectionKeepsFollow: false,
+      eligibilityNote: d.archivedAt ? 'This discipline is archived.' : undefined,
+    };
+  }
+
+  if (entityType === 'RODEO_HUB') {
+    const h = await prisma.rodeoHub.findUniqueOrThrow({
+      where: { id: entityId },
+      select: { hubEvents: { select: { event: { select: { slug: true } } } }, _count: { select: { articles: { where: { article: publicArticleWhere() } } } } },
+    });
+    const visibleEvents = h.hubEvents.filter((he) => !isHiddenFixtureSlug(he.event.slug)).length;
+    return {
+      ...base,
+      contentEligible: visibleEvents > 0 || h._count.articles > 0,
+      eligibilityNote: `${visibleEvents} visible event(s) and ${h._count.articles} published article(s).`,
+    };
+  }
+
+  if (entityType === 'RODEO_EVENT') {
+    const e = await prisma.rodeoEvent.findUniqueOrThrow({
+      where: { id: entityId },
+      select: { description: true, _count: { select: { editions: true, articles: { where: { article: publicArticleWhere() } } } } },
+    });
+    return {
+      ...base,
+      contentEligible: e._count.editions > 0 || e._count.articles > 0 || !!e.description,
+      eligibilityNote: `${e._count.editions} edition(s), ${e._count.articles} published article(s)`
+        + `${e.description ? ', and a description' : ', and no description'}.`,
+    };
+  }
+
+  if (entityType === 'VENUE' || entityType === 'COMPETITOR') {
+    const [profile] = await (entityType === 'VENUE' ? listVenueSeoSubjects(entityId) : listCompetitorSeoSubjects(entityId));
+    if (!profile) return { ...base, protection: 'missing-route' };
+    return { ...base, ...profile };
+  }
+
+  if (entityType === 'COVERAGE_PAGE') {
+    // Listed only when the section has published rows, so it is eligible. An
+    // empty section is an `empty-placeholder` protection on the page itself and
+    // never appears in this editor.
+    return { ...base, eligibilityNote: 'This coverage section has published, verified rows.' };
+  }
+
+  return base;
 }

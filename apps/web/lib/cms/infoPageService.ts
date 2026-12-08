@@ -7,7 +7,13 @@ import type { Actor } from './guard';
 import { audit } from './guard';
 import { ServiceError } from './articleService';
 import { sanitizeLegalHtml } from './sanitizeHtml';
-import { setEntitySeoNoindex } from './entitySeoService';
+import { setEntitySeoNoindex, setEntitySeoIndexingPolicy } from './entitySeoService';
+import {
+  INDEXING_PREFERENCES, FOLLOWING_PREFERENCES,
+  isIndexingPreference, isFollowingPreference,
+  storedIndexingPreference, storedFollowingPreference,
+  type IndexingPreference, type FollowingPreference,
+} from '../seo/policy';
 
 export const LEGACY_SLUGS = ['about', 'privacy', 'terms', 'editorial-policy', 'affiliate-disclosure', 'corrections', 'contact'] as const;
 
@@ -46,6 +52,14 @@ const SaveSchema = z.object({
   heroMediaId: z.string().uuid().nullable().optional(),
   /** Existing EntitySeo control; captured into the published snapshot on publish. */
   noindex: z.boolean().optional(),
+  /**
+   * SEO-INT-02 — the unified preferences, captured into the published snapshot
+   * exactly as `noindex` already is, so the DRAFT → APPROVE → PUBLISH workflow
+   * is preserved and nothing reaches the public page without being published.
+   * Absent falls back to the legacy boolean.
+   */
+  indexing: z.enum(INDEXING_PREFERENCES).optional(),
+  following: z.enum(FOLLOWING_PREFERENCES).optional(),
 });
 export type InfoPageInput = z.infer<typeof SaveSchema>;
 
@@ -106,6 +120,36 @@ export interface PublishedSeo {
   canonicalOverride: string | null;
   ogImage: string | null;
   noindex: boolean;
+  /**
+   * SEO-INT-02 — the unified preferences as captured at publish time.
+   *
+   * OPTIONAL, because snapshots published BEFORE this mission do not carry
+   * them. `publishedSeoPolicy` below reads those older snapshots through the
+   * legacy `noindex` boolean, which is why no stored snapshot needs rewriting.
+   */
+  indexPolicy?: IndexingPreference;
+  followPolicy?: FollowingPreference;
+}
+
+/**
+ * SEO-INT-02 — the indexing preferences a PUBLISHED snapshot carries, reading
+ * an older snapshot through its legacy boolean.
+ *
+ * `noindex: true` → NOINDEX; `noindex: false` or absent → AUTO, never INDEX.
+ */
+export function publishedSeoPolicy(seo: PublishedSeo | null): {
+  indexing: IndexingPreference;
+  following: FollowingPreference;
+} {
+  return {
+    // `storedIndexingPreference` honours the legacy boolean whenever no
+    // explicit preference contradicts it, so a snapshot whose `indexPolicy` is
+    // AUTO but whose `noindex` is true stays withheld rather than being
+    // force-indexed. That covers every snapshot published before this mission
+    // and any row written outside the service.
+    indexing: storedIndexingPreference(seo),
+    following: storedFollowingPreference(seo),
+  };
 }
 
 /**
@@ -131,7 +175,7 @@ export type InfoPageResolution =
   | { kind: 'withdrawn' }
   | { kind: 'unmanaged' };
 
-function readSnapshot(raw: unknown): PublicInfoPage | null {
+export function readInfoPageSnapshot(raw: unknown): PublicInfoPage | null {
   if (!raw || typeof raw !== 'object') return null;
   const o = raw as Record<string, unknown>;
   if (typeof o.title !== 'string' || typeof o.body !== 'string') return null;
@@ -158,6 +202,10 @@ function readSnapshot(raw: unknown): PublicInfoPage | null {
           canonicalOverride: typeof seo.canonicalOverride === 'string' ? seo.canonicalOverride : null,
           ogImage: typeof seo.ogImage === 'string' ? seo.ogImage : null,
           noindex: seo.noindex === true,
+          // SEO-INT-02 — present only on snapshots published after this
+          // mission; absent is read through `noindex` by `publishedSeoPolicy`.
+          ...(isIndexingPreference(seo.indexPolicy) ? { indexPolicy: seo.indexPolicy } : {}),
+          ...(isFollowingPreference(seo.followPolicy) ? { followPolicy: seo.followPolicy } : {}),
         }
       : null,
   };
@@ -170,7 +218,7 @@ export async function resolvePublicInfoPage(slug: string): Promise<InfoPageResol
   });
   if (!row) return { kind: 'unmanaged' };
   if (row.archivedAt) return { kind: 'withdrawn' };
-  const snap = readSnapshot(row.publishedSnapshot);
+  const snap = readInfoPageSnapshot(row.publishedSnapshot);
   return snap ? { kind: 'live', entityId: row.id, page: snap } : { kind: 'withdrawn' };
 }
 
@@ -217,7 +265,9 @@ async function recordRevision(
   });
   const seo = await tx.entitySeo.findUnique({
     where: { entityType_entityId: { entityType: 'INFO_PAGE', entityId: page.id } },
-    select: { noindex: true },
+    // SEO-INT-02 — the revision snapshot carries the unified preferences too,
+    // so restoring an older revision restores the decision it was taken with.
+    select: { noindex: true, indexPolicy: true, followPolicy: true },
   });
   await tx.infoPageRevision.create({
     data: {
@@ -230,7 +280,7 @@ async function recordRevision(
       snapshot: {
         title: page.title, body: page.body,
         seoTitle: page.seoTitle, metaDescription: page.metaDescription,
-        ...(seo ? { noindex: seo.noindex } : {}),
+        ...(seo ? { noindex: seo.noindex, indexPolicy: seo.indexPolicy, followPolicy: seo.followPolicy } : {}),
       },
     },
   });
@@ -259,7 +309,16 @@ export async function saveInfoPageDraft(
 ): Promise<InfoPage> {
   need(actor, 'system.config');
   const raw = SaveSchema.parse(input);
-  const { noindex, ...pageInput } = raw;
+  const { noindex, indexing, following, ...pageInput } = raw;
+  /*
+    SEO-INT-02 — the draft's indexing decision. `indexing` wins when sent;
+    otherwise the legacy boolean decides (true → NOINDEX, false → AUTO). Both
+    are written through the service's own permission-checked entry point, and
+    neither reaches the public page until `publishInfoPage` snapshots it.
+  */
+  const policy = indexing !== undefined || following !== undefined
+    ? { indexing: indexing ?? (noindex ? 'NOINDEX' as const : 'AUTO' as const), following: following ?? ('AUTO' as const) }
+    : null;
   const data = { ...pageInput, body: sanitizeLegalHtml(pageInput.body) };
   /**
    * The asset must exist and must be one the Media Library serves. An id that
@@ -290,7 +349,8 @@ export async function saveInfoPageDraft(
       });
       return page;
     });
-    if (typeof noindex === 'boolean') await setEntitySeoNoindex(actor, 'INFO_PAGE', created.id, noindex);
+    if (policy) await setEntitySeoIndexingPolicy(actor, 'INFO_PAGE', created.id, policy);
+    else if (typeof noindex === 'boolean') await setEntitySeoNoindex(actor, 'INFO_PAGE', created.id, noindex);
     await audit(actor.id, 'info_page.save_draft', 'InfoPage', created.id, `${data.slug} — created`);
     return created;
   }
@@ -328,7 +388,8 @@ export async function saveInfoPageDraft(
     }
     return tx.infoPage.findUniqueOrThrow({ where: { id: existing.id } });
   });
-  if (typeof noindex === 'boolean') await setEntitySeoNoindex(actor, 'INFO_PAGE', existing.id, noindex);
+  if (policy) await setEntitySeoIndexingPolicy(actor, 'INFO_PAGE', existing.id, policy);
+  else if (typeof noindex === 'boolean') await setEntitySeoNoindex(actor, 'INFO_PAGE', existing.id, noindex);
   await audit(
     actor.id,
     'info_page.save_draft',
@@ -394,7 +455,7 @@ export async function publishInfoPage(actor: Actor, slug: string): Promise<void>
     : null;
   const seoRow = await prisma.entitySeo.findUnique({
     where: { entityType_entityId: { entityType: 'INFO_PAGE', entityId: page.id } },
-    select: { seoTitle: true, metaDescription: true, canonicalOverride: true, ogImage: true, noindex: true },
+    select: { seoTitle: true, metaDescription: true, canonicalOverride: true, ogImage: true, noindex: true, indexPolicy: true, followPolicy: true },
   });
 
   await prisma.$transaction(async (tx) => {
@@ -618,11 +679,23 @@ export async function restoreInfoPageRevision(actor: Actor, slug: string, revisi
         updatedById: actor.id,
       },
     });
-    if (typeof snap.noindex === 'boolean') {
+    if (typeof snap.noindex === 'boolean' || isIndexingPreference(snap.indexPolicy) || isFollowingPreference(snap.followPolicy)) {
+      /*
+        SEO-INT-02 — restore the unified preferences when the revision carries
+        them, and otherwise derive them from the revision's legacy boolean
+        (true → NOINDEX, false → AUTO). An older revision therefore restores the
+        decision it was actually taken with, and never an INDEX override nobody
+        chose.
+      */
+      const indexPolicy: IndexingPreference = isIndexingPreference(snap.indexPolicy)
+        ? snap.indexPolicy
+        : snap.noindex === true ? 'NOINDEX' : 'AUTO';
+      const followPolicy: FollowingPreference = isFollowingPreference(snap.followPolicy) ? snap.followPolicy : 'AUTO';
+      const data = { noindex: indexPolicy === 'NOINDEX', indexPolicy, followPolicy, updatedById: actor.id };
       await tx.entitySeo.upsert({
         where: { entityType_entityId: { entityType: 'INFO_PAGE', entityId: page.id } },
-        create: { entityType: 'INFO_PAGE', entityId: page.id, noindex: snap.noindex, updatedById: actor.id },
-        update: { noindex: snap.noindex, updatedById: actor.id },
+        create: { entityType: 'INFO_PAGE', entityId: page.id, ...data },
+        update: data,
       });
     }
   });

@@ -1,22 +1,38 @@
 'use client';
 
-import React, { useState, useTransition } from 'react';
+import React, { useEffect, useRef, useState, useTransition } from 'react';
 import Link from 'next/link';
+import { ArrowUpRight, CheckCircle2, Clock3, GitFork, Globe2, Link2, ListTree, TriangleAlert } from 'lucide-react';
 import { useRouter } from 'next/navigation';
 import { ROUTES } from '../../config/routes';
+import { CANONICAL_LABELS, INDEXING_STATUS_LABELS, INVENTORY_PAGE_SIZES, SEO_FAMILIES, type InventoryFilters } from '../../lib/seo-intel/indexingOverview';
 import { AdminPageHeader } from '../../components/admin/AdminPageHeader';
+import { CmsUrlFilters, useCmsUrlFilters } from '../../components/admin/CmsUrlFilters';
 import { AdminTabs } from '../../components/admin/AdminTabs';
-import type { SeoDashboard, FindingListResult, FindingRow } from '../../lib/cms/seoService';
+import { AdminModal } from '../../components/admin/AdminModal';
+import type { SeoDashboard, SeoIndexingOverview, SeoUrlInventory, FindingListResult, SeoPolicyPreview, SeoPolicyResult, SeoPolicySelection } from '../../lib/cms/seoService';
 import {
   runSeoAuditAction, updateFindingAction, recheckFindingAction, setRuleEnabledAction, updateSeoThresholdsAction,
+  updateIndexingPolicyConfigAction,
+  applySeoPolicyAction, previewSeoPolicyAction, getRelatedSeoFindingsAction,
 } from '../../app/admin/seo-actions';
+import {
+  MIN_PUBLISHED_ARTICLES_RANGE,
+  DEFAULT_INDEXING_POLICY_CONFIG,
+  type IndexingPolicyConfig,
+} from '../../lib/seo/indexingPolicyConfig';
 
 interface RuleRow { code: string; title: string | null; category: string; severity: string; enabled: boolean; description: string | null }
 interface Thresholds { seoTitleMin: number; seoTitleMax: number; metaDescMin: number; metaDescMax: number; minBodyWords: number }
-interface Filters { status?: string; severity?: string; category?: string; q?: string; page?: number }
+export type SeoTab = 'overview' | 'inventory' | 'issues' | 'rules' | 'settings';
+interface Filters { findingId?: string; status?: string; severity?: string; category?: string; q?: string; page?: number }
 interface Props {
-  dashboard: SeoDashboard; findings: FindingListResult; filters: Filters; rules: RuleRow[]; thresholds: Thresholds;
-  canRun: boolean; canManage: boolean; canConfig: boolean;
+  tab: SeoTab; query: string; dashboard: SeoDashboard | null; overview: SeoIndexingOverview | null;
+  inventory: SeoUrlInventory | null;
+  findings: FindingListResult | null; filters: Filters; rules: RuleRow[]; thresholds?: Thresholds;
+  /** SEO-INT-02 §3 — the configured automatic-eligibility minimum. */
+  indexingPolicy?: IndexingPolicyConfig;
+  canEditLandings: boolean; canRun: boolean; canManage: boolean; canConfig: boolean;
 }
 
 const SEV_COLOR: Record<string, string> = {
@@ -26,30 +42,352 @@ const SEV_COLOR: Record<string, string> = {
 };
 const KIND_LABEL: Record<string, string> = { DEFECT: 'Defect', RECOMMENDATION: 'Recommendation', OPPORTUNITY: 'Opportunity', NOT_PERFORMED: 'Not performed' };
 
-const Tile: React.FC<{ label: string; value: React.ReactNode; accent?: string }> = ({ label, value, accent }) => (
-  <div className="bg-white border border-stone-200 rounded-sm p-3">
-    <div className="text-[10px] font-mono uppercase tracking-wider text-ink-muted">{label}</div>
-    <div className={`text-2xl font-bold ${accent || 'text-stone-900'}`}>{value}</div>
-  </div>
-);
+const timestamp = (value: string) => `${value.slice(0, 16).replace('T', ' ')} UTC`;
+const statusColumns = Object.entries(INDEXING_STATUS_LABELS) as [keyof typeof INDEXING_STATUS_LABELS, string][];
+const STATUS_COLORS = {
+  permitted: 'bg-emerald-600', owner: 'bg-amber-600', automatic: 'bg-sky-500',
+  protected: 'bg-violet-500', unexpected: 'bg-rose-600', redirect: 'bg-stone-500',
+};
 
-export const AdminSEOPage: React.FC<Props> = ({ dashboard, findings, filters, rules, thresholds, canRun, canManage, canConfig }) => {
+const DONUT_COLORS = {
+  permitted: 'stroke-emerald-600', owner: 'stroke-amber-600', automatic: 'stroke-sky-500',
+  protected: 'stroke-violet-500', unexpected: 'stroke-rose-600', redirect: 'stroke-stone-500',
+};
+
+function IndexingDonut({ total, statuses }: { total?: number; statuses?: SeoIndexingOverview['totals']['statuses'] }) {
+  let offset = 0;
+  return (
+    <svg viewBox="0 0 84 84" className="size-20 shrink-0 sm:size-24" aria-hidden="true">
+      <circle cx="42" cy="42" r="34" fill="none" stroke="var(--color-line)" strokeWidth="8" />
+      {total && statuses ? statusColumns.map(([id]) => {
+        const percent = statuses[id] * 100 / total;
+        const start = offset;
+        offset += percent;
+        return percent > 0 && <circle key={id} className={DONUT_COLORS[id]} cx="42" cy="42" r="34" fill="none"
+          strokeWidth="8" pathLength="100" strokeDasharray={`${percent} ${100 - percent}`} strokeDashoffset={-start} transform="rotate(-90 42 42)" />;
+      }) : null}
+      <text x="42" y="42" textAnchor="middle" dominantBaseline="central" fill="currentColor" className="text-content text-xl font-bold">{total ?? '?'}</text>
+    </svg>
+  );
+}
+
+function inventoryHref(filters: InventoryFilters = {}) {
+  const params = new URLSearchParams({ tab: 'inventory' });
+  for (const [key, value] of Object.entries(filters)) if (value !== undefined && value !== '') params.set(key, String(value));
+  return `${ROUTES.ADMIN_SEO}?${params}`;
+}
+
+function Tile({ label, value, icon: Icon, filters }: { label: string; value: number; icon: typeof Globe2; filters?: InventoryFilters }) {
+  return (
+    <Link href={inventoryHref(filters)} className="group flex flex-col justify-between gap-3 rounded-md border border-line bg-surface-raised p-3 sm:p-4 hover:border-[#D4A757] focus-visible:outline-2 focus-visible:outline-[#D4A757]">
+      <div className="flex items-start justify-between gap-1 text-xs font-semibold text-content">
+        <span>{label}</span><Icon aria-hidden="true" className="size-4 shrink-0 text-ink-muted" />
+      </div>
+      <div className="flex items-end justify-between">
+        <span className="text-2xl font-bold tabular-nums text-content">{value}</span>
+        <ArrowUpRight aria-hidden="true" className="size-3.5 text-ink-muted group-hover:text-content" />
+      </div>
+    </Link>
+  );
+}
+
+function Overview({ overview, dashboard, findings }: {
+  overview: SeoIndexingOverview; dashboard: SeoDashboard; findings: FindingListResult['rows'];
+}) {
+  const { totals, families, computedAt } = overview;
+  const latest = dashboard.recentRuns[0];
+  return (
+    <div className="space-y-5">
+      <section className="space-y-3" aria-labelledby="seo-current-policy">
+        <div className="flex flex-wrap items-start justify-between gap-2">
+          <div>
+            <h2 id="seo-current-policy" className="text-base font-bold text-content">Current website policy</h2>
+            <p className="text-xs text-ink-muted">Indexing permission reflects the site directives. Google indexing status is unavailable.</p>
+          </div>
+          <p className="flex items-center gap-1.5 text-xs text-ink-muted"><Clock3 aria-hidden="true" className="size-3.5" /> Updated <time dateTime={computedAt}>{timestamp(computedAt)}</time></p>
+        </div>
+        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+          <Tile label="Discovered URLs" value={totals.total} icon={Globe2} />
+          <Tile label="Indexing permitted" value={totals.statuses.permitted} icon={CheckCircle2} filters={{ indexing: 'permitted' }} />
+          <Tile label="Unexpected restrictions" value={totals.statuses.unexpected} icon={TriangleAlert} filters={{ indexing: 'unexpected' }} />
+          <Tile label="In sitemap" value={totals.included} icon={ListTree} filters={{ sitemap: 'included' }} />
+          <Tile label="Canonical overrides" value={totals.canonicalOverrides} icon={Link2} filters={{ canonical: 'override' }} />
+          <Tile label="Canonical conflicts" value={totals.canonicalConflicts} icon={GitFork} filters={{ canonical: 'conflict' }} />
+        </div>
+        <div className="grid gap-2 lg:grid-cols-3">
+          <div className="flex items-center gap-3 rounded-md border border-line bg-surface-raised p-3">
+            <IndexingDonut total={totals.total} statuses={totals.statuses} />
+            <div><h3 className="text-sm font-semibold text-content">Website indexing permission</h3>
+              <Link className="mt-1 block text-sm tabular-nums text-content hover:underline" href={inventoryHref({ indexing: 'permitted' })}>
+                <strong>{totals.statuses.permitted} / {totals.total}</strong> permitted{totals.total > 0 && <span className="text-ink-muted"> · {Math.round(totals.statuses.permitted / totals.total * 100)}%</span>}
+              </Link>
+            </div>
+          </div>
+          {['Google', 'Bing'].map((engine) => <div key={engine} className="flex items-center gap-3 rounded-md border border-line bg-surface-raised p-3">
+            <IndexingDonut /><div><h3 className="text-sm font-semibold text-content">{engine} indexing status</h3><p className="text-xs text-ink-muted">Not Connected / Unknown</p></div>
+          </div>)}
+        </div>
+        <div className="space-y-2 rounded-md border border-line bg-surface-raised p-4">
+          <h3 className="text-xs font-semibold text-content">Indexing distribution</h3>
+          <div className="flex flex-wrap gap-x-4 gap-y-2 text-xs text-content">
+            {statusColumns.map(([id, label]) => (
+              <Link key={id} href={inventoryHref({ indexing: id })} className="flex items-center gap-1.5 hover:underline">
+                <span aria-hidden="true" className={`size-2 rounded-full ${STATUS_COLORS[id]}`} />{label} <strong>{totals.statuses[id]}</strong>
+              </Link>
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-x-4 gap-y-1 border-t border-line pt-2 text-xs text-ink-muted">
+            <Link className="hover:underline" href={inventoryHref({ sitemap: 'excluded' })}>Outside sitemap <strong>{totals.excluded}</strong></Link>
+            <Link className="hover:underline" href={inventoryHref({ canonical: 'unverified' })}>Unknown canonical status <strong>{totals.canonicalUnverified}</strong></Link>
+          </div>
+          <p className="text-xs text-ink-muted">Canonical overrides point to a known indexable destination. Conflicts include redirecting or non-indexable targets, canonical chains, and duplicate sitemap candidates.</p>
+        </div>
+      </section>
+
+      <section className="rounded-md border border-line bg-surface-raised" aria-labelledby="seo-families">
+        <h2 id="seo-families" className="px-4 py-3 text-sm font-bold text-content">Page families</h2>
+        <div className="divide-y divide-line border-t border-line">
+          {families.map((family) => (
+            <details key={family.id} className="px-4 py-2 text-xs text-content">
+              <summary className="cursor-pointer rounded-sm py-1">
+                <span className="inline-grid w-[calc(100%-1.25rem)] grid-cols-[minmax(0,1fr)_5rem] items-center gap-x-2 gap-y-1 align-middle sm:grid-cols-[minmax(0,1fr)_6rem_7rem_6rem]">
+                  <strong>{SEO_FAMILIES[family.id]}</strong>
+                  <Link className="text-right tabular-nums text-ink-muted hover:underline" href={inventoryHref({ family: family.id })}>{family.total} URLs</Link>
+                  <Link className="text-right tabular-nums text-ink-muted hover:underline" href={inventoryHref({ family: family.id, indexing: 'permitted' })}>{family.statuses.permitted} permitted</Link>
+                  <progress aria-label={`${SEO_FAMILIES[family.id]} indexing permission`} className="h-1.5 w-full accent-emerald-600" value={family.statuses.permitted} max={family.total || 1} />
+                </span>
+              </summary>
+              <div className="flex flex-wrap gap-x-4 gap-y-2 py-2 pl-4">
+                <Link className="hover:underline" href={inventoryHref({ family: family.id })}>All URLs <strong>{family.total}</strong></Link>
+                {statusColumns.map(([id, label]) => <Link key={id} className="hover:underline" href={inventoryHref({ family: family.id, indexing: id })}>{label} <strong>{family.statuses[id]}</strong></Link>)}
+                <Link className="hover:underline" href={inventoryHref({ family: family.id, sitemap: 'included' })}>In sitemap <strong>{family.included}</strong></Link>
+                <Link className="hover:underline" href={inventoryHref({ family: family.id, sitemap: 'excluded' })}>Outside sitemap <strong>{family.excluded}</strong></Link>
+                <Link className="hover:underline" href={inventoryHref({ family: family.id, canonical: 'override' })}>Canonical overrides <strong>{family.canonicalOverrides}</strong></Link>
+                <Link className="hover:underline" href={inventoryHref({ family: family.id, canonical: 'conflict' })}>Canonical conflicts <strong>{family.canonicalConflicts}</strong></Link>
+                <Link className="hover:underline" href={inventoryHref({ family: family.id, canonical: 'unverified' })}>Unknown canonical status <strong>{family.canonicalUnverified}</strong></Link>
+                {family.editor && <Link href={family.editor.href} className="font-semibold hover:underline">{family.editor.label} &rarr;</Link>}
+              </div>
+            </details>
+          ))}
+        </div>
+      </section>
+
+      <section className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,0.7fr)]" aria-label="Audit history and findings">
+        <div className="rounded-sm border border-stone-200 bg-white p-4">
+          <h2 className="mb-2 text-sm font-bold">Recent active findings <span className="font-normal text-ink-muted">({dashboard.activeIssues} open)</span></h2>
+          {findings.length === 0 ? <p className="text-xs text-ink-muted">No active findings in your scope.</p> : (
+            <ul className="divide-y divide-stone-100">
+              {findings.map((finding) => (
+                <li key={finding.id} className="flex items-start gap-2 py-2 text-xs">
+                  <span className={`rounded border px-1 font-mono text-[10px] ${SEV_COLOR[finding.severity] ?? ''}`}>{finding.severity}</span>
+                  <div className="min-w-0">
+                    <Link href={`${ROUTES.ADMIN_SEO}?tab=issues&finding=${encodeURIComponent(finding.id)}`} className="font-semibold text-[#8B5E3C] hover:underline">{finding.title}</Link>
+                    {finding.affectedUrl && <p className="break-all text-ink-muted">{finding.affectedUrl}</p>}
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+        <div className="rounded-sm border border-stone-200 bg-white p-4">
+          <h2 className="mb-2 text-sm font-bold">Latest audit</h2>
+          {latest ? (
+            <>
+              <p className="flex flex-wrap items-center gap-2 text-xs">
+                <span className="rounded-full border border-line bg-surface-sunken px-2 py-0.5 font-semibold capitalize text-content">{latest.status}</span>
+                <span className="text-ink-muted">{latest.completedAt ? 'Finished' : 'Started'}</span>
+                <time dateTime={latest.completedAt ?? latest.startedAt}>{timestamp(latest.completedAt ?? latest.startedAt)}</time>
+              </p>
+              <p className="mt-1 text-xs text-ink-muted">{latest.scope} audit · {latest.status === 'completed' ? `${latest.total} findings at completion` : 'Results unavailable'}</p>
+              {dashboard.recentRuns.length > 1 && (
+                <ul className="mt-2 divide-y divide-stone-100 text-xs text-ink-muted">
+                  {dashboard.recentRuns.slice(1).map((audit) => (
+                    <li key={audit.id} className="py-1">{audit.scope} · {audit.status} · <time dateTime={audit.startedAt}>{timestamp(audit.startedAt)}</time></li>
+                  ))}
+                </ul>
+              )}
+            </>
+          ) : <p className="text-xs text-ink-muted">No recorded audits.</p>}
+        </div>
+      </section>
+    </div>
+  );
+}
+
+const INVENTORY_CHOICES = [
+  ['family', 'Page family', SEO_FAMILIES],
+  ['indexing', 'Indexing status', INDEXING_STATUS_LABELS],
+  ['sitemap', 'Sitemap', { included: 'In sitemap', excluded: 'Outside sitemap' }],
+  ['canonical', 'Canonical', CANONICAL_LABELS],
+  ['size', 'Page size', INVENTORY_PAGE_SIZES, null],
+] as const;
+
+const ISSUE_CHOICES = [
+  ['status', 'Status', { OPEN: 'Open', IN_PROGRESS: 'In progress', REOPENED: 'Reopened', RESOLVED: 'Resolved', IGNORED: 'Dismissed' }, 'Active'],
+  ['severity', 'Severity', Object.fromEntries(Object.keys(SEV_COLOR).map((value) => [value, value]))],
+  ['category', 'Category', Object.fromEntries(['content', 'editorial', 'technical', 'structured_data', 'internal_link', 'rodeo_entity', 'image'].map((value) => [value, value.replace('_', ' ')]))],
+] as const;
+
+function UrlDetails({ row, onClose }: { row: SeoUrlInventory['rows'][number]; onClose: () => void }) {
+  type Related = Extract<Awaited<ReturnType<typeof getRelatedSeoFindingsAction>>, { ok: true }>['rows'];
+  const [findings, setFindings] = useState<Related | null>(null);
+  const [failed, setFailed] = useState(false);
+  const request = useRef<ReturnType<typeof getRelatedSeoFindingsAction> | null>(null);
+  useEffect(() => {
+    let active = true;
+    request.current ??= getRelatedSeoFindingsAction(row.path);
+    request.current.then((result) => {
+      if (!active) return;
+      if (result.ok) setFindings(result.rows);
+      else setFailed(true);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => { active = false; };
+  }, [row.path]);
+  const fields = [
+    ['Publication', row.publication],
+    ['Stored indexing preference', row.policy?.indexing],
+    ['Stored following preference', row.policy?.following],
+    ['Effective robots', row.policy?.robots],
+    ['Policy source', row.policy?.source.replaceAll('-', ' ')],
+    ['Restriction reason', row.policy?.explanation ?? row.detail],
+    ['Canonical status', CANONICAL_LABELS[row.canonical]],
+    ['Canonical target', row.canonicalTarget],
+    ['Sitemap', row.sitemap === 'included' ? 'Included' : 'Excluded'],
+  ];
+  return (
+    <AdminModal isOpen onClose={onClose} title={row.title ?? 'URL details'} subtitle={row.path} maxWidth="md" className="ml-auto h-[85dvh]">
+      {(row.publicHref || row.editor) && <div className="flex flex-wrap gap-x-3 text-xs font-semibold">
+        {row.publicHref && <Link href={row.publicHref} prefetch={false} target="_blank" rel="noopener noreferrer" className="hover:underline">View Public Page</Link>}
+        {row.editor && <Link href={row.editor.href} prefetch={false} className="hover:underline">{row.editor.label}</Link>}
+      </div>}
+      <dl className="grid grid-cols-[minmax(6rem,1fr)_minmax(0,2fr)] gap-x-3 gap-y-2 text-xs">
+        {fields.map(([label, value]) => <React.Fragment key={label}>
+          <dt className="font-semibold text-content">{label}</dt><dd className="break-words text-ink-muted">{value ?? 'Unknown'}</dd>
+        </React.Fragment>)}
+      </dl>
+      <section className="mt-4 space-y-2 border-t border-line pt-3 text-xs" aria-label="Related SEO findings">
+        <h3 className="font-semibold text-content">Related SEO findings</h3>
+        {failed ? <p>Findings could not be loaded.</p> : findings === null ? <p role="status">Loading findings…</p> :
+          findings.length === 0 ? <p>No matching findings in your scope.</p> : (
+            <ul className="space-y-1">{findings.map((finding) => <li key={finding.id}>
+              <Link href={`${ROUTES.ADMIN_SEO}?tab=issues&finding=${encodeURIComponent(finding.id)}`} className="hover:underline">{finding.title}</Link>
+              <span className="text-ink-muted"> · {finding.severity} · {finding.status}</span>
+            </li>)}</ul>
+          )}
+      </section>
+    </AdminModal>
+  );
+}
+
+function UrlInventory({ data, filtering, changePage }: { data: SeoUrlInventory; filtering: boolean; changePage: (page: number) => void }) {
   const router = useRouter();
-  const [tab, setTab] = useState<'overview' | 'issues' | 'rules'>('overview');
+  const [selected, setSelected] = useState<string[]>([]);
+  const [indexing, setIndexing] = useState<SeoPolicySelection['indexing']>('KEEP');
+  const [following, setFollowing] = useState<SeoPolicySelection['following']>('KEEP');
+  const [preview, setPreview] = useState<{ input: SeoPolicySelection; rows: SeoPolicyPreview[] } | null>(null);
+  const [results, setResults] = useState<SeoPolicyResult[]>([]);
+  const [error, setError] = useState('');
+  const [detailPath, setDetailPath] = useState<string | null>(null);
+  const detailRow = data.rows.find((row) => row.path === detailPath);
+  const [pending, startTransition] = useTransition();
+  const eligible = data.rows.filter((row) => row.editable).map((row) => row.path);
+  const allSelected = selected.length === Math.min(25, eligible.length);
+  const clearPreview = () => { setPreview(null); setResults([]); setError(''); };
+  const select = (paths: string[]) => { setSelected(paths); clearPreview(); };
+  const loadPreview = () => startTransition(async () => {
+    clearPreview();
+    const input = { paths: selected, indexing, following };
+    const response = await previewSeoPolicyAction(input);
+    if (response.ok) setPreview({ input, rows: response.rows });
+    else setError(response.error);
+  });
+  const apply = () => startTransition(async () => {
+    if (!preview || filtering) return;
+    const confirmations = preview.rows.flatMap(({ path, token }) => token ? [[path, token] as [string, string]] : []);
+    const response = await applySeoPolicyAction(preview.input, confirmations);
+    if (response.ok) {
+      setPreview(null);
+      setSelected([]);
+      setResults(response.rows);
+      router.refresh();
+    } else setError(response.error);
+  });
+  return (
+    <section className="space-y-3" aria-label="URL Inventory results" aria-busy={filtering}>
+      {eligible.length > 0 && <div className="flex flex-wrap items-end gap-3 rounded-md border border-line bg-surface-raised p-3 text-xs text-content">
+        <label className="grid gap-1">Indexing
+          <select disabled={pending || filtering} value={indexing} onChange={(e) => { setIndexing(e.target.value as SeoPolicySelection['indexing']); clearPreview(); }} className="rounded border border-line bg-surface-raised p-2">
+            <option value="KEEP">Keep current</option><option value="AUTO">Automatic</option><option value="INDEX">Index</option><option value="NOINDEX">Noindex</option>
+          </select>
+        </label>
+        <label className="grid gap-1">Following
+          <select disabled={pending || filtering} value={following} onChange={(e) => { setFollowing(e.target.value as SeoPolicySelection['following']); clearPreview(); }} className="rounded border border-line bg-surface-raised p-2">
+            <option value="KEEP">Keep current</option><option value="AUTO">Automatic</option><option value="FOLLOW">Follow</option><option value="NOFOLLOW">Nofollow</option>
+          </select>
+        </label>
+        <button type="button" onClick={loadPreview} disabled={pending || filtering || !selected.length || (indexing === 'KEEP' && following === 'KEEP')} className="rounded border border-line px-3 py-2 font-semibold disabled:opacity-50">Preview changes ({selected.length})</button>
+      </div>}
+      {error && <p role="alert" className="text-sm text-content">{error}</p>}
+      {preview && <section className="space-y-2 rounded-md border border-line bg-surface-raised p-4 text-xs text-content" aria-label="Confirm policy changes">
+        <h3 className="font-semibold">Confirm policy changes</h3>
+        <p>Indexing: {preview.input.indexing} · Following: {preview.input.following}</p>
+        <ul className="space-y-1">
+          {preview.rows.map((row) => <li key={row.path}><strong className="break-all">{row.path}</strong>{row.before && <span> · {row.before} → {row.after} · Sitemap: {row.sitemapBefore ? 'included' : 'excluded'} → {row.sitemapAfter ? 'included' : 'excluded'}</span>}{row.message && <span> · {row.message}</span>}</li>)}
+        </ul>
+        <button type="button" disabled={pending || filtering || !preview.rows.some((row) => row.token)} onClick={apply} className="rounded bg-[#0F1115] px-3 py-2 font-semibold text-[#D4A757] disabled:opacity-50">Confirm and apply</button>
+        <button type="button" disabled={pending || filtering} onClick={clearPreview} className="ml-2 px-2 py-2 hover:underline">Cancel</button>
+      </section>}
+      {results.length > 0 && <section className="rounded-md border border-line bg-surface-raised p-4 text-xs text-content" aria-live="polite">
+        <h3 className="mb-2 font-semibold">Execution results</h3>
+        <ul>{results.map((row) => <li key={row.path} className="break-all">{row.path} · <strong className="capitalize">{row.status}</strong> · {row.message}</li>)}</ul>
+      </section>}
+      <div className="overflow-x-auto rounded-md border border-line bg-surface-raised">
+        <table className="w-full text-left text-xs text-content">
+          <thead className="bg-surface-sunken"><tr>{eligible.length > 0 && <th scope="col" className="px-3 py-2"><input type="checkbox" aria-label="Select up to 25 editable URLs on this page" checked={allSelected} disabled={pending || filtering} onChange={(e) => select(e.target.checked ? eligible.slice(0, 25) : [])} /></th>}{['Page', 'Family', 'Indexing', 'Sitemap', 'Canonical'].map((label) => <th key={label} scope="col" className="px-3 py-2">{label}</th>)}</tr></thead>
+          <tbody className="divide-y divide-line">
+            {data.rows.length === 0 && <tr><td colSpan={5} className="px-3 py-4 text-ink-muted">No URLs match these filters.</td></tr>}
+            {data.rows.map((row) => (
+              <tr key={row.path}>
+                {eligible.length > 0 && <td className="px-3 py-2">{row.editable && <input type="checkbox" aria-label={`Select ${row.path}`} disabled={pending || filtering || (selected.length >= 25 && !selected.includes(row.path))} checked={selected.includes(row.path)} onChange={(e) => select(e.target.checked ? [...selected, row.path] : selected.filter((path) => path !== row.path))} />}</td>}
+                <th scope="row" className="px-3 py-2 font-normal">
+                  {row.title && <strong className="block">{row.title}</strong>}
+                  <span className="break-all font-mono text-ink-muted">{row.path}</span>
+                  <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1">
+                    <button type="button" aria-label={`Details for ${row.path}`} disabled={filtering} onClick={() => setDetailPath(row.path)} className="font-semibold hover:underline disabled:opacity-40">Details</button>
+                    {row.publicHref && <Link href={row.publicHref} prefetch={false} target="_blank" rel="noopener noreferrer" className="hover:underline">View Public Page</Link>}
+                    {row.editor && <Link href={row.editor.href} prefetch={false} className="hover:underline">{row.editor.label}</Link>}
+                  </div>
+                </th>
+                <td className="px-3 py-2">{SEO_FAMILIES[row.family]}</td>
+                <td className="px-3 py-2">{INDEXING_STATUS_LABELS[row.indexing]}</td>
+                <td className="px-3 py-2">{row.sitemap === 'included' ? 'Included' : 'Excluded'}</td>
+                <td className="px-3 py-2">{row.canonical ? CANONICAL_LABELS[row.canonical] : '—'}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      {data.totalPages > 1 && <nav aria-label="Inventory pages" className="flex items-center gap-3 text-xs text-content">
+        <button type="button" disabled={filtering || data.page === 1} className="rounded border border-line px-2 py-1 disabled:opacity-40" onClick={() => changePage(data.page - 1)}>Previous</button>
+        <span>Page {data.page} of {data.totalPages}</span>
+        <button type="button" disabled={filtering || data.page === data.totalPages} className="rounded border border-line px-2 py-1 disabled:opacity-40" onClick={() => changePage(data.page + 1)}>Next</button>
+      </nav>}
+      {detailRow && <UrlDetails key={detailRow.path} row={detailRow} onClose={() => setDetailPath(null)} />}
+    </section>
+  );
+}
+
+export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview, inventory, findings, filters, rules, thresholds, indexingPolicy, canEditLandings, canRun, canManage, canConfig }) => {
+  const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [notice, setNotice] = useState<string | null>(null);
   const flash = (m: string) => { setNotice(m); setTimeout(() => setNotice(null), 7000); };
-  const [selId, setSelId] = useState<string | null>(findings.rows[0]?.id ?? null);
-  const selected = findings.rows.find((f) => f.id === selId) ?? null;
+  const [selId, setSelId] = useState<string | null>(findings?.rows[0]?.id ?? null);
+  const selected = findings?.rows.find((f) => f.id === selId) ?? findings?.rows[0] ?? null;
 
   const run = (p: Promise<{ ok: boolean; error?: string }>, ok: string) =>
     startTransition(async () => { const r = await p; flash(r.ok ? ok : r.error || 'Error'); if (r.ok) router.refresh(); });
-  const navigate = (patch: Partial<Filters>) => {
-    const p = new URLSearchParams(); const m = { ...filters, ...patch };
-    for (const k of ['status', 'severity', 'category', 'q'] as const) if (m[k]) p.set(k, String(m[k]));
-    if (m.page && m.page > 1) p.set('page', String(m.page));
-    router.push(`/admin/seo/?${p.toString()}`);
-  };
+  const controls = useCmsUrlFilters(ROUTES.ADMIN_SEO, query, tab === 'issues' ? ['page', 'finding'] : ['page']);
   const runAudit = () => startTransition(async () => {
     const r = await runSeoAuditAction({ kind: 'full' });
     flash(r.ok ? `Audit complete: ${r.total} findings (${r.created} new, ${r.reopened} reopened, ${r.resolved} resolved).` : r.error || 'Audit failed');
@@ -58,85 +396,51 @@ export const AdminSEOPage: React.FC<Props> = ({ dashboard, findings, filters, ru
 
   const [note, setNote] = useState('');
   const [thr, setThr] = useState(thresholds);
+  const [minArticles, setMinArticles] = useState(indexingPolicy?.minPublishedArticles ?? DEFAULT_INDEXING_POLICY_CONFIG.minPublishedArticles);
 
   return (
     <div className="space-y-6">
       <AdminPageHeader title="SEO Intelligence" description="Database-backed, deterministic SEO auditing of real CMS content. Findings are explainable diagnostics and recommendations — they do not block publishing."
         actions={(
-          /*
-            SEO-INT-01A (Task B) — the per-page SEO editor, reachable from the
-            module it belongs to. It was previously only linked from Rodeo
-            Coverage, so an operator reading a finding about a landing page's
-            metadata had no way from here to the screen that edits it.
-
-            Shown to everyone who can open this module: the link is a pointer,
-            and the manager's own guard decides admission.
-          */
           <div className="flex items-center gap-2">
-            <Link href={ROUTES.ADMIN_LANDING_SEO} className="px-3.5 py-1.5 text-xs font-sans font-semibold text-stone-800 bg-white border border-stone-300 hover:bg-stone-50 rounded-xs">Landing SEO &amp; FAQ &rarr;</Link>
+            {canEditLandings && <Link href={ROUTES.ADMIN_LANDING_SEO} className="px-3.5 py-1.5 text-xs font-sans font-semibold text-stone-800 bg-white border border-stone-300 hover:bg-stone-50 rounded-xs">Landing SEO &amp; FAQ &rarr;</Link>}
             {canRun && <button onClick={runAudit} disabled={pending} className="px-3.5 py-1.5 bg-[#0F1115] text-[#D4A757] text-xs font-semibold uppercase tracking-wider rounded-xs disabled:opacity-50">{pending ? 'Running…' : 'Run full audit'}</button>}
           </div>
         )}
       />
       {notice && <div role="status" aria-live="polite" className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-800 text-xs rounded-xs">{notice}</div>}
-      {dashboard.scopedToOwn && <div className="p-2 bg-sky-50 border border-sky-200 text-sky-800 text-xs rounded-xs">You are viewing SEO findings for your own articles only.</div>}
-      <AdminTabs tabs={[{ id: 'overview', label: 'Overview' }, { id: 'issues', label: 'Issues', count: dashboard.activeIssues }, { id: 'rules', label: 'Rules & Config', count: rules.length }]} activeTab={tab} onChange={(t) => setTab(t as typeof tab)} />
+      {dashboard?.scopedToOwn && <div className="p-2 bg-sky-50 border border-sky-200 text-sky-800 text-xs rounded-xs">Findings are limited to your own articles.</div>}
+      <AdminTabs tabs={[
+        { id: 'overview', label: 'Overview' },
+        { id: 'inventory', label: 'URL Inventory' },
+        { id: 'issues', label: 'Issues', count: dashboard?.activeIssues },
+        { id: 'rules', label: 'Rules' },
+        { id: 'settings', label: 'Settings' },
+      ]} activeTab={tab} onChange={(next) => router.push(`${ROUTES.ADMIN_SEO}?tab=${next}`)} />
 
-      {tab === 'overview' && (
-        <div className="space-y-5">
-          <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-3">
-            <Tile label="Active issues" value={dashboard.activeIssues} accent="text-stone-900" />
-            <Tile label="Critical" value={dashboard.bySeverity.CRITICAL ?? 0} accent="text-rose-700" />
-            <Tile label="High" value={dashboard.bySeverity.HIGH ?? 0} accent="text-orange-700" />
-            <Tile label="Medium" value={dashboard.bySeverity.MEDIUM ?? 0} accent="text-amber-700" />
-            <Tile label="Low" value={dashboard.bySeverity.LOW ?? 0} accent="text-stone-700" />
-            <Tile label="Resolved" value={dashboard.resolved} accent="text-emerald-700" />
-            <Tile label="Analyzed article URLs" value={dashboard.analyzedUrls} />
-            <Tile label="Total articles" value={dashboard.totalArticles} />
-            <Tile label="In progress" value={dashboard.inProgress} />
-            <Tile label="Latest audit" value={dashboard.latestRunAt ? new Date(dashboard.latestRunAt).toLocaleDateString() : <span className="text-sm text-ink-muted">never</span>} />
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <div className="bg-white border border-stone-200 rounded-sm p-4">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-stone-700 mb-3">Active issues by category</h2>
-              {Object.keys(dashboard.byCategory).length === 0 ? <p className="text-xs text-ink-muted">No active issues. {dashboard.latestRunAt ? '' : 'Run an audit to analyze content.'}</p> :
-                Object.entries(dashboard.byCategory).sort((a, b) => b[1] - a[1]).map(([cat, n]) => (
-                  <div key={cat} className="flex items-center gap-2 text-xs py-1"><span className="w-40 text-stone-600 capitalize">{cat.replace('_', ' ')}</span><div className="flex-1 h-2 bg-stone-100 rounded"><div className="h-2 bg-[#D4A757] rounded" style={{ width: `${Math.min(100, n * 8)}%` }} /></div><span className="font-mono text-ink-muted">{n}</span></div>
-                ))}
-            </div>
-            <div className="bg-white border border-stone-200 rounded-sm p-4">
-              <h2 className="text-xs font-bold uppercase tracking-wider text-stone-700 mb-3">Recent audits</h2>
-              {dashboard.recentRuns.length === 0 ? <p className="text-xs text-ink-muted">No audits yet.</p> :
-                dashboard.recentRuns.map((r) => (<div key={r.id} className="flex justify-between text-xs py-1 border-b border-stone-100 last:border-0"><span className="text-stone-600">{r.scope}</span><span className="text-ink-muted">{new Date(r.startedAt).toLocaleString()}</span><span className="font-mono text-ink-muted">{r.total} · {r.status}</span></div>))}
-            </div>
-          </div>
-          <div className="p-3 bg-stone-50 border border-stone-200 rounded-xs text-[11px] text-ink-muted">
-            Not connected (require external integrations, out of scope): Google rankings, impressions, clicks, CTR, organic traffic, Search Console coverage, AdSense revenue, backlinks. All metrics above are computed from your own CMS database.
-          </div>
-        </div>
+      {tab === 'overview' && overview && dashboard && <Overview overview={overview} dashboard={dashboard} findings={findings?.rows ?? []} />}
+      {tab === 'inventory' && inventory && (
+        <section className="space-y-3" aria-label="URL Inventory">
+          <CmsUrlFilters controls={controls} choices={INVENTORY_CHOICES} searchLabel="Title or URL path" count={inventory.total ? `${(inventory.page - 1) * inventory.pageSize + 1}–${(inventory.page - 1) * inventory.pageSize + inventory.rows.length} of ${inventory.total} matching URLs` : '0 matching URLs'} />
+          <UrlInventory key={`${query}:${controls.revision}`} data={inventory} filtering={controls.filtering} changePage={controls.page} />
+        </section>
       )}
 
-      {tab === 'issues' && (
+      {tab === 'issues' && findings && (
         <div className="space-y-3">
-          <form onSubmit={(e) => { e.preventDefault(); const fd = new FormData(e.currentTarget); navigate({ q: String(fd.get('q') || ''), page: 1 }); }} className="flex flex-wrap items-center gap-2">
-            <input name="q" type="search" aria-label="Search findings" defaultValue={filters.q ?? ''} placeholder="Search evidence/URL/rule…" className="text-xs p-2 bg-white border border-stone-200 rounded-xs w-56" />
-            <select aria-label="Filter by status" value={filters.status ?? ''} onChange={(e) => navigate({ status: e.target.value || undefined, page: 1 })} className="text-xs p-2 bg-white border border-stone-200 rounded-xs"><option value="">Active</option><option value="OPEN">Open</option><option value="IN_PROGRESS">In progress</option><option value="REOPENED">Reopened</option><option value="RESOLVED">Resolved</option><option value="IGNORED">Dismissed</option></select>
-            <select aria-label="Filter by severity" value={filters.severity ?? ''} onChange={(e) => navigate({ severity: e.target.value || undefined, page: 1 })} className="text-xs p-2 bg-white border border-stone-200 rounded-xs"><option value="">All severities</option>{['CRITICAL', 'HIGH', 'MEDIUM', 'LOW', 'INFO'].map((s) => <option key={s} value={s}>{s}</option>)}</select>
-            <select aria-label="Filter by category" value={filters.category ?? ''} onChange={(e) => navigate({ category: e.target.value || undefined, page: 1 })} className="text-xs p-2 bg-white border border-stone-200 rounded-xs"><option value="">All categories</option>{['content', 'editorial', 'technical', 'structured_data', 'internal_link', 'rodeo_entity', 'image'].map((c) => <option key={c} value={c}>{c.replace('_', ' ')}</option>)}</select>
-            <span className="text-[11px] text-ink-muted ml-auto">{findings.total} finding(s)</span>
-          </form>
+          {filters.findingId && <Link href={`${ROUTES.ADMIN_SEO}?tab=issues`} className="text-xs text-[#8B5E3C] hover:underline">All issues</Link>}
+          <CmsUrlFilters controls={controls} choices={ISSUE_CHOICES} searchLabel="Search findings" count={`${findings.total} matching findings`} />
 
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+          <div aria-busy={controls.filtering} className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             <div className="lg:col-span-7 bg-white border border-stone-200 rounded-sm overflow-x-auto">
               <table className="w-full text-left text-xs">
                 <thead><tr className="bg-stone-50 border-b border-stone-200 text-stone-600 uppercase text-[10px]"><th className="py-2 px-3">Sev</th><th className="py-2 px-3">Finding</th><th className="py-2 px-3">Category</th><th className="py-2 px-3">Status</th></tr></thead>
                 <tbody className="divide-y divide-stone-100">
-                  {findings.rows.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-ink-muted">No findings match. {dashboard.latestRunAt ? '' : 'Run an audit first.'}</td></tr>}
+                  {findings.rows.length === 0 && <tr><td colSpan={4} className="py-6 text-center text-ink-muted">No findings match. {dashboard?.recentRuns.length ? '' : 'Run an audit first.'}</td></tr>}
                   {findings.rows.map((f) => (
-                    <tr key={f.id} onClick={() => { setSelId(f.id); setNote(''); }} className={`cursor-pointer hover:bg-stone-50 ${selId === f.id ? 'bg-amber-50/40' : ''}`}>
+                    <tr key={f.id} onClick={() => { setSelId(f.id); setNote(''); }} className={`cursor-pointer hover:bg-stone-50 ${selected?.id === f.id ? 'bg-amber-50/40' : ''}`}>
                       <td className="py-2 px-3"><span className={`text-[9px] font-mono px-1 rounded border ${SEV_COLOR[f.severity] || ''}`}>{f.severity}</span></td>
-                      <td className="py-2 px-3"><button type="button" onClick={() => { setSelId(f.id); setNote(''); }} aria-pressed={selId === f.id} className="block text-left font-semibold text-stone-800 hover:underline">{f.title}</button><div className="text-ink-muted truncate max-w-[280px]">{f.evidence}</div></td>
+                      <td className="py-2 px-3"><button type="button" onClick={() => { setSelId(f.id); setNote(''); }} aria-pressed={selected?.id === f.id} className="block text-left font-semibold text-stone-800 hover:underline">{f.title}</button><div className="text-ink-muted truncate max-w-[280px]">{f.evidence}</div></td>
                       <td className="py-2 px-3 text-ink-muted capitalize">{f.category.replace('_', ' ')}</td>
                       <td className="py-2 px-3 text-ink-muted">{f.status}</td>
                     </tr>
@@ -145,9 +449,9 @@ export const AdminSEOPage: React.FC<Props> = ({ dashboard, findings, filters, ru
               </table>
               {findings.totalPages > 1 && (
                 <div className="flex items-center justify-between text-xs p-2 border-t border-stone-100">
-                  <button disabled={findings.page <= 1} onClick={() => navigate({ page: findings.page - 1 })} className="px-2 py-1 border border-stone-300 rounded-xs disabled:opacity-40">← Prev</button>
+                  <button disabled={controls.filtering || findings.page <= 1} onClick={() => controls.page(findings.page - 1)} className="px-2 py-1 border border-stone-300 rounded-xs disabled:opacity-40">← Prev</button>
                   <span className="text-ink-muted">Page {findings.page}/{findings.totalPages}</span>
-                  <button disabled={findings.page >= findings.totalPages} onClick={() => navigate({ page: findings.page + 1 })} className="px-2 py-1 border border-stone-300 rounded-xs disabled:opacity-40">Next →</button>
+                  <button disabled={controls.filtering || findings.page >= findings.totalPages} onClick={() => controls.page(findings.page + 1)} className="px-2 py-1 border border-stone-300 rounded-xs disabled:opacity-40">Next →</button>
                 </div>
               )}
             </div>
@@ -160,7 +464,7 @@ export const AdminSEOPage: React.FC<Props> = ({ dashboard, findings, filters, ru
                   <div><div className="text-[10px] font-mono uppercase text-ink-muted">Evidence</div><p className="text-stone-700">{selected.evidence}</p></div>
                   {selected.recommendation && <div><div className="text-[10px] font-mono uppercase text-ink-muted">Recommended action</div><p className="text-stone-700">{selected.recommendation}</p></div>}
                   {selected.affectedUrl && <div><div className="text-[10px] font-mono uppercase text-ink-muted">Affected</div><a href={selected.affectedUrl} target="_blank" rel="noreferrer" className="text-[#8B5E3C] hover:underline font-mono break-all">{selected.affectedUrl}</a></div>}
-                  <div className="text-[10px] text-ink-muted">First seen {new Date(selected.firstSeenAt).toLocaleDateString()} · last seen {new Date(selected.lastSeenAt).toLocaleDateString()}</div>
+                  <div className="text-[10px] text-ink-muted">First seen {timestamp(selected.firstSeenAt)} · last seen {timestamp(selected.lastSeenAt)}</div>
                   {selected.resolutionNote && <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xs p-2">{selected.resolutionNote}</div>}
 
                   {canManage ? (
@@ -182,20 +486,53 @@ export const AdminSEOPage: React.FC<Props> = ({ dashboard, findings, filters, ru
         </div>
       )}
 
-      {tab === 'rules' && (
+      {tab === 'settings' && thr && (
         <div className="space-y-4">
-          {canConfig && (
-            <div className="bg-white border border-stone-200 rounded-sm p-4 space-y-3">
+          <div className="bg-white border border-stone-200 rounded-sm p-4 space-y-3">
               <h2 className="text-xs font-bold uppercase tracking-wider text-stone-700">Editorial thresholds (guidance)</h2>
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
                 {([['seoTitleMin', 'Title min'], ['seoTitleMax', 'Title max'], ['metaDescMin', 'Desc min'], ['metaDescMax', 'Desc max'], ['minBodyWords', 'Min body words']] as const).map(([k, label]) => (
-                  <div key={k}><label htmlFor={`seo-threshold-${k}`} className="block text-[10px] font-mono uppercase text-ink-muted mb-1">{label}</label><input id={`seo-threshold-${k}`} type="number" value={thr[k]} onChange={(e) => setThr({ ...thr, [k]: Number(e.target.value) })} className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs" /></div>
+                  <div key={k}><label htmlFor={`seo-threshold-${k}`} className="block text-[10px] font-mono uppercase text-ink-muted mb-1">{label}</label><input id={`seo-threshold-${k}`} type="number" disabled={!canConfig} value={thr[k]} onChange={(e) => setThr({ ...thr, [k]: Number(e.target.value) })} className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs" /></div>
                 ))}
               </div>
-              <button onClick={() => run(updateSeoThresholdsAction(thr), 'Thresholds saved.')} disabled={pending} className="px-3 py-1.5 bg-[#0F1115] text-[#D4A757] text-xs font-semibold rounded-xs disabled:opacity-50">Save thresholds</button>
+              {canConfig && <button onClick={() => run(updateSeoThresholdsAction(thr), 'Thresholds saved.')} disabled={pending} className="px-3 py-1.5 bg-[#0F1115] text-[#D4A757] text-xs font-semibold rounded-xs disabled:opacity-50">Save thresholds</button>}
               <p className="text-[10px] text-ink-muted">Length checks are internal editorial guidance, not Google indexing rules.</p>
-            </div>
-          )}
+          </div>
+          <div className="bg-white border border-stone-200 rounded-sm p-4 space-y-3" data-testid="indexing-policy-config">
+              <h2 className="text-xs font-bold uppercase tracking-wider text-stone-700">Automatic indexing eligibility</h2>
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                <div>
+                  <label htmlFor="seo-min-published-articles" className="block text-[10px] font-mono uppercase text-ink-muted mb-1">Min published articles</label>
+                  <input
+                    id="seo-min-published-articles"
+                    type="number"
+                    disabled={!canConfig}
+                    min={MIN_PUBLISHED_ARTICLES_RANGE.min}
+                    max={MIN_PUBLISHED_ARTICLES_RANGE.max}
+                    value={minArticles}
+                    onChange={(e) => setMinArticles(Number(e.target.value))}
+                    className="w-full p-2 bg-stone-50 border border-stone-200 rounded-xs"
+                  />
+                </div>
+              </div>
+              {canConfig && <button
+                onClick={() => run(updateIndexingPolicyConfigAction({ minPublishedArticles: minArticles }), 'Indexing eligibility saved.')}
+                disabled={pending}
+                className="px-3 py-1.5 bg-[#0F1115] text-[#D4A757] text-xs font-semibold rounded-xs disabled:opacity-50"
+              >
+                Save eligibility
+              </button>}
+              <p className="text-[10px] text-ink-muted">
+                How many published articles an archive needs before it is indexed automatically
+                (default {DEFAULT_INDEXING_POLICY_CONFIG.minPublishedArticles}). An editor-written intro or guide also qualifies, and the
+                floor of at least one published article is fixed: an archive listing nothing is never
+                indexed. A page set to INDEX in its own editor overrides this threshold; a mandatory
+                restriction still cannot be overridden.
+              </p>
+          </div>
+        </div>
+      )}
+      {tab === 'rules' && (
           <div className="bg-white border border-stone-200 rounded-sm overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead><tr className="bg-stone-50 border-b border-stone-200 text-stone-600 uppercase text-[10px]"><th className="py-2 px-3">Rule</th><th className="py-2 px-3">Category</th><th className="py-2 px-3">Severity</th><th className="py-2 px-3 text-right">Enabled</th></tr></thead>
@@ -211,7 +548,6 @@ export const AdminSEOPage: React.FC<Props> = ({ dashboard, findings, filters, ru
               </tbody>
             </table>
           </div>
-        </div>
       )}
     </div>
   );

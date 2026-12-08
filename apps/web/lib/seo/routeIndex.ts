@@ -15,7 +15,7 @@
  * (external links are never fetched — no SSRF surface).
  */
 import { sameSiteHosts, normalizePathname } from './canonical';
-import type { SitemapEvaluation } from './sitemapEntries';
+import type { SitemapCandidate, SitemapEvaluation } from './sitemapEntries';
 import type { SitemapExclusionReason } from './policy';
 import { ROUTES, categoryArchiveUrl } from '../../config/routes';
 
@@ -34,7 +34,9 @@ export interface RouteInfo {
   status: RouteStatus;
   family: string;
   detail?: string;
+  title?: string;
   redirectTo?: string;
+  subject?: SitemapCandidate['subject'];
 }
 export type RouteIndex = Map<string, RouteInfo>;
 
@@ -89,13 +91,18 @@ const S4_STATUS: Record<SitemapExclusionReason, RouteStatus> = {
   'content-noindex': 'noindex',
   'stored-robots-noindex': 'noindex',
   'editor-noindex': 'noindex',
+  // SEO-INT-02 — an explicit owner NOINDEX preference, and a mandatory system
+  // protection, are both "the page renders noindex" as far as the route index
+  // is concerned; `protected` is not `unpublished`, because the URL does render.
+  'owner-noindex': 'noindex',
+  protected: 'noindex',
   'canonical-away': 'canonical-away',
   'type-not-in-sitemap': 'indexable',
 };
 
 export interface RouteIndexInput {
   sitemap: Pick<SitemapEvaluation, 'included' | 'excluded'>;
-  articles: ReadonlyArray<{ slug: string; status: string; hiddenFixture?: boolean }>;
+  articles: ReadonlyArray<{ slug: string; status: string; publicPath?: string; hiddenFixture?: boolean }>;
   venueSlugs: ReadonlyArray<string>;
   competitorSlugs: ReadonlyArray<string>;
   categorySlugs: ReadonlyArray<string>;
@@ -106,15 +113,18 @@ export interface RouteIndexInput {
 export function buildRouteIndex(input: RouteIndexInput): RouteIndex {
   const index: RouteIndex = new Map();
   // 1. S4 — authoritative outcome for every sitemap candidate.
-  for (const c of input.sitemap.included) put(index, c.subject.path, { status: 'indexable', family: c.family, detail: 'in sitemap' });
+  for (const c of input.sitemap.included) put(index, c.subject.path, { status: 'indexable', family: c.family, title: c.title, subject: c.subject, detail: 'in sitemap' });
   for (const x of input.sitemap.excluded) {
     if (x.reason === 'duplicate-url') continue; // the first candidate for that URL already decided it
-    put(index, x.candidate.subject.path, { status: S4_STATUS[x.reason], family: x.candidate.family, detail: `excluded from sitemap: ${x.reason}` });
+    put(index, x.candidate.subject.path, { status: S4_STATUS[x.reason], family: x.candidate.family, title: x.candidate.title, subject: x.candidate.subject, detail: `excluded from sitemap: ${x.reason}` });
   }
   // 2. Valid public routes that are not sitemap candidates (fill gaps only).
   for (const a of input.articles) {
     const live = a.status === 'PUBLISHED' && !a.hiddenFixture;
-    fill(index, `/articles/${a.slug}/`, live
+    const legacyPath = `/articles/${a.slug}/`;
+    const path = a.publicPath ?? legacyPath;
+    if (live && path !== legacyPath) fill(index, legacyPath, { status: 'redirect', family: 'article', redirectTo: path });
+    fill(index, path, live
       ? { status: 'indexable', family: 'article' }
       : { status: 'unpublished', family: 'article', detail: a.hiddenFixture ? 'hidden fixture (404 in production)' : `article is ${a.status.toLowerCase()} (404)` });
   }

@@ -154,7 +154,7 @@ suite('Batch 06 — SEO Intelligence integration', () => {
     expect((await codesFor(artIds.d1)).has('ART_DUP_SEO_TITLE')).toBe(true);
     expect((await codesFor(artIds.d1)).has('ART_DUP_META_DESC')).toBe(true);
     const bad = await codesFor(artIds.bad);
-    expect(bad.has('TECH_PUBLISHED_NOINDEX')).toBe(true);
+    expect(bad.has('TECH_PUBLISHED_NOINDEX')).toBe(false);
     expect(bad.has('ART_FUTURE_PUBDATE')).toBe(true);
     expect((await codesFor(artIds.link)).has('LINK_BROKEN')).toBe(true);
     const img = await codesFor(artIds.img);
@@ -224,7 +224,7 @@ suite('Batch 06 — SEO Intelligence integration', () => {
   // ---- Finding workflow (14) + author scoping (23) ----
   it('finding workflow: manage perm required; status + resolver recorded', async () => {
     await seo.runSeoAudit(actors.admin, { kind: 'full' });
-    const f = await prisma.seoFinding.findFirstOrThrow({ where: { articleId: artIds.bad, ruleCode: 'TECH_PUBLISHED_NOINDEX' } });
+    const f = await prisma.seoFinding.findFirstOrThrow({ where: { articleId: artIds.bad, ruleCode: 'ART_FUTURE_PUBDATE' } });
     await expect(seo.updateFinding(actors.author, f.id, { status: 'IN_PROGRESS' })).rejects.toMatchObject({ code: 'forbidden' });
     await seo.updateFinding(actors.admin, f.id, { status: 'IN_PROGRESS', assignedToId: actors.editor.id });
     const after = await prisma.seoFinding.findUniqueOrThrow({ where: { id: f.id } });

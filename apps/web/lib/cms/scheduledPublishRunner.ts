@@ -1,5 +1,6 @@
 import 'server-only';
 import { getDueSchedules, executeScheduledPublish } from './pageLayoutService';
+import { notifySeoPeer, SEO_CACHE_PATHS } from './seoCache';
 import { log } from '../logger';
 
 const INTERVAL_MS = 60_000;
@@ -17,16 +18,21 @@ async function triggerRevalidation(): Promise<void> {
 
   const port = process.env.PORT || '3000';
   const base = `http://localhost:${port}`;
-  try {
-    const res = await fetch(`${base}/api/internal/revalidate`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ secret, path: '/' }),
-    });
-    if (!res.ok) log.warn('revalidation request failed', { status: res.status });
-  } catch (err) {
-    log.warn('revalidation request error (server may still be starting)', { error: String(err) });
-  }
+  await Promise.all(SEO_CACHE_PATHS.map(async (path) => {
+    try {
+      const res = await fetch(`${base}/api/internal/revalidate/`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ secret, path }),
+        redirect: 'error',
+        signal: AbortSignal.timeout(2_000),
+      });
+      if (!res.ok) log.warn('revalidation request failed', { path, status: res.status });
+      await res.body?.cancel();
+    } catch (err) {
+      log.warn('revalidation request error (server may still be starting)', { error: String(err) });
+    }
+  }));
 }
 
 export async function runDuePublications(): Promise<number> {
@@ -48,7 +54,7 @@ export async function runDuePublications(): Promise<number> {
     }
 
     if (published > 0) {
-      await triggerRevalidation();
+      await Promise.all([triggerRevalidation(), notifySeoPeer()]);
     }
   } catch (err) {
     log.error('scheduled publish runner error', { error: String(err) });

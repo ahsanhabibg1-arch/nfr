@@ -342,6 +342,8 @@ export async function editionCoverageSummary(editionId: string) {
  * using groupBy instead of distinct — same three queries, same edition/section set.
  */
 export async function listPublicCoverageEditions(): Promise<{
+  /** SEO-INT-02 — the edition id, so a coverage page's EntitySeo row can be keyed. */
+  editionId: string;
   eventSlug: string; editionSlug: string; schedule: boolean; results: boolean; standings: boolean;
   scheduleUpdatedAt: Date | null; resultsUpdatedAt: Date | null; standingsUpdatedAt: Date | null;
 }[]> {
@@ -358,6 +360,7 @@ export async function listPublicCoverageEditions(): Promise<{
   if (editionIds.size === 0) return [];
   const eds = await prisma.rodeoEventEdition.findMany({ where: { id: { in: [...editionIds] } }, select: { id: true, editionSlug: true, event: { select: { slug: true } } } });
   return eds.map((e) => ({
+    editionId: e.id,
     eventSlug: e.event.slug, editionSlug: e.editionSlug,
     schedule: sch.has(e.id), results: res.has(e.id), standings: stn.has(e.id),
     scheduleUpdatedAt: sch.get(e.id) ?? null, resultsUpdatedAt: res.get(e.id) ?? null, standingsUpdatedAt: stn.get(e.id) ?? null,

@@ -36,6 +36,8 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
     description: v.summary || v.description?.slice(0, 160) || `${v.name}${place ? ` in ${place}` : ''} — rodeo venue coverage on NFRGuide.`,
     path: ROUTES.VENUE(v.slug),
     derivedNoindex: !v.indexable,
+    protection: v.archived ? 'archived' : null,
+    protectionKeepsFollow: false,
   }));
 }
 

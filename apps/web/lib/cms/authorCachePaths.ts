@@ -42,17 +42,8 @@ import { AUTHORS_DIRECTORY_PATH, authorProfilePath } from './authorProfile';
  * category, title, deck and date. Nothing an author edit can change is cached
  * there, so they are not invalidated.
  *
- * THE REMAINING LIMITATION, stated rather than engineered around. Production
- * serves from two origins (Contabo primary, Render backup) that share the cloud
- * database but keep SEPARATE application caches, and `revalidatePath` only
- * affects the process that calls it. The one cross-origin hook that exists
- * (`POST /api/internal/revalidate`) is called by `scheduledPublishRunner`
- * against `http://localhost:${PORT}` and accepts only `/` — so it is a
- * same-origin, whole-site hook, not a fan-out. An author edit therefore
- * propagates immediately on the origin that served the admin request and
- * within each route's `revalidate` window (300s for the author pages) on the
- * other. §9 asks for this to be REPORTED rather than replaced with a
- * distributed cache, so it is reported here and in the AUTH-01 report.
+ * Author mutations also notify the configured peer through the authenticated
+ * internal revalidation endpoint. Origin ISR remains a request-driven fallback.
  */
 
 export interface AuthorCacheTarget {
@@ -73,8 +64,7 @@ export interface AuthorCacheTarget {
  *
  * MEASURED: publishing a new author left `/authors/` serving its prerendered
  * copy, so the author was immediately findable in search and on their own
- * profile and absent from the directory for up to the 300-second revalidate
- * window. `lib/cms/layoutCachePaths.ts` already had this right —
+ * profile and absent from the directory until request-triggered regeneration. `lib/cms/layoutCachePaths.ts` already had this right —
  * `{ path: '/competition' }`, no slash — which is where the convention comes
  * from.
  *

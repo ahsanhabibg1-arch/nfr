@@ -14,7 +14,40 @@ import { PRIMARY_SECTIONS } from '../../config/routes';
  * (see deleteEntitySeoForEntity / deleteFaqsForEntity wired into rodeoService +
  * taxonomy delete).
  */
-export const LANDING_TYPES: LandingEntityType[] = ['DISCIPLINE', 'SUBCATEGORY', 'INFO_PAGE', 'CATEGORY', 'RODEO_HUB', 'RODEO_EVENT', 'RODEO_EDITION', 'VENUE', 'COMPETITOR', 'SECTION', 'AUTHOR'];
+export const LANDING_TYPES: LandingEntityType[] = ['DISCIPLINE', 'SUBCATEGORY', 'INFO_PAGE', 'CATEGORY', 'RODEO_HUB', 'RODEO_EVENT', 'RODEO_EDITION', 'VENUE', 'COMPETITOR', 'SECTION', 'AUTHOR', 'HOMEPAGE', 'COVERAGE_PAGE'];
+
+/**
+ * SEO-INT-02 — the homepage's single entity id. The homepage is one page, so it
+ * needs no lookup table: this constant IS the identity, and `entityExists`
+ * accepts nothing else for the family.
+ */
+export const HOMEPAGE_ENTITY_ID = 'homepage';
+
+/** SEO-INT-02 — the three coverage sections an edition can publish. */
+export const COVERAGE_PAGE_SECTIONS = ['schedule', 'results', 'standings'] as const;
+export type CoveragePageSection = (typeof COVERAGE_PAGE_SECTIONS)[number];
+
+/**
+ * SEO-INT-02 — a coverage page's composite entity id, `"<editionId>:<section>"`.
+ *
+ * Coverage lives at three URLs per edition and each is indexed on its own
+ * merits (the schedule can be published while the standings are not), so one
+ * EntitySeo row per edition would conflate three independent decisions.
+ */
+export function coveragePageEntityId(editionId: string, section: CoveragePageSection): string {
+  return `${editionId}:${section}`;
+}
+
+/** Inverse of `coveragePageEntityId`; null for anything malformed. */
+export function parseCoveragePageEntityId(id: string): { editionId: string; section: CoveragePageSection } | null {
+  const i = id.lastIndexOf(':');
+  if (i <= 0) return null;
+  const editionId = id.slice(0, i);
+  const section = id.slice(i + 1);
+  if (!editionId) return null;
+  if (!(COVERAGE_PAGE_SECTIONS as readonly string[]).includes(section)) return null;
+  return { editionId, section: section as CoveragePageSection };
+}
 
 /** Owning permission per landing entity (reuses existing RBAC — no new permissions).
  *  CATEGORY → taxonomy.manage; SECTION → system.config; everything else → rodeo.manage. */
@@ -31,6 +64,9 @@ export function permForEntity(t: LandingEntityType): Permission {
    */
   if (t === 'AUTHOR') return 'author.manage';
   if (t === 'SECTION') return 'system.config';
+  // SEO-INT-02 — the homepage is site-wide configuration, like a section.
+  if (t === 'HOMEPAGE') return 'system.config';
+  // SEO-INT-02 — coverage pages are rodeo coverage, like the editions they belong to.
   return 'rodeo.manage';
 }
 
@@ -141,6 +177,23 @@ export async function entityExists(t: LandingEntityType, id: string): Promise<bo
       selection changes behaviour.
     */
     case 'SECTION': return Object.hasOwn(PRIMARY_SECTIONS, id);
+    /*
+      SEO-INT-02 — the homepage is a single page, so exactly one id exists. A
+      strict equality check (not a prototype-sensitive lookup — see the note
+      above) keeps the same invalid-id protection every other family has.
+    */
+    case 'HOMEPAGE': return id === HOMEPAGE_ENTITY_ID;
+    /*
+      SEO-INT-02 — a coverage page exists when BOTH halves of its composite id
+      do: the section must be one of the three, and the edition must be a real
+      row. A malformed id is rejected before any query runs, so no EntitySeo or
+      EntityFaq row can be written against a coverage page that does not exist.
+    */
+    case 'COVERAGE_PAGE': {
+      const parsed = parseCoveragePageEntityId(id);
+      if (!parsed) return false;
+      return !!(await prisma.rodeoEventEdition.findUnique({ where: { id: parsed.editionId }, select: { id: true } }));
+    }
     default: return false;
   }
 }

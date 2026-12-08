@@ -8,6 +8,11 @@ import type { Article, ContentBlock } from '../../types';
 import { resolveBlocks } from '../content/articleBlockGrandfather';
 import { safeHref } from '../url';
 import { productionCanonicalUrl } from '../seo/canonical';
+import {
+  INDEXING_PREFERENCES, FOLLOWING_PREFERENCES, legacyIndexingPreference, legacyFollowingPreference,
+  type IndexingPreference, type FollowingPreference,
+} from '../seo/policy';
+import { robotsToString } from '../seo/robots';
 import { writeMoveRedirect, claimCanonicalPath, invalidateRedirectCache } from '../redirects/write';
 import { lockGlobalBlockReferences } from './globalBlockIntegrity';
 
@@ -109,6 +114,20 @@ export const ArticleInputSchema = z.object({
   blocks: z.array(blockSchema).default([]),
   seoTitle: z.string().max(300).optional().default(''),
   metaDescription: z.string().max(600).optional().default(''),
+  /**
+   * SEO-INT-02 — the article's unified indexing and link-following preferences.
+   *
+   * They live on `ArticleSeo` beside the other search fields and are written by
+   * the SAME save the rest of the article uses, so the article's existing
+   * permission check and its DRAFT → PUBLISHED workflow both apply unchanged
+   * and no live-write path around them is introduced: a preference stored on a
+   * draft has no public effect, because a draft renders no public page.
+   *
+   * Default AUTO, so an existing save that does not send them neither grants
+   * nor withdraws an override.
+   */
+  indexing: z.enum(INDEXING_PREFERENCES).optional().default('AUTO'),
+  following: z.enum(FOLLOWING_PREFERENCES).optional().default('AUTO'),
   imageSeoTitle: z.string().max(300).optional().default(''),
   imageAltText: z.string().max(600).optional().default(''),
   subcategory: z.string().max(120).optional().default(''),
@@ -544,11 +563,35 @@ async function writeChildren(
    * clears a subcategory (which MOVES the article).
    */
   const canonicalUrl = productionCanonicalUrl(articlePath(v.slug, subcategorySlug));
+
   await tx.articleSeo.upsert({
     where: { articleId },
-    update: { seoTitle: v.seoTitle || v.title, metaDescription: v.metaDescription || v.excerpt, canonicalUrl, ogImage: v.heroImage || null },
-    create: { articleId, seoTitle: v.seoTitle || v.title, metaDescription: v.metaDescription || v.excerpt, canonicalUrl, ogImage: v.heroImage || null },
+    update: { seoTitle: v.seoTitle || v.title, metaDescription: v.metaDescription || v.excerpt, canonicalUrl, ogImage: v.heroImage || null, ...articleSeoPolicyData(v.indexing, v.following) },
+    create: { articleId, seoTitle: v.seoTitle || v.title, metaDescription: v.metaDescription || v.excerpt, canonicalUrl, ogImage: v.heroImage || null, ...articleSeoPolicyData(v.indexing, v.following) },
   });
+}
+
+/**
+ * SEO-INT-02 — the unified preferences plus the legacy `robots` mirror, written
+ * together so the row cannot contradict itself.
+ *
+ * `robots` is DERIVED, not stored independently: AUTO resolves to the eligible
+ * default for a published article, which is exactly the `"index, follow"` the
+ * column has always defaulted to, and the explicit preferences write the
+ * directive they mean. Existing readers of `robots` therefore keep working, and
+ * the backfilled column keeps agreeing with the resolver.
+ */
+export function articleSeoPolicyData(
+  indexing: IndexingPreference,
+  following: FollowingPreference,
+): { indexPolicy: IndexingPreference; followPolicy: FollowingPreference; robots: string } {
+  const index = indexing !== 'NOINDEX';
+  const follow = following !== 'NOFOLLOW';
+  return {
+    indexPolicy: indexing,
+    followPolicy: following,
+    robots: robotsToString({ index, follow }),
+  };
 }
 
 /**
@@ -658,6 +701,12 @@ async function loadArticleInput(articleId: string): Promise<ParsedInput | null> 
   return ArticleInputSchema.parse({
     id: a.id, slug: a.slug, title: a.title, deck: a.deck ?? '', excerpt: a.excerpt,
     blocks: a.blocks.map((b) => b.data), seoTitle: a.seo?.seoTitle ?? '', metaDescription: a.seo?.metaDescription ?? '',
+    // SEO-INT-02 — the stored preferences, so reopening the editor shows the
+    // decision in force rather than resetting it to AUTO on the next save.
+    indexing: a.seo?.indexPolicy === 'INDEX' || a.seo?.indexPolicy === 'NOINDEX'
+      ? a.seo.indexPolicy : legacyIndexingPreference({ path: '', published: true, storedRobots: a.seo?.robots }),
+    following: a.seo?.followPolicy === 'FOLLOW' || a.seo?.followPolicy === 'NOFOLLOW'
+      ? a.seo.followPolicy : legacyFollowingPreference({ path: '', published: true, storedRobots: a.seo?.robots }),
     imageSeoTitle: a.imageSeoTitle ?? '', imageAltText: a.imageAltText ?? '', subcategory: a.subcategory ?? '',
     subcategoryId: a.subcategoryId ?? null,
     articleType: a.articleType, categoryName: a.category.name, authorId: a.authorId, authorName: a.author.name, authorRole: a.author.role ?? undefined,
@@ -700,7 +749,7 @@ async function claimPath(tx: Prisma.TransactionClient, path: string): Promise<vo
   await claimCanonicalPath(tx, path);
 }
 
-export interface SaveResult { id: string; slug: string; version: number; previousSlug?: string; redirectCreated?: boolean }
+export interface SaveResult { id: string; slug: string; version: number; previousSlug?: string; redirectCreated?: boolean; isPublic: boolean }
 
 type EditableRow = { id: string; slug: string; version: number; createdById: string | null; workflowStatus: WorkflowStatus;
   /** The subcategory the article is CURRENTLY under — the first segment of its live URL. */
@@ -812,7 +861,7 @@ async function persistArticle(
       });
     }
 
-    return { id: articleId, slug: v.slug, version, ...(slugChanged ? { previousSlug: existing!.slug } : {}), redirectCreated };
+    return { id: articleId, slug: v.slug, version, isPublic: existing?.workflowStatus === 'PUBLISHED', ...(slugChanged ? { previousSlug: existing!.slug } : {}), redirectCreated };
   });
 
   /*
@@ -936,6 +985,28 @@ function parseArticleInput(rawInput: ArticleInput) {
     `This article cannot be saved yet — ${summary}.`,
     { issues },
   );
+}
+
+/** Write only a confirmed live SEO policy, with the article's optimistic version guard. */
+export async function setPublishedArticleSeoPolicy(
+  actor: ActorContext, id: string, version: number, indexing: IndexingPreference, following: FollowingPreference,
+): Promise<void> {
+  const existing = await loadEditable(actor, id);
+  if (existing.workflowStatus !== 'PUBLISHED' || existing.version !== version) {
+    throw new ServiceError('conflict', 'The article changed after preview.');
+  }
+  await prisma.$transaction(async (tx) => {
+    const changed = await tx.article.updateMany({
+      where: { id, version, workflowStatus: 'PUBLISHED' },
+      data: { version: { increment: 1 } },
+    });
+    if (!changed.count) throw new ServiceError('conflict', 'The article changed after preview.');
+    const data = articleSeoPolicyData(indexing, following);
+    await tx.articleSeo.upsert({ where: { articleId: id }, create: { articleId: id, ...data }, update: data });
+    await tx.auditLog.create({
+      data: { actorId: actor.id, action: 'article.seo.policy', entityType: 'article', entityId: id, detail: `${indexing}/${following}` },
+    });
+  });
 }
 
 /** Create or update an article (draft-safe; never auto-publishes). */

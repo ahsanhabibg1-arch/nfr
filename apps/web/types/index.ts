@@ -230,8 +230,15 @@ export interface SEOMetadata {
   canonicalUrl?: string;
   ogImage?: string;
   structuredDataType?: 'Article' | 'NewsArticle' | 'Guide' | 'BreadcrumbList';
-  /** Stored robots directive (free text, e.g. "index, follow"); parsed by lib/seo/articleMeta.ts. */
+  /** Stored robots directive (free text, e.g. "index, follow"); the LEGACY mirror. */
   robots?: string;
+  /**
+   * SEO-INT-02 — the unified owner preferences. These decide; `robots` above is
+   * kept in step with them on every write and remains for existing readers.
+   * Absent (an article with no ArticleSeo row) resolves as AUTO/AUTO.
+   */
+  indexPolicy?: 'AUTO' | 'INDEX' | 'NOINDEX';
+  followPolicy?: 'AUTO' | 'FOLLOW' | 'NOFOLLOW';
   /**
    * Raw stored overrides (undefined when the column is null/blank). `title` / `description`
    * above already include fallbacks for editor/validator use; public metadata needs to know

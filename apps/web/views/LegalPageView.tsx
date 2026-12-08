@@ -2,9 +2,10 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { LEGAL_PAGES, getLegalPage, isLegalPageIndexable } from '../config/legalPages';
-import { resolvePublicInfoPage } from '../lib/cms/infoPageService';
+import { resolvePublicInfoPage, publishedSeoPolicy } from '../lib/cms/infoPageService';
+import { resolveSeoPolicy } from '../lib/seo/policy';
 import { sanitizeLegalHtml } from '../lib/cms/sanitizeHtml';
-import { buildMetadata, breadcrumbJsonLd, faqPageJsonLd, JsonLd } from '../lib/seo';
+import { buildMetadata, breadcrumbJsonLd, faqPageJsonLd, JsonLd, SITE_URL } from '../lib/seo';
 import { listPublicFaqs } from '../lib/cms/faqService';
 import { FaqAccordion } from '../components/FaqAccordion';
 import { resolveInfoPageTemplateSlots } from '../lib/cms/detailTemplateData';
@@ -47,15 +48,40 @@ export async function legalPageMetadata(slug: string): Promise<Metadata> {
    * row's own columns, which is exactly what they rendered before.
    */
   const seo = live?.seo ?? null;
+  /*
+    SEO-INT-02 — the snapshot's indexing decision, resolved by the ONE resolver.
+
+    The two restrictions are different kinds and are now expressed as such:
+
+      no approved content (no live snapshot and an unapproved built-in page)
+        → `contentEligible: false`, the editorial restriction an explicit INDEX
+          preference may lift;
+      the operator's own decision
+        → the snapshot's `indexPolicy`, read through `publishedSeoPolicy` so a
+          snapshot published before this mission resolves through its legacy
+          `noindex` boolean and needs no rewrite.
+
+    Still read from the SNAPSHOT and never from the live row, so a draft SEO
+    change does not reach search before it is published.
+  */
+  const policy = publishedSeoPolicy(seo);
+  const robots = resolveSeoPolicy(
+    {
+      path,
+      published: true,
+      contentEligible: !(!live && (!config || !isLegalPageIndexable(config))),
+      indexing: policy.indexing,
+      following: policy.following,
+    },
+    SITE_URL,
+  ).robots;
   return buildMetadata({
     title: seo?.seoTitle || live?.seoTitle || live?.title || config?.title || '',
     description: seo?.metaDescription || live?.metaDescription || config?.description || '',
     path,
     ...(seo?.canonicalOverride ? { canonical: seo.canonicalOverride } : {}),
     ...(seo?.ogImage ? { image: seo.ogImage } : {}),
-    // An operator may noindex a live page; an unapproved built-in page is
-    // noindex regardless, as before.
-    noindex: seo?.noindex === true || (!live && (!config || !isLegalPageIndexable(config))),
+    robots,
   });
 }
 

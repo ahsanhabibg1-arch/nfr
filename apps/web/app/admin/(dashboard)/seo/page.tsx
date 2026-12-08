@@ -1,29 +1,60 @@
+import { redirect } from 'next/navigation';
 import { requireUser } from '@/lib/auth/currentUser';
 import { roleHasPermission } from '@/lib/auth/rbac';
-import { getSeoDashboard, listFindings, listSeoRules, getSeoThresholds } from '@/lib/cms/seoService';
-import { AdminSEOPage } from '@/views/admin/AdminSEOPage';
+import { canUseLandingManager } from '@/lib/cms/landingAdminService';
+import { getSeoDashboard, getSeoIndexingOverview, getSeoUrlInventory, listFindings, listSeoRules, getSeoThresholds, getIndexingPolicyConfig } from '@/lib/cms/seoService';
+import { SEO_FAMILIES, INDEXING_STATUS_LABELS, CANONICAL_LABELS, type InventoryFilters } from '@/lib/seo-intel/indexingOverview';
+import { AdminSEOPage, type SeoTab } from '@/views/admin/AdminSEOPage';
 
 const str = (v: string | string[] | undefined) => (Array.isArray(v) ? v[0] : v) || undefined;
 
 export default async function Page({ searchParams }: { searchParams: Promise<Record<string, string | string[] | undefined>> }) {
   const user = await requireUser();
+  if (!roleHasPermission(user.roles, 'seo.audit.view')) redirect('/admin/?denied=1');
   const actor = { id: user.id, roles: user.roles };
   const sp = await searchParams;
-  const filters = { status: str(sp.status), severity: str(sp.severity), category: str(sp.category), q: str(sp.q), page: Number(str(sp.page)) || 1 };
+  const query = new URLSearchParams();
+  for (const [key, value] of Object.entries(sp)) {
+    for (const item of Array.isArray(value) ? value : value === undefined ? [] : [value]) query.append(key, item);
+  }
+  const requestedTab = str(sp.tab);
+  const tab: SeoTab = requestedTab === 'inventory' || requestedTab === 'issues' || requestedTab === 'rules' || requestedTab === 'settings' ? requestedTab : 'overview';
+  const page = Number(str(sp.page));
+  const size = Number(str(sp.size));
+  const filters = { status: str(sp.status), severity: str(sp.severity), category: str(sp.category), q: str(sp.q)?.trim().slice(0, 200), page: Number.isSafeInteger(page) && page > 0 && page <= 100_000 ? page : 1, findingId: str(sp.finding) };
+  const pick = <T extends string>(key: string, labels: Record<T, string>): T | undefined => {
+    const value = str(sp[key]);
+    return value && Object.hasOwn(labels, value) ? value as T : undefined;
+  };
+  const inventoryFilters: InventoryFilters = {
+    family: pick('family', SEO_FAMILIES), indexing: pick('indexing', INDEXING_STATUS_LABELS),
+    canonical: pick('canonical', CANONICAL_LABELS), sitemap: pick('sitemap', { included: 'Included', excluded: 'Excluded' }),
+    q: str(sp.q)?.trim().slice(0, 200), page: filters.page,
+    size: size === 50 || size === 100 ? size : 25,
+  };
   const canConfig = roleHasPermission(user.roles, 'seo.config');
-  const [dashboard, findings, rules, thresholds] = await Promise.all([
-    getSeoDashboard(actor),
-    listFindings(actor, filters),
-    listSeoRules(actor),
-    getSeoThresholds(actor),
+  const [dashboard, overview, findings, rules, settings, inventory] = await Promise.all([
+    tab === 'overview' || tab === 'issues' ? getSeoDashboard(actor) : null,
+    tab === 'overview' ? getSeoIndexingOverview(actor) : null,
+    tab === 'overview' ? listFindings(actor, { recent: true, pageSize: 5 }) : tab === 'issues' ? listFindings(actor, filters) : null,
+    tab === 'rules' ? listSeoRules(actor) : [],
+    tab === 'settings' ? Promise.all([getSeoThresholds(actor), getIndexingPolicyConfig(actor)]) : null,
+    tab === 'inventory' ? getSeoUrlInventory(actor, inventoryFilters) : null,
   ]);
   return (
     <AdminSEOPage
+      key={tab}
+      tab={tab}
+      query={query.toString()}
       dashboard={dashboard}
+      overview={overview}
+      inventory={inventory}
       findings={findings}
       filters={filters}
       rules={rules}
-      thresholds={thresholds}
+      thresholds={settings?.[0]}
+      indexingPolicy={settings?.[1]}
+      canEditLandings={canUseLandingManager(actor)}
       canRun={roleHasPermission(user.roles, 'seo.audit.run')}
       canManage={roleHasPermission(user.roles, 'seo.finding.manage')}
       canConfig={canConfig}

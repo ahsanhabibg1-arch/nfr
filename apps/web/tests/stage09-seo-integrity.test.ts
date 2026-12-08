@@ -100,41 +100,47 @@ describe('Stage 09 Task A — SEO Intelligence is the single owner of SEO metada
     expect(seo.isNewsArticleType(undefined)).toBe(false);
   });
 
-  it('GAP: ArticleSeo.robots is rendered and honoured but has no editing surface [structural]', () => {
+  it('CLOSED: ArticleSeo indexing now has an editing surface, and the robots mirror is written', () => {
     /**
-     * The single most consequential Task A finding.
+     * This case used to pin the single most consequential Task A GAP: that
+     * `ArticleSeo.robots` was read in two places —
+     *   - `lib/seo/articleMeta.ts`, for the page's `robots` metadata;
+     *   - `lib/seo/sitemapEntries.ts`, as `storedRobots`, deciding sitemap
+     *     membership —
+     * while NOTHING wrote it. Every row therefore carried the schema default
+     * `"index, follow"` forever and an editor could not noindex one article
+     * through the CMS at all. Stage 09 deliberately left it open: adding the
+     * control was a new editorial capability, not a correctness fix.
      *
-     * `ArticleSeo.robots` is genuinely consumed in two places:
-     *   - `lib/seo/articleMeta.ts` parses it into the page's `robots` metadata;
-     *   - `lib/seo/sitemapEntries.ts` reads it as `storedRobots`, so it decides
-     *     whether the article appears in the sitemap at all.
+     * SEO-INT-02 §4 adds that control, so the assertion is INVERTED rather than
+     * deleted — the gap must stay closed:
      *
-     * But nothing WRITES it. `articleService.ts` is the only module that touches
-     * the `ArticleSeo` table, and its upsert sets exactly four columns —
-     * `seoTitle`, `metaDescription`, `canonicalUrl`, `ogImage`. No admin screen,
-     * server action or service writes `robots`, so every row carries the schema
-     * default `"index, follow"` forever.
-     *
-     * Consequence: an editor cannot noindex one article through the CMS. The
-     * capability is fully built on the read side and simply has no control
-     * attached, so the only way to use it is direct database access.
-     *
-     * Stage 09 does not add the control: it is a new editorial capability with
-     * publication-policy implications, not a correctness fix, and §2 forbids
-     * expanding scope. It is pinned here and carried to the Stage 10 readiness
-     * register.
+     *   - the article save writes the two unified preferences AND keeps the
+     *     legacy `robots` mirror in step (`articleSeoPolicyData`), so the two
+     *     read sides above cannot disagree with the resolver;
+     *   - the article editor renders the shared control, so the capability has
+     *     a real owner and not only a column;
+     *   - the read sides still consume the stored value, which is what made
+     *     this a missing control rather than dead storage.
      */
     const service = read('lib/cms/articleService.ts');
-    const upsert = service.slice(service.indexOf('tx.articleSeo.upsert'), service.indexOf('tx.articleSeo.upsert') + 500);
+    const upsert = service.slice(service.indexOf('tx.articleSeo.upsert'), service.indexOf('tx.articleSeo.upsert') + 700);
     expect(upsert).toContain('seoTitle');
     expect(upsert).toContain('metaDescription');
     expect(upsert).toContain('canonicalUrl');
     expect(upsert).toContain('ogImage');
-    expect(upsert, 'no writer sets robots — the field is read-only in practice').not.toContain('robots');
+    // The writer exists now, and it writes the mirror from the preferences.
+    expect(upsert).toContain('articleSeoPolicyData(v.indexing, v.following)');
+    expect(service).toContain('robots: robotsToString({ index, follow })');
 
-    // And the read side really does consume it, so this is a missing control,
-    // not dead storage like `structuredDataType`.
-    expect(read('lib/seo/articleMeta.ts')).toContain('parseRobotsDirective(seo?.robots)');
+    // The editor really does carry a control, so the capability is reachable.
+    const editor = read('views/admin/AdminArticleEditorShell.tsx');
+    expect(editor).toContain('SeoIndexingControl');
+    expect(editor).toContain('indexing');
+    expect(editor).toContain('following');
+
+    // And the read sides still consume the stored decision.
+    expect(read('lib/seo/articleMeta.ts')).toContain('storedRobots: seo ? seo.robots : undefined');
     expect(read('lib/seo/sitemapEntries.ts')).toContain('storedRobots');
   });
 

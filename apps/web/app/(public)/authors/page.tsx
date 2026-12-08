@@ -77,9 +77,7 @@ export default async function AuthorsDirectoryPage() {
     This is the one place a per-author query is acceptable: the roster is the
     publication's editorial desks — six today, a handful ever — and the
     alternative is a single query returning every published article's taxonomy
-    so it can be grouped in memory. `Promise.all` issues them concurrently, and
-    the page is statically regenerated every five minutes, so this runs once
-    per revalidation rather than once per reader.
+    so it can be grouped in memory. `Promise.all` issues the queries concurrently.
   */
   const coverage = await Promise.all(authors.map((a) => getAuthorCoverage(a.id)));
 

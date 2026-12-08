@@ -281,7 +281,12 @@ export const AdminEditorialOrgPage: React.FC<Props> = ({
       ogImage: form.ogImage,
       ogTitle: form.ogTitle,
       ogDescription: form.ogDescription,
-      noindex: form.noindex,
+      // SEO-INT-02 — the unified preferences travel with the save; `noindex`
+      // stays in the payload as the legacy mirror, and the service derives it
+      // from `indexing` regardless, so the two cannot disagree.
+      noindex: form.indexing === 'NOINDEX',
+      indexing: form.indexing,
+      following: form.following,
     });
     if (!seo.ok) { setAuthNotice({ tone: 'error', text: `Draft saved, but its SEO settings were not: ${seo.error}` }); router.refresh(); return; }
 

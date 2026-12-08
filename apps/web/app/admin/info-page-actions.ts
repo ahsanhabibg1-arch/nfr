@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { notifySeoPeer } from '@/lib/cms/seoCache';
 import { getActor, AuthzError, toActionError, type ActionResult } from '@/lib/cms/guard';
 import {
   saveInfoPageDraft, submitForReview, approveInfoPage,
@@ -74,6 +75,7 @@ export async function publishInfoPageAction(slug: string): Promise<ActionResult>
     revalidatePath(`/${slug}/`);
     revalidatePath(`/info/${slug}/`);
     revalidatePath(SITEMAP_PATH);
+    await notifySeoPeer();
     return { ok: true };
   } catch (e) {
     return toActionError(e);
@@ -99,6 +101,7 @@ export async function unpublishInfoPageAction(slug: string): Promise<ActionResul
     revalidatePath(`/${slug}/`);
     revalidatePath(`/info/${slug}/`);
     revalidatePath(SITEMAP_PATH);
+    await notifySeoPeer();
     return { ok: true };
   } catch (e) {
     return toActionError(e);
@@ -113,17 +116,18 @@ export async function unpublishInfoPageAction(slug: string): Promise<ActionResul
  * publish and unpublish do. A cached sitemap advertising a withdrawn page is
  * the failure these calls prevent.
  */
-function revalidatePage(slug: string): void {
+async function revalidatePage(slug: string): Promise<void> {
   revalidatePath('/admin/info-pages/');
   revalidatePath(`/${slug}/`);
   revalidatePath(`/info/${slug}/`);
   revalidatePath(SITEMAP_PATH);
+  await notifySeoPeer();
 }
 
 export async function archiveInfoPageAction(slug: string): Promise<ActionResult> {
   try {
     await archiveInfoPage(await actor(), slug);
-    revalidatePage(slug);
+    await revalidatePage(slug);
     return { ok: true };
   } catch (e) {
     return toActionError(e);
@@ -133,7 +137,7 @@ export async function archiveInfoPageAction(slug: string): Promise<ActionResult>
 export async function restoreInfoPageAction(slug: string): Promise<ActionResult> {
   try {
     await restoreInfoPage(await actor(), slug);
-    revalidatePage(slug);
+    await revalidatePage(slug);
     return { ok: true };
   } catch (e) {
     return toActionError(e);
@@ -143,7 +147,7 @@ export async function restoreInfoPageAction(slug: string): Promise<ActionResult>
 export async function deleteInfoPageAction(slug: string): Promise<ActionResult> {
   try {
     await deleteInfoPage(await actor(), slug);
-    revalidatePage(slug);
+    await revalidatePage(slug);
     return { ok: true };
   } catch (e) {
     return toActionError(e);

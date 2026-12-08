@@ -16,10 +16,23 @@ export default async function Page() {
   const seoRows = pages.length
     ? await prisma.entitySeo.findMany({
         where: { entityType: 'INFO_PAGE', entityId: { in: pages.map((p) => p.id) } },
-        select: { entityId: true, noindex: true },
+        // SEO-INT-02 — the stored unified preferences for the draft.
+        select: { entityId: true, noindex: true, indexPolicy: true, followPolicy: true },
       })
     : [];
   const noindexByPageId = new Map(seoRows.map((row) => [row.entityId, row.noindex]));
+  const policyByPageId = new Map(seoRows.map((row) => [row.entityId, { indexPolicy: row.indexPolicy, followPolicy: row.followPolicy }]));
+  /*
+    SEO-INT-02 — the draft's stored preferences, or the ones implied by what is
+    already live. A page with no EntitySeo row yet falls back to the published
+    snapshot's decision (through `draftIndexingAllowed` above), so the editor
+    opens showing what the page is actually doing rather than a bare default.
+  */
+  const draftPolicy = (page: typeof pages[number]) => {
+    const stored = policyByPageId.get(page.id);
+    if (stored) return stored;
+    return { indexPolicy: (draftIndexingAllowed(page) ? 'AUTO' : 'NOINDEX') as 'AUTO' | 'NOINDEX', followPolicy: 'AUTO' as const };
+  };
   const faqRows = pages.length
     ? await prisma.entityFaq.findMany({
         where: { entityType: 'INFO_PAGE', entityId: { in: pages.map((p) => p.id) } },
@@ -78,6 +91,7 @@ export default async function Page() {
       heroMediaId: db?.heroMediaId ?? null,
       heroUrl: db?.heroMediaId ? heroUrlById.get(db.heroMediaId) ?? null : null,
       allowSearchIndexing: db ? draftIndexingAllowed(db) : isLegalPageIndexable(lp),
+      ...(db ? draftPolicy(db) : {}),
       faqs: db ? faqsByPageId.get(db.id) ?? [] : [],
     };
   });
@@ -106,6 +120,7 @@ export default async function Page() {
       heroMediaId: p.heroMediaId,
       heroUrl: p.heroMediaId ? heroUrlById.get(p.heroMediaId) ?? null : null,
       allowSearchIndexing: draftIndexingAllowed(p),
+      ...draftPolicy(p),
       faqs: faqsByPageId.get(p.id) ?? [],
     }));
 

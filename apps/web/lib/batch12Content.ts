@@ -1,5 +1,5 @@
 import 'server-only';
-import { publicSlugWhere } from './fixturePolicy';
+import { publicArticleWhere, publicSlugWhere } from './fixturePolicy';
 import { publicRodeoWhere, ACTIVE_ONLY } from './cms/lifecycle';
 import { prisma } from './db';
 
@@ -12,7 +12,42 @@ import { prisma } from './db';
  * combined with the editor SEO `noindex`, which can only add restriction).
  */
 
-const PUBLISHED = 'PUBLISHED' as const;
+export function venueSeoEligibility(venue: {
+  archivedAt: Date | boolean | null; summary: string | null; description: string | null; editionCount: number;
+}) {
+  return {
+    protection: venue.archivedAt ? 'archived' as const : null,
+    contentEligible: !!(venue.summary || venue.description || venue.editionCount),
+    protectionKeepsFollow: false,
+  };
+}
+
+export function competitorSeoEligibility(competitor: {
+  summary: string | null; disciplineCount: number; editionCount: number; articleCount: number;
+}) {
+  return { contentEligible: !!(competitor.summary || competitor.disciplineCount || competitor.editionCount || competitor.articleCount) };
+}
+
+export async function listVenueSeoSubjects(id?: string) {
+  const rows = await prisma.venue.findMany({
+    where: { id },
+    select: { id: true, slug: true, name: true, archivedAt: true, summary: true, description: true, _count: { select: { editions: true } } },
+  });
+  return rows.map((row) => ({ id: row.id, slug: row.slug, name: row.name, ...venueSeoEligibility({ ...row, editionCount: row._count.editions }) }));
+}
+
+export async function listCompetitorSeoSubjects(id?: string) {
+  const rows = await prisma.competitor.findMany({
+    where: { id },
+    select: { id: true, slug: true, fullName: true, summary: true, _count: { select: {
+      disciplines: true, editions: true, articles: { where: { article: publicArticleWhere() } },
+    } } },
+  });
+  return rows.map((row) => ({
+    id: row.id, slug: row.slug, fullName: row.fullName,
+    ...competitorSeoEligibility({ ...row, disciplineCount: row._count.disciplines, editionCount: row._count.editions, articleCount: row._count.articles }),
+  }));
+}
 
 export interface PublicArticleRef { slug: string; title: string; deck: string | null; category: string; publishedAt: string | null;
   /** The managed subcategory's slug, when assigned — it is the first segment of the article's URL. */
@@ -44,7 +79,7 @@ export async function getPublicVenueBySlug(slug: string): Promise<PublicVenue | 
         orderBy: [{ year: 'desc' }],
         include: {
           event: { select: { slug: true, name: true } },
-          articles: { where: { article: { workflowStatus: PUBLISHED } }, include: { article: articleRef } },
+          articles: { where: { article: publicArticleWhere() }, include: { article: articleRef } },
         },
       },
     },
@@ -61,7 +96,7 @@ export async function getPublicVenueBySlug(slug: string): Promise<PublicVenue | 
     editions, articles: sortByPublished(articles),
     archived: !!v.archivedAt,
     // An archived venue keeps its URL at 200 but is never indexable.
-    indexable: !v.archivedAt && (!!(v.summary || v.description) || editions.length > 0 || articles.length > 0),
+    indexable: !v.archivedAt && venueSeoEligibility({ ...v, editionCount: editions.length }).contentEligible,
   };
 }
 
@@ -104,7 +139,7 @@ export async function getPublicCompetitorBySlug(slug: string): Promise<PublicCom
     include: {
       disciplines: { include: { discipline: { select: { slug: true, name: true } } } },
       editions: { include: { edition: { select: { editionSlug: true, label: true, year: true, event: { select: { slug: true, name: true } } } } } },
-      articles: { where: { article: { workflowStatus: PUBLISHED } }, include: { article: articleRef } },
+      articles: { where: { article: publicArticleWhere() }, include: { article: articleRef } },
     },
   });
   if (!c) return null;
@@ -118,7 +153,7 @@ export async function getPublicCompetitorBySlug(slug: string): Promise<PublicCom
     hometownCity: c.hometownCity, state: c.state, country: c.country, birthYear: c.birthYear, status: c.status,
     heroImage: c.heroImage, imageCredit: c.imageCredit,
     disciplines, participations, articles,
-    indexable: !!c.summary || disciplines.length > 0 || participations.length > 0 || articles.length > 0,
+    indexable: competitorSeoEligibility({ ...c, disciplineCount: disciplines.length, editionCount: participations.length, articleCount: articles.length }).contentEligible,
   };
 }
 
@@ -129,7 +164,7 @@ export async function getAllCompetitorSlugs(): Promise<string[]> {
 
 /** Competitors meeting the existing content-eligibility rule (Batch S4 sitemap candidates). */
 export async function getContentEligibleCompetitors(): Promise<{ id: string; slug: string }[]> {
-  return prisma.competitor.findMany({ where: { OR: [{ summary: { not: null } }, { disciplines: { some: {} } }, { editions: { some: {} } }, { articles: { some: { article: { workflowStatus: PUBLISHED } } } }] }, select: { id: true, slug: true } });
+  return prisma.competitor.findMany({ where: { OR: [{ summary: { not: null } }, { disciplines: { some: {} } }, { editions: { some: {} } }, { articles: { some: { article: publicArticleWhere() } } }] }, select: { id: true, slug: true } });
 }
 
 /** Slugs of competitors eligible for the sitemap (have real content), honoring editor noindex. */

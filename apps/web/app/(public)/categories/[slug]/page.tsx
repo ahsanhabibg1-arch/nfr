@@ -64,7 +64,9 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
     title: `${identity.name} Archive — Editorial Dispatches`,
     description: identity.description || `Explore comprehensive articles, analysis, and spectator intelligence for ${identity.name}.`,
     path: categoryArchiveUrl(canonicalSlug),
-    derivedNoindex: unknownCategory,
+    // SEO-INT-02 — a slug naming no category is not a route, so it is a MANDATORY
+    // protection: §2 forbids a nonexistent route becoming indexable.
+    protection: unknownCategory ? 'missing-route' : null,
   }));
 }
 

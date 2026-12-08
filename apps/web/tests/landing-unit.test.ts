@@ -10,7 +10,7 @@ import type { EntitySeo } from '@prisma/client';
  */
 const seo = (over: Partial<EntitySeo>): EntitySeo => ({
   id: 'x', entityType: 'RODEO_HUB', entityId: 'y', seoTitle: null, metaDescription: null,
-  canonicalOverride: null, ogImage: null, ogTitle: null, ogDescription: null, noindex: false, intro: null, updatedById: null, updatedAt: new Date(), ...over,
+  canonicalOverride: null, ogImage: null, ogTitle: null, ogDescription: null, noindex: false, indexPolicy: 'AUTO', followPolicy: 'AUTO', intro: null, updatedById: null, updatedAt: new Date(), ...over,
 });
 
 describe('Batch 11 — landing SEO logic', () => {

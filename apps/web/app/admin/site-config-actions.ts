@@ -6,6 +6,7 @@ import * as svc from '@/lib/cms/siteConfigService';
 import type { SiteConfigKey } from '@/lib/cms/siteConfigService';
 import { confirmRights, getMedia, setVisibility } from '@/lib/cms/mediaService';
 import { isSafeLogoUrl } from '@/lib/cms/brandingShared';
+import { notifySeoPeer } from '@/lib/cms/seoCache';
 
 /**
  * Stage 06-R FC-05A — branding is GLOBAL chrome, so it needs a wider purge.
@@ -35,8 +36,16 @@ export async function saveSiteConfigDraftAction(key: SiteConfigKey, data: unknow
 }
 
 export async function publishSiteConfigAction(key: SiteConfigKey): Promise<ActionResult> {
-  try { const a = await requireActor('system.config'); await svc.publishConfig(a, key); rev(key); return { ok: true }; }
-  catch (e) { return toActionError(e); }
+  try {
+    const actor = await requireActor('system.config');
+    await svc.publishConfig(actor, key);
+    rev(key);
+    if (key === 'coverage') {
+      revalidatePath('/sitemap.xml');
+      await notifySeoPeer();
+    }
+    return { ok: true };
+  } catch (e) { return toActionError(e); }
 }
 
 export async function resetSiteConfigDraftAction(key: SiteConfigKey): Promise<ActionResult> {

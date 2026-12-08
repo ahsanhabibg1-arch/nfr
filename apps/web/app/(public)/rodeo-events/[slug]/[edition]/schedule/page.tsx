@@ -5,6 +5,9 @@ import { getPublicSchedule } from '@/lib/cms/competitionService';
 import { buildMetadata, breadcrumbJsonLd, JsonLd } from '@/lib/seo';
 import { ROUTES } from '@/config/routes';
 import { CoverageNav } from '@/components/editorial/CoverageNav';
+import { getEntitySeo, mergeSeoMeta } from '@/lib/cms/entitySeoService';
+import { coveragePageEntityId } from '@/lib/cms/landingEntities';
+
 
 type Params = { params: Promise<{ slug: string; edition: string }> };
 export const revalidate = 300;
@@ -14,13 +17,22 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { slug, edition } = await params;
   const ed = await getPublicEditionBySlug(slug, edition);
   if (!ed) return buildMetadata({ title: 'Schedule Not Found', description: 'Rodeo schedule.', path: ROUTES.EDITION_SCHEDULE(slug, edition), noindex: true });
-  const rows = await getPublicSchedule(ed.id);
-  return buildMetadata({
+  const [rows, seo] = await Promise.all([
+    getPublicSchedule(ed.id),
+    getEntitySeo('COVERAGE_PAGE', coveragePageEntityId(ed.id, 'schedule')),
+  ]);
+  /*
+    SEO-INT-02 — the empty-coverage rule becomes `protection: 'empty-placeholder'`
+    rather than an editorial thin-content restriction, so no owner preference can
+    force-index a coverage page with nothing on it. A page WITH rows is eligible
+    and an owner may withhold it (NOINDEX) or control link following.
+  */
+  return buildMetadata(mergeSeoMeta(seo, {
     title: `${ed.event.name} ${ed.label} — Schedule`,
     description: `Day-by-day session schedule for ${ed.event.name} ${ed.label}. Verified sessions only.`,
     path: ROUTES.EDITION_SCHEDULE(ed.event.slug, ed.editionSlug),
-    noindex: rows.length === 0, // thin/empty coverage is not indexed
-  });
+    protection: rows.length === 0 ? 'empty-placeholder' : null,
+  }));
 }
 
 function fmt(startAt: string | null, tz: string | null): string {

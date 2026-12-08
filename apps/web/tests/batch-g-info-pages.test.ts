@@ -175,7 +175,25 @@ describe('Phase G — legalPageMetadata extensible SEO', () => {
   });
 
   it('sets noindex correctly for CMS-only pages without DB', () => {
-    expect(src).toContain('seo?.noindex === true || (!live && (!config || !isLegalPageIndexable(config)))');
+    /*
+      SEO-INT-02 split this single expression into the two DIFFERENT KINDS of
+      restriction it had conflated, and routed both through the one resolver:
+
+        the operator's own decision  → the snapshot's indexing preference, read
+                                       by `publishedSeoPolicy` (which still
+                                       honours the legacy `seo.noindex`, so a
+                                       snapshot published earlier behaves
+                                       identically);
+        no approved content          → `contentEligible: false`.
+
+      The emitted robots for every existing page are unchanged; what the
+      assertion must keep checking is that a CMS-only page with no approved
+      content is still withheld, and that the decision still comes from the
+      SNAPSHOT rather than the live row (the test above this one).
+    */
+    expect(src).toContain('const policy = publishedSeoPolicy(seo);');
+    expect(src).toContain('contentEligible: !(!live && (!config || !isLegalPageIndexable(config)))');
+    expect(src).toContain('indexing: policy.indexing');
   });
 
   it('uses buildMetadata for generation', () => {

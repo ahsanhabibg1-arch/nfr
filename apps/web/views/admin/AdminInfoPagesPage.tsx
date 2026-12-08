@@ -7,6 +7,9 @@ import { InfoPageBodyEditor } from '../../components/admin/editor/InfoPageBodyEd
 import { InfoPageCreateForm } from '../../components/admin/InfoPageCreateForm';
 import { InfoPageFaqEditor, type InfoPageFaqRow } from '../../components/admin/InfoPageFaqEditor';
 import { MediaPickerModal } from '../../components/admin/editor/MediaPickerModal';
+import { SeoIndexingControl } from '../../components/admin/SeoIndexingControl';
+import type { IndexingPreference, FollowingPreference } from '../../lib/seo/policy';
+import { SITE_URL } from '../../lib/seo';
 import {
   applyDirectory, filterCounts, PAGE_FILTERS, FILTER_LABELS, PAGE_SORTS, SORT_LABELS,
   type PageFilter, type PageSort,
@@ -48,6 +51,9 @@ export interface InfoPageRow {
   heroMediaId: string | null;
   heroUrl: string | null;
   allowSearchIndexing: boolean;
+  /** SEO-INT-02 — the stored unified preferences for this page's DRAFT. */
+  indexPolicy?: IndexingPreference;
+  followPolicy?: FollowingPreference;
   faqs?: InfoPageFaqRow[];
 }
 
@@ -112,7 +118,13 @@ export const AdminInfoPagesPage: React.FC<Props> = ({ pages }) => {
   const [notice, setNotice] = useState<{ text: string; ok: boolean } | null>(null);
   const [editing, setEditing] = useState<string | null>(null);
   const [creating, setCreating] = useState(false);
-  const [form, setForm] = useState({ slug: '', title: '', body: '', seoTitle: '', metaDescription: '', heroMediaId: '' as string, heroUrl: '' as string, allowSearchIndexing: true });
+  const [form, setForm] = useState({
+    slug: '', title: '', body: '', seoTitle: '', metaDescription: '',
+    heroMediaId: '' as string, heroUrl: '' as string, allowSearchIndexing: true,
+    // SEO-INT-02 — the unified preferences, edited on the DRAFT and published
+    // with it. `allowSearchIndexing` stays as the legacy mirror.
+    indexing: 'AUTO' as IndexingPreference, following: 'AUTO' as FollowingPreference,
+  });
   const [heroPicker, setHeroPicker] = useState(false);
   /** The version the editor loaded, sent back on save as the optimistic lock. */
   const [editingVersion, setEditingVersion] = useState<number | null>(null);
@@ -171,6 +183,8 @@ export const AdminInfoPagesPage: React.FC<Props> = ({ pages }) => {
       heroMediaId: row.heroMediaId || '',
       heroUrl: row.heroUrl || '',
       allowSearchIndexing: row.allowSearchIndexing,
+      indexing: row.indexPolicy ?? (row.allowSearchIndexing ? 'AUTO' : 'NOINDEX'),
+      following: row.followPolicy ?? 'AUTO',
     });
   };
 
@@ -178,7 +192,7 @@ export const AdminInfoPagesPage: React.FC<Props> = ({ pages }) => {
     setEditing(null);
     setCreating(true);
     setEditingVersion(null);
-    setForm({ slug: '', title: '', body: '', seoTitle: '', metaDescription: '', heroMediaId: '', heroUrl: '', allowSearchIndexing: true });
+    setForm({ slug: '', title: '', body: '', seoTitle: '', metaDescription: '', heroMediaId: '', heroUrl: '', allowSearchIndexing: true, indexing: 'AUTO', following: 'AUTO' });
   };
 
   /**
@@ -199,7 +213,9 @@ export const AdminInfoPagesPage: React.FC<Props> = ({ pages }) => {
           slug, title: form.title, body: form.body,
           seoTitle: form.seoTitle || null, metaDescription: form.metaDescription || null,
           heroMediaId: form.heroMediaId || null,
-          noindex: !form.allowSearchIndexing,
+          noindex: form.indexing === 'NOINDEX',
+          indexing: form.indexing,
+          following: form.following,
         },
         editingVersion ?? undefined,
       ),
@@ -488,15 +504,38 @@ export const AdminInfoPagesPage: React.FC<Props> = ({ pages }) => {
             const page = pages.find((candidate) => candidate.slug === editing);
             return page?.dbId ? <InfoPageFaqEditor entityId={page.dbId} faqs={page.faqs ?? []} /> : null;
           })()}
+          {/*
+            SEO-INT-02 §4 — the shared control, on the DRAFT. The publication
+            workflow is untouched: the preference is saved with the draft and
+            reaches the public page only when the page is published, which is
+            why the editor says so rather than implying a live change.
+          */}
+          {(() => {
+            const page = pages.find((candidate) => candidate.slug === editing);
+            const live = page?.dbStatus === 'PUBLISHED' && !page?.isArchived;
+            return (
+              <SeoIndexingControl
+                idPrefix={`${fid}-e-policy`}
+                indexing={form.indexing}
+                following={form.following}
+                onChange={(next) => setForm({ ...form, indexing: next.indexing, following: next.following, allowSearchIndexing: next.indexing !== 'NOINDEX' })}
+                context={{
+                  path: `/${form.slug}/`,
+                  siteUrl: SITE_URL,
+                  protection: page?.isArchived ? 'archived' : live ? null : 'draft',
+                }}
+                workflowNotice={
+                  live
+                    ? 'Saved with the draft; it reaches the public page when you publish.'
+                    : 'This page is not live. The preference is saved with the draft and published with it.'
+                }
+              />
+            );
+          })()}
           <div className="flex gap-2">
-            <label className="flex items-center gap-2 mr-auto text-xs text-stone-700">
-              <input type="checkbox" checked={form.allowSearchIndexing} onChange={(e) => setForm({ ...form, allowSearchIndexing: e.target.checked })} />
-              Allow Search Engine Indexing
-            </label>
-            <button onClick={saveDraft} disabled={isPending} className={`${btn} bg-[#0F1115] text-[#D4A757]`}>Save Draft</button>
+            <button onClick={saveDraft} disabled={isPending} className={`${btn} bg-[#0F1115] text-[#D4A757] ml-auto`}>Save Draft</button>
             <button onClick={() => setEditing(null)} className={`${btn} border border-stone-300 text-stone-700`}>Cancel</button>
           </div>
-          <p className="text-[10px] text-stone-500">Checked: eligible published pages may be indexed. Unchecked: published pages use <code>noindex, follow</code>.</p>
         </div>
       )}
     </div>

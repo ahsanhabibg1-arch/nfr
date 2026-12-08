@@ -143,3 +143,14 @@ npm run preview
 - [MIGRATION_PLAN.md](./MIGRATION_PLAN.md) — Step-by-step Next.js App Router migration blueprint.
 - [QA_REPORT.md](./QA_REPORT.md) — Responsive breakpoint audits, security analysis, and test results.
 - [KNOWN_LIMITATIONS.md](./KNOWN_LIMITATIONS.md) — Phase 0 demonstration boundaries and future work.
+
+## SEO cache synchronization
+
+Contabo and Render share the database and maintain independent Next.js caches.
+To activate peer invalidation after both origins run the updated application:
+
+1. Set the same server-only `INTERNAL_REVALIDATE_SECRET` on both origins using their secret stores.
+2. Set `INTERNAL_REVALIDATE_PEER_ORIGIN` on each origin to the other deployment's trusted, direct HTTPS origin. Use the hostname alone with its scheme, through an ingress that reaches that deployment without redirects or CDN failover.
+3. In a controlled environment, confirm that an SEO save updates the public page and sitemap on both origins after subsequent requests. Check logs for `SEO peer revalidation` warnings.
+
+An unset peer origin leaves invalidation local. Peer failures are logged and successful content saves stand. The 300-second sitemap ISR interval is a fallback. A request after the interval triggers regeneration, a failed regeneration can leave the old response in place, and downstream CDN caching has its own freshness policy.

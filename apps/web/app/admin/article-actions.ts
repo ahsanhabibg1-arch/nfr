@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { revalidateSeoCaches } from '@/lib/cms/seoCache';
 import { WorkflowStatus } from '@prisma/client';
 import { getCurrentUser } from '@/lib/auth/currentUser';
 import * as svc from '@/lib/cms/articleService';
@@ -22,10 +23,9 @@ function fail(e: unknown): ActionResult {
 }
 
 /** Invalidate all public pages + the article page + sitemap (editorial privacy). */
-function revalidatePublic(slug?: string) {
-  revalidatePath('/', 'layout');
+async function revalidatePublic(slug?: string) {
   if (slug) revalidatePath(`/articles/${slug}/`);
-  revalidatePath('/sitemap.xml');
+  await revalidateSeoCaches();
 }
 
 export async function saveArticleAction(input: ArticleInput): Promise<ActionResult<{ id: string; slug: string; version: number }>> {
@@ -35,8 +35,9 @@ export async function saveArticleAction(input: ArticleInput): Promise<ActionResu
     const res = await svc.saveArticle(actor, input);
     revalidatePath(`/articles/${res.slug}/`); // refresh if it happens to be public
     // A live slug change: the old URL now redirects, and listings/sitemap show the new URL.
-    if (res.previousSlug) revalidatePublic(res.previousSlug);
-    return { ok: true, ...res };
+    if (res.isPublic) await revalidatePublic(res.previousSlug);
+    const { isPublic: _isPublic, ...saved } = res;
+    return { ok: true, ...saved };
   } catch (e) {
     return fail(e) as ActionResult<{ id: string; slug: string; version: number }>;
   }
@@ -55,7 +56,7 @@ export async function transitionArticleAction(
   }
   try {
     const res = await svc.transitionWorkflow(actor, id, target as WorkflowStatus, expectedVersion, scheduledAt);
-    if (res.becamePublic || res.becamePrivate) revalidatePublic(res.slug);
+    if (res.becamePublic || res.becamePrivate) await revalidatePublic(res.slug);
     return { ok: true, status: res.status, version: res.version };
   } catch (e) {
     return fail(e) as ActionResult<{ status: string; version: number }>;
@@ -67,7 +68,7 @@ export async function deleteArticleAction(id: string): Promise<ActionResult> {
   if (!actor) return { ok: false, code: 'unauthenticated', error: 'You must be signed in.' };
   try {
     const res = await svc.deleteArticle(actor, id);
-    if (res.wasPublic) revalidatePublic(res.slug);
+    if (res.wasPublic) await revalidatePublic(res.slug);
     revalidatePath('/admin/articles/');
     return { ok: true };
   } catch (e) {
@@ -81,7 +82,7 @@ export async function restoreRevisionAction(articleId: string, revisionId: strin
   try {
     const res = await svc.restoreRevision(actor, articleId, revisionId);
     revalidatePath(`/articles/${res.slug}/`);
-    if (res.previousSlug) revalidatePublic(res.previousSlug);
+    if (res.isPublic) await revalidatePublic(res.previousSlug);
     revalidatePath(`/admin/articles/${articleId}/edit/`);
     return { ok: true, version: res.version };
   } catch (e) {

@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { notifySeoPeer } from '@/lib/cms/seoCache';
 import { requireActor, toActionError, type ActionResult } from '@/lib/cms/guard';
 import * as pl from '@/lib/cms/pageLayoutService';
 import type { SectionSlot } from '@/lib/cms/sectionRegistry';
@@ -91,6 +92,8 @@ export async function publishLayoutAction(pageKey: string): Promise<ActionResult
     const a = await requireActor('system.config');
     const layout = await pl.publishLayout(a, pageKey);
     revalidatePublish(pageKey);
+    if (pageKey === 'homepage' || pageKey.startsWith('section:')) revalidatePath('/sitemap.xml');
+    await notifySeoPeer();
     return { ok: true, version: layout.version };
   } catch (e) { return toActionError(e); }
 }

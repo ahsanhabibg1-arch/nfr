@@ -89,7 +89,16 @@ export async function generateMetadata({ params, searchParams }: Params & SP): P
       description: `Every published article by ${author.name} on NFRGuide.`,
       path: viewPath(slug, sp),
       type: 'website',
-      derivedNoindex: true,
+      /*
+        SEO-INT-02 — this listing is NEVER indexed, and that is a PAGE-TYPE
+        DEFAULT rather than an editorial thin-content restriction, so it is
+        expressed as `typeDefaultIndex: false` with promotion unavailable. An
+        owner INDEX preference may lift a thin-content rule; it must not turn a
+        paginated duplicate of the profile into an indexable URL.
+      */
+      typeDefaultIndex: false,
+      overridable: false,
+      derivedNoindex: false,
       derivedNoindexKeepsFollow: true,
     }),
   );

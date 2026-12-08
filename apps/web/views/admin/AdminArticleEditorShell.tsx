@@ -39,6 +39,10 @@ import { articleFaqBlocks } from '../../lib/content/articleFaq';
 import { SearchAppearancePreview } from '../../components/admin/editor/SearchAppearancePreview';
 import { productionCanonicalUrl } from '../../lib/seo/canonical';
 import { SeoAssistantPanel } from '../../components/admin/editor/SeoAssistantPanel';
+import { SeoIndexingControl } from '../../components/admin/SeoIndexingControl';
+import type { IndexingPreference, FollowingPreference } from '../../lib/seo/policy';
+import { robotsToString } from '../../lib/seo/robots';
+import { SITE_URL } from '../../lib/seo';
 import { RevisionHistoryModal } from '../../components/admin/editor/RevisionHistoryModal';
 import { RodeoRelationshipsPanel, RodeoRelationshipsData } from '../../components/admin/editor/RodeoRelationshipsPanel';
 import { ArticleSourcesPanel } from '../../components/admin/editor/ArticleSourcesPanel';
@@ -46,6 +50,15 @@ import { MediaPickerModal, SelectedMediaData } from '../../components/admin/edit
 import { ArticleDraftPreview } from '../../components/admin/editor/ArticleDraftPreview';
 import type { Branding } from '../../lib/cms/brandingShared';
 import { EMPTY_RELATIONSHIP_OPTIONS, NEW_SOURCE_ID_PREFIX, type ArticleRelationshipOptions, type SourceDirectoryOption } from '../../lib/cms/relationshipTypes';
+
+/**
+ * SEO-INT-02 — the `robots` directive the current preferences would be saved
+ * as, mirroring `articleSeoPolicyData` in lib/cms/articleService.ts. Kept here
+ * (rather than imported) because that module is `server-only`.
+ */
+function articleRobotsPreview(indexing: IndexingPreference, following: FollowingPreference): string {
+  return robotsToString({ index: indexing !== 'NOINDEX', follow: following !== 'NOFOLLOW' });
+}
 
 /** Stage 02 (H-01) — a managed Category, as the server page supplies it. */
 export interface CategoryOption { id: string; name: string; slug: string }
@@ -241,6 +254,16 @@ export const AdminArticleEditorShell: React.FC<AdminArticleEditorShellProps> = (
   const [seoTitle, setSeoTitle] = useState(existingArticle?.seo?.title || '');
   const [isSeoTitleCustom, setIsSeoTitleCustom] = useState(Boolean(existingArticle?.seo?.title));
   const [metaDescription, setMetaDescription] = useState(existingArticle?.seo?.description || '');
+  /*
+    SEO-INT-02 — the article's unified indexing preferences.
+
+    Articles had NO indexing control at all before this: `ArticleSeo.robots` was
+    written once, as the column default, and no editor could change it. These
+    two pieces of state are saved by the ordinary article save, so the editor's
+    existing permission check and the DRAFT → PUBLISHED workflow both apply.
+  */
+  const [indexing, setIndexing] = useState<IndexingPreference>(existingArticle?.seo?.indexPolicy ?? 'AUTO');
+  const [following, setFollowing] = useState<FollowingPreference>(existingArticle?.seo?.followPolicy ?? 'AUTO');
   // No fabricated image SEO title / alt for new articles (empty; author fills them in).
   const [imageSeoTitle, setImageSeoTitle] = useState(existingArticle?.imageSeoTitle || '');
   const [imageAltText, setImageAltText] = useState(existingArticle?.imageAltText || '');
@@ -634,6 +657,8 @@ export const AdminArticleEditorShell: React.FC<AdminArticleEditorShellProps> = (
     blocks,
     seoTitle,
     metaDescription,
+    indexing,
+    following,
     imageSeoTitle,
     imageAltText,
     subcategoryId: subcategoryId || null,
@@ -819,7 +844,7 @@ export const AdminArticleEditorShell: React.FC<AdminArticleEditorShellProps> = (
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     isDirty, saving, composerKey, id, title, slug, deck, excerpt, blocks,
-    seoTitle, metaDescription, imageSeoTitle, imageAltText, subcategoryId,
+    seoTitle, metaDescription, indexing, following, imageSeoTitle, imageAltText, subcategoryId,
     articleType, category, authorKey, reviewerName, heroImage, imageCredit,
     imageCaption, imageRightsStatus, disclosure, disclosureNote, tags,
     sources, relationships,
@@ -2193,8 +2218,37 @@ export const AdminArticleEditorShell: React.FC<AdminArticleEditorShellProps> = (
           <SearchAppearancePreview
             article={currentArticleSnapshot}
             slug={slug}
-            storedRobots={existingArticle?.seo?.robots}
+            /*
+              SEO-INT-02 — the LIVE directive, so this preview and the indexing
+              control below it cannot disagree while an unsaved preference is
+              pending. `articleRobotsPreview` is the same derivation the save
+              writes into the `robots` mirror.
+            */
+            storedRobots={articleRobotsPreview(indexing, following)}
             workflowStatus={workflowStatus}
+          />
+
+          {/*
+            PANEL 8 — SEO-INT-02 §4: the shared indexing control, the same one
+            every other page family uses. A non-published article carries a
+            `draft` protection, so the editor states plainly that the preference
+            takes effect when the article is published and cannot index a draft.
+          */}
+          <SeoIndexingControl
+            idPrefix="article-policy"
+            indexing={indexing}
+            following={following}
+            onChange={(next) => { setIndexing(next.indexing); setFollowing(next.following); markDirty(); }}
+            context={{
+              path: `/articles/${slug}/`,
+              siteUrl: SITE_URL,
+              protection: workflowStatus === 'published' ? null : 'draft',
+            }}
+            workflowNotice={
+              workflowStatus === 'published'
+                ? undefined
+                : 'This article is not published. The preference is saved with it and takes effect on publication.'
+            }
           />
           </div>
         </div>

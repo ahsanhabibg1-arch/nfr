@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import { notifySeoPeer } from '@/lib/cms/seoCache';
 import { requireActor, toActionError, type ActionResult } from '@/lib/cms/guard';
 import * as tax from '@/lib/cms/taxonomyService';
 import type { CategoryInput, AuthorInput, SubcategoryInput } from '@/lib/cms/taxonomyService';
@@ -29,6 +30,7 @@ async function revAuthor(id: string, slug: string, previousSlug?: string | null)
   for (const t of await authorCachePaths(id, { slug, previousSlug })) {
     revalidatePath(t.path, t.type);
   }
+  await notifySeoPeer();
 }
 
 export async function createCategoryAction(input: CategoryInput): Promise<ActionResult<{ id: string }>> {
@@ -111,6 +113,7 @@ export async function deleteAuthorAction(id: string, replacementId?: string): Pr
     await tax.deleteAuthor(a, id, replacementId);
     revalidatePath('/admin/editorial-organization/');
     if (before) for (const t of await authorCachePaths(replacementId ?? id, { slug: before.slug })) revalidatePath(t.path, t.type);
+    await notifySeoPeer();
     return { ok: true };
   } catch (e) { return toActionError(e); }
 }
@@ -240,6 +243,7 @@ export async function assignArticlesToAuthorAction(
     revalidatePath('/authors', 'page');
     revalidatePath('/authors/', 'page');
     revalidatePath('/sitemap.xml', 'page');
+    await notifySeoPeer();
     return { ok: true, outcome };
   } catch (e) {
     return toActionError(e) as ActionResult<{ outcome: tax.AssignmentOutcome }>;

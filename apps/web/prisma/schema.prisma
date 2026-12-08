@@ -490,6 +490,16 @@ model ArticleSeo {
   canonicalUrl       String?
   ogImage            String?
   robots             String  @default("index, follow")
+  /// SEO-INT-02 — unified indexing policy for articles.
+  ///
+  /// AUTO is the default, and the legacy `robots` default of "index, follow"
+  /// maps to AUTO/AUTO rather than to an explicit INDEX/FOLLOW override: an
+  /// article that was never given an indexing decision must keep taking the
+  /// automatic one, or every existing article would be holding an owner
+  /// override it never received. `robots` stays as the legacy mirror, written
+  /// from the two preferences, so existing readers keep working.
+  indexPolicy        SeoIndexingPreference  @default(AUTO)
+  followPolicy       SeoFollowingPreference @default(AUTO)
   structuredDataType String  @default("Article")
   article            Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
 }
@@ -1701,6 +1711,18 @@ model EntitySeo {
   ogTitle           String?
   ogDescription     String?
   noindex           Boolean           @default(false)
+  /// SEO-INT-02 — the unified indexing policy, as two INDEPENDENT owner
+  /// preferences. Additive: both default to AUTO, which reproduces the
+  /// behaviour the legacy `noindex` boolean already produced, so every row
+  /// written before this migration keeps its exact effective robots.
+  ///
+  /// `noindex` is NOT dropped. It stays as the legacy mirror (kept in step by
+  /// `upsertEntitySeo`: true exactly when `indexPolicy = NOINDEX`) because
+  /// published Info Page snapshots store `seo.noindex` inside their JSON and
+  /// older snapshots must keep resolving without a rewrite of production
+  /// content.
+  indexPolicy       SeoIndexingPreference  @default(AUTO)
+  followPolicy      SeoFollowingPreference @default(AUTO)
   intro             String?
   updatedById       String?
   updatedAt         DateTime          @default(now()) @updatedAt
@@ -2075,6 +2097,25 @@ enum CommercialEntityType {
 }
 
 /// Landing-page entity kinds that support editable SEO + FAQs (Batch 11 scope).
+/// SEO-INT-02 — owner indexing preference. AUTO leaves the decision to the
+/// resolver's automatic eligibility; INDEX and NOINDEX are explicit owner
+/// overrides. INDEX can lift an editorial thin-content restriction and can
+/// never lift a mandatory protection (private, draft, unpublished, archived,
+/// inaccessible, preview, non-production).
+enum SeoIndexingPreference {
+  AUTO
+  INDEX
+  NOINDEX
+}
+
+/// SEO-INT-02 — owner link-following preference, resolved independently of
+/// indexing.
+enum SeoFollowingPreference {
+  AUTO
+  FOLLOW
+  NOFOLLOW
+}
+
 enum LandingEntityType {
   DISCIPLINE
   SUBCATEGORY
@@ -2086,6 +2127,13 @@ enum LandingEntityType {
   VENUE
   COMPETITOR
   SECTION
+  /// SEO-INT-02 — the homepage, so the one page every other family already had
+  /// an indexing control for can be managed through the same editor and the
+  /// same resolver. Single row, entityId "homepage".
+  HOMEPAGE
+  /// SEO-INT-02 — an edition coverage page (schedule / results / standings).
+  /// entityId is "<editionId>:<section>"; `entityExists` validates both halves.
+  COVERAGE_PAGE
   /// AUTH-01F — public author profiles reuse the shared EntitySeo/EntityFaq
   /// store rather than growing SEO columns of their own, so author profiles get
   /// the same canonical normaliser, additive-only noindex and sitemap policy

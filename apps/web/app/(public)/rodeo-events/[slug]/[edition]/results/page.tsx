@@ -6,6 +6,9 @@ import { getPublicResults } from '@/lib/cms/competitionService';
 import { buildMetadata, breadcrumbJsonLd, JsonLd } from '@/lib/seo';
 import { ROUTES } from '@/config/routes';
 import { CoverageNav } from '@/components/editorial/CoverageNav';
+import { getEntitySeo, mergeSeoMeta } from '@/lib/cms/entitySeoService';
+import { coveragePageEntityId } from '@/lib/cms/landingEntities';
+
 
 type Params = { params: Promise<{ slug: string; edition: string }> };
 export const revalidate = 300;
@@ -15,8 +18,13 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
   const { slug, edition } = await params;
   const ed = await getPublicEditionBySlug(slug, edition);
   if (!ed) return buildMetadata({ title: 'Results Not Found', description: 'Rodeo results.', path: ROUTES.EDITION_RESULTS(slug, edition), noindex: true });
-  const rows = await getPublicResults(ed.id);
-  return buildMetadata({ title: `${ed.event.name} ${ed.label} — Results`, description: `Source-verified results for ${ed.event.name} ${ed.label}.`, path: ROUTES.EDITION_RESULTS(ed.event.slug, ed.editionSlug), noindex: rows.length === 0 });
+  // SEO-INT-02 — see the schedule page: empty coverage is a mandatory
+  // protection, not an overridable editorial restriction.
+  const [rows, seo] = await Promise.all([
+    getPublicResults(ed.id),
+    getEntitySeo('COVERAGE_PAGE', coveragePageEntityId(ed.id, 'results')),
+  ]);
+  return buildMetadata(mergeSeoMeta(seo, { title: `${ed.event.name} ${ed.label} — Results`, description: `Source-verified results for ${ed.event.name} ${ed.label}.`, path: ROUTES.EDITION_RESULTS(ed.event.slug, ed.editionSlug), protection: rows.length === 0 ? 'empty-placeholder' : null }));
 }
 
 function val(r: { resultType: string; timeSeconds: string | null; scoreNumeric: string | null }): string {

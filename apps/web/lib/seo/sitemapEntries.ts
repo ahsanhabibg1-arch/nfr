@@ -1,18 +1,30 @@
+import { publicAuthorWhere } from '../cms/authorContent';
+import { readAuthorSnapshot } from '../cms/authorSnapshot';
+import { isProfileSubstantive } from '../cms/authorProfile';
 import 'server-only';
 import type { MetadataRoute } from 'next';
-import { Prisma } from '@prisma/client';
+import { Prisma, type LandingEntityType } from '@prisma/client';
 import { prisma } from '../db';
 import { SITE_URL } from '../seo';
-import { PRIMARY_SECTIONS, categoryArchiveSlug, categoryArchiveUrl, canonicalCategorySlug } from '../../config/routes';
+import { articleUrl, PRIMARY_SECTIONS, categoryArchiveSlug, categoryArchiveUrl, canonicalCategorySlug } from '../../config/routes';
 import { LEGAL_PAGES, isLegalPageIndexable } from '../../config/legalPages';
-import { isSubcategoryArchiveIndexable } from '../cms/subcategoryContent';
+import { isSubcategoryArchiveIndexable, subcategoryIndexProtection } from '../cms/subcategoryContent';
+import { publishedSeoPolicy, readInfoPageSnapshot } from '../cms/infoPageService';
+import { HOMEPAGE_ENTITY_ID, coveragePageEntityId } from '../cms/landingEntities';
 import { publicArticleWhere, isHiddenFixtureSlug } from '../fixturePolicy';
-import { publicRodeoWhere, publicEditionWhere, ACTIVE_ONLY } from '../cms/lifecycle';
+import { publicRodeoWhere, publicEditionWhere } from '../cms/lifecycle';
 import { resolveCanonical } from '../cms/entitySeoService';
-import { getContentEligibleVenues, getContentEligibleCompetitors } from '../batch12Content';
+import { listVenueSeoSubjects, listCompetitorSeoSubjects } from '../batch12Content';
+import { getPublished, type CoverageConfig } from '../cms/siteConfigService';
 import { listPublicCoverageEditions } from '../cms/competitionService';
 import { resolveArticleCanonical } from './canonical';
-import { type SeoSubject, type SitemapExclusionReason, sitemapExclusionReason, newestDate } from './policy';
+import {
+  type SeoSubject, type SitemapExclusionReason, type UnifiedPolicySubject,
+  type IndexingPreference, type FollowingPreference,
+  sitemapExclusionReason, newestDate,
+  storedIndexingPreference, storedFollowingPreference,
+} from './policy';
+import { readIndexingPolicyConfig } from '../cms/indexingPolicySettings';
 
 /**
  * Batch S / S4 — sitemap entries built through the shared policy (lib/seo/policy.ts).
@@ -39,9 +51,10 @@ import { type SeoSubject, type SitemapExclusionReason, sitemapExclusionReason, n
 type Freq = NonNullable<MetadataRoute.Sitemap[number]['changeFrequency']>;
 
 export interface SitemapCandidate {
-  subject: SeoSubject;
+  subject: UnifiedPolicySubject & { target?: { type: LandingEntityType; id: string; updatedAt: string | null } | { type: 'ARTICLE'; id: string; version: number } };
   /** Content family, for reporting/tests (e.g. "article", "rodeo-hub"). */
   family: string;
+  title?: string;
   lastModified?: Date;
   changeFrequency: Freq;
   priority: number;
@@ -79,39 +92,46 @@ export function evaluateSitemap(candidates: SitemapCandidate[], siteUrl: string 
 const slugifyCategory = categoryArchiveSlug;
 
 /** Load every sitemap candidate with its type's existing rules (server only). */
-export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
+export async function loadSitemapCandidates({ includeTimestamps = true } = {}): Promise<SitemapCandidate[]> {
   const sectionKeys = Object.keys(PRIMARY_SECTIONS);
+  // SEO-INT-02 §3 — one read of the configured automatic-eligibility minimum
+  // for the whole build (memoised per request); no per-URL query is added.
+  const indexingConfig = await readIndexingPolicyConfig();
   const [
     articles, entitySeo, sectionConfigs, layouts, categories, disciplines, subcategories,
     hubs, events, editions, venues, competitors, coverage, infoPages, managedLegalPages,
-    authors,
+    authors, coverageConfig,
   ] = await Promise.all([
     prisma.article.findMany({
       where: publicArticleWhere(),
-      select: { slug: true, updatedAt: true, category: { select: { name: true, slug: true } }, subcategoryTaxon: { select: { slug: true } }, seo: { select: { robots: true, canonicalUrl: true } } },
+      // SEO-INT-02: the unified preferences join the select, so the sitemap
+      // resolves an article's policy from the same fields the page does.
+      select: { id: true, version: true, slug: true, title: true, updatedAt: true, category: { select: { name: true, slug: true } }, subcategoryTaxon: { select: { slug: true } }, seo: { select: { robots: true, canonicalUrl: true, indexPolicy: true, followPolicy: true } } },
       orderBy: { publishedAt: 'desc' },
     }),
     // SEO-01: `intro` joins the select because subcategory indexability now reads it.
-    prisma.entitySeo.findMany({ select: { entityType: true, entityId: true, noindex: true, canonicalOverride: true, intro: true } }),
-    prisma.sectionConfig.findMany({ where: { sectionKey: { in: sectionKeys } }, select: { sectionKey: true, updatedAt: true } }),
-    prisma.pageLayout.findMany({ where: { pageKey: { in: ['homepage', ...sectionKeys.map((k) => `section:${k}`)] } }, select: { pageKey: true, publishedAt: true } }),
-    prisma.category.findMany({ select: { id: true, slug: true } }),
-    prisma.discipline.findMany({ where: ACTIVE_ONLY, orderBy: { sortOrder: 'asc' }, select: { id: true, slug: true } }),
+    // SEO-INT-02: `indexPolicy`/`followPolicy` join the select; `noindex` stays
+    // as the fallback for a row that predates the backfill.
+    prisma.entitySeo.findMany({ select: { entityType: true, entityId: true, noindex: true, indexPolicy: true, followPolicy: true, canonicalOverride: true, intro: true, updatedAt: true } }),
+    includeTimestamps ? prisma.sectionConfig.findMany({ where: { sectionKey: { in: sectionKeys } }, select: { sectionKey: true, updatedAt: true } }) : [],
+    includeTimestamps ? prisma.pageLayout.findMany({ where: { pageKey: { in: ['homepage', ...sectionKeys.map((k) => `section:${k}`)] } }, select: { pageKey: true, publishedAt: true } }) : [],
+    prisma.category.findMany({ select: { id: true, slug: true, name: true } }),
+    prisma.discipline.findMany({ orderBy: { sortOrder: 'asc' }, select: { id: true, slug: true, name: true, archivedAt: true } }),
     // SEO-INT-01A: `guide` joins the select because subcategory indexability
     // now reads it as an editorial signal alongside `EntitySeo.intro`. Omitting
     // it here would make the sitemap disagree with the page it describes.
-    prisma.subcategory.findMany({ orderBy: { sortOrder: 'asc' }, select: { id: true, slug: true, archivedAt: true, guide: true } }),
+    prisma.subcategory.findMany({ orderBy: { sortOrder: 'asc' }, select: { id: true, slug: true, name: true, archivedAt: true, guide: true } }),
     prisma.rodeoHub.findMany({
       where: publicRodeoWhere(),
-      select: { id: true, slug: true, hubEvents: { select: { event: { select: { slug: true } } } }, _count: { select: { articles: { where: { article: publicArticleWhere() } } } } },
+      select: { id: true, slug: true, title: true, hubEvents: { select: { event: { select: { slug: true } } } }, _count: { select: { articles: { where: { article: publicArticleWhere() } } } } },
     }),
     prisma.rodeoEvent.findMany({
       where: publicRodeoWhere(),
-      select: { id: true, slug: true, description: true, _count: { select: { editions: true, articles: { where: { article: publicArticleWhere() } } } } },
+      select: { id: true, slug: true, name: true, description: true, _count: { select: { editions: true, articles: { where: { article: publicArticleWhere() } } } } },
     }),
-    prisma.rodeoEventEdition.findMany({ where: publicEditionWhere(), select: { id: true, editionSlug: true, event: { select: { slug: true } } } }),
-    getContentEligibleVenues(),
-    getContentEligibleCompetitors(),
+    prisma.rodeoEventEdition.findMany({ where: publicEditionWhere(), select: { id: true, editionSlug: true, label: true, event: { select: { slug: true, name: true } } } }),
+    listVenueSeoSubjects(),
+    listCompetitorSeoSubjects(),
     listPublicCoverageEditions(),
     /*
       A page is in the sitemap when it has a LIVE SNAPSHOT and is not archived
@@ -142,32 +162,52 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
       enters the list.
     */
     prisma.author.findMany({
-      where: { profileStatus: 'PUBLISHED', archivedAt: null },
+      where: publicAuthorWhere(),
       orderBy: { slug: 'asc' },
       select: {
-        id: true, slug: true, bio: true, profileBody: true, credentials: true,
-        editorialBeat: true, updatedAt: true,
+        id: true, slug: true, name: true, bio: true, profileBody: true, credentials: true,
+        editorialBeat: true, publishedSnapshot: true, updatedAt: true,
         _count: { select: { articles: { where: publicArticleWhere() } } },
       },
     }),
+    getPublished<CoverageConfig>('coverage'),
   ]);
 
   const seoBy = new Map(entitySeo.map((s) => [`${s.entityType}:${s.entityId}`, s]));
-  const entity = (type: string, id: string | undefined): Pick<SeoSubject, 'editorNoindex' | 'canonical'> => {
+  /**
+   * SEO-INT-02 — the stored unified preferences, so the sitemap and the page
+   * resolve the same policy. `editorNoindex` is still supplied because it is
+   * what `sitemapExclusionReason` reports as the reason, and an explicit
+   * `indexing` preference takes precedence over it inside the resolver.
+   */
+  const entity = (type: LandingEntityType, id: string | undefined): Pick<SeoSubject, 'editorNoindex' | 'canonical'> & {
+    indexing: IndexingPreference; following: FollowingPreference;
+    target?: SitemapCandidate['subject']['target'];
+  } => {
     const s = id ? seoBy.get(`${type}:${id}`) : undefined;
-    return { editorNoindex: !!s?.noindex, canonical: resolveCanonical(s?.canonicalOverride) };
+    return {
+      ...(id && type !== 'AUTHOR' && type !== 'INFO_PAGE' ? { target: { type, id, updatedAt: s?.updatedAt?.toISOString() ?? null } } : {}),
+      editorNoindex: !!s?.noindex,
+      indexing: storedIndexingPreference(s),
+      following: storedFollowingPreference(s),
+      canonical: resolveCanonical(s?.canonicalOverride),
+    };
   };
   const layoutAt = new Map(layouts.map((l) => [l.pageKey, l.publishedAt]));
   const sectionConfigAt = new Map(sectionConfigs.map((c) => [c.sectionKey, c.updatedAt]));
   const categoryIdBySlug = new Map(categories.map((c) => [c.slug, c.id]));
   const newestArticle = (pred: (a: (typeof articles)[number]) => boolean) =>
-    newestDate(...articles.filter(pred).map((a) => a.updatedAt));
+    includeTimestamps ? articles.reduce<Date | undefined>((current, article) =>
+      pred(article) ? newestDate(current, article.updatedAt) : current, undefined) : undefined;
 
   const out: SitemapCandidate[] = [];
 
   // Home
   out.push({
-    family: 'home', subject: { path: '/', published: true },
+    // SEO-INT-02 — the homepage is a managed entity now (LandingEntityType
+    // HOMEPAGE, entityId "homepage"), so its indexing policy is editable in the
+    // same editor and resolved by the same resolver as every other family.
+    family: 'home', title: 'Homepage', subject: { path: '/', published: true, ...entity('HOMEPAGE', HOMEPAGE_ENTITY_ID) },
     lastModified: newestDate(layoutAt.get('homepage'), newestArticle(() => true)),
     changeFrequency: 'daily', priority: 1,
   });
@@ -183,8 +223,8 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
    * eligible article, because that is literally what the page lists.
    */
   out.push({
-    family: 'home',
-    subject: { path: '/coverage/', published: true },
+    family: 'coverage', title: coverageConfig?.heading || 'NFR Coverage Archive',
+    subject: { path: '/coverage/', published: true, editorNoindex: coverageConfig?.noindex === true },
     lastModified: newestArticle(() => true),
     changeFrequency: 'daily',
     priority: 0.7,
@@ -194,13 +234,13 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
   for (const key of sectionKeys) {
     const meta = PRIMARY_SECTIONS[key];
     out.push({
-      family: 'section', subject: { path: meta.path, published: true, ...entity('SECTION', meta.id) },
+      family: 'section', title: meta.name, subject: { path: meta.path, published: true, ...entity('SECTION', meta.id) },
       lastModified: newestDate(sectionConfigAt.get(key), layoutAt.get(`section:${key}`), newestArticle((a) => a.category.name === meta.categoryKey)),
       changeFrequency: 'weekly', priority: 0.8,
     });
     const catSlug = slugifyCategory(meta.categoryKey);
     out.push({
-      family: 'category', subject: { path: categoryArchiveUrl(catSlug), published: true, ...entity('CATEGORY', categoryIdBySlug.get(catSlug)) },
+      family: 'category', title: meta.categoryKey, subject: { path: categoryArchiveUrl(catSlug), published: true, ...entity('CATEGORY', categoryIdBySlug.get(catSlug)) },
       lastModified: newestArticle((a) => a.category.slug === catSlug),
       changeFrequency: 'weekly', priority: 0.5,
     });
@@ -239,10 +279,9 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
   }
   for (const cat of categories) {
     if (canonicalCategorySlugs.has(cat.slug) || canonicalCategorySlug(cat.slug) !== cat.slug) continue;
-    if ((publishedCountBySlug.get(cat.slug) ?? 0) === 0) continue;
     out.push({
-      family: 'category',
-      subject: { path: categoryArchiveUrl(cat.slug), published: true, ...entity('CATEGORY', cat.id) },
+      family: 'category', title: cat.name,
+      subject: { path: categoryArchiveUrl(cat.slug), published: true, sitemapType: (publishedCountBySlug.get(cat.slug) ?? 0) > 0, ...entity('CATEGORY', cat.id) },
       lastModified: newestArticle((a) => a.category.slug === cat.slug),
       changeFrequency: 'weekly', priority: 0.5,
     });
@@ -250,7 +289,7 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
 
   // Disciplines (no content-based noindex on the page)
   for (const d of disciplines) {
-    out.push({ family: 'discipline', subject: { path: `/disciplines/${d.slug}/`, published: true, ...entity('DISCIPLINE', d.id) }, changeFrequency: 'monthly', priority: 0.6 });
+    out.push({ family: 'discipline', title: d.name, subject: { path: `/disciplines/${d.slug}/`, published: true, protection: d.archivedAt ? 'archived' : null, protectionKeepsFollow: false, ...entity('DISCIPLINE', d.id) }, changeFrequency: 'monthly', priority: 0.6 });
   }
 
   /**
@@ -274,15 +313,36 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
       page also accepted an editor-written intro, a re-statement would have
       silently dropped newly indexable archives from the sitemap.
     */
-    if (!isSubcategoryArchiveIndexable({
-      archived: !!sub.archivedAt,
-      publishedArticleCount: count,
-      intro: seoBy.get(`SUBCATEGORY:${sub.id}`)?.intro,
-      guide: sub.guide,
-    })) continue;
+    /*
+      SEO-INT-02 — the candidate is ALWAYS pushed and the shared resolver
+      decides, instead of this loop filtering it out first.
+
+      That matters because an explicit owner INDEX preference may now lift the
+      thin-content restriction. A `continue` here would have dropped such an
+      archive from the sitemap while the page itself rendered `index, follow` —
+      the page/sitemap contradiction this module's header forbids. The rule is
+      unchanged: it is carried as `contentEligible` (editorial, overridable) and
+      `protection` (archived / nothing published, never overridable).
+    */
+    const subProtection = subcategoryIndexProtection({ archived: !!sub.archivedAt, publishedArticleCount: count });
     out.push({
-      family: 'category',
-      subject: { path: `/${sub.slug}/`, published: true, ...entity('SUBCATEGORY', sub.id) },
+      family: 'subcategory', title: sub.name,
+      subject: {
+        path: `/${sub.slug}/`,
+        published: true,
+        protection: subProtection,
+        protectionKeepsFollow: true,
+        contentEligible: isSubcategoryArchiveIndexable({
+          archived: !!sub.archivedAt,
+          publishedArticleCount: count,
+          intro: seoBy.get(`SUBCATEGORY:${sub.id}`)?.intro,
+          guide: sub.guide,
+          minPublishedArticles: indexingConfig.minPublishedArticles,
+        }),
+        // The archive's links are real published articles (SEO-01).
+        contentEligibleKeepsFollow: true,
+        ...entity('SUBCATEGORY', sub.id),
+      },
       lastModified: newestArticle((a) => a.subcategoryTaxon?.slug === sub.slug),
       changeFrequency: 'weekly', priority: 0.6,
     });
@@ -290,8 +350,9 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
 
   // Articles — stored ArticleSeo robots + same-site canonical (as rendered by S1)
   for (const a of articles) {
+    const path = articleUrl({ slug: a.slug, subcategoryRef: a.subcategoryTaxon });
     out.push({
-      family: 'article',
+      family: 'article', title: a.title,
       subject: {
         /*
           An article with a subcategory lives at `/<subcategory>/<slug>/` and
@@ -299,14 +360,18 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
           sitemap with redirects, which is exactly what a sitemap must not
           contain.
         */
-        path: a.subcategoryTaxon ? `/${a.subcategoryTaxon.slug}/${a.slug}/` : `/articles/${a.slug}/`, published: true,
+        path, published: true,
+        target: { type: 'ARTICLE', id: a.id, version: a.version },
         storedRobots: a.seo ? a.seo.robots : undefined,
+        // SEO-INT-02 — the stored preferences decide; `robots` above remains
+        // the legacy mirror and the reason reported for an excluded article.
+        ...(a.seo ? { indexing: a.seo.indexPolicy, following: a.seo.followPolicy } : {}),
         // Batch 02 Task E: the same resolver the renderer uses, so a stale
         // legacy canonical can no longer drop an article from the sitemap
         // while the page itself renders as self-canonical.
         canonical: resolveArticleCanonical(
           a.seo?.canonicalUrl,
-          a.subcategoryTaxon ? `/${a.subcategoryTaxon.slug}/${a.slug}/` : `/articles/${a.slug}/`,
+          path,
           a.slug,
           SITE_URL,
         ),
@@ -320,7 +385,7 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
   for (const h of hubs) {
     const visibleEvents = h.hubEvents.filter((he) => !isHiddenFixtureSlug(he.event.slug)).length;
     out.push({
-      family: 'rodeo-hub',
+      family: 'rodeo-hub', title: h.title,
       subject: {
         path: `/rodeo-events/${h.slug}/`,
         published: !eventSlugs.has(h.slug), // shadowed by an event with the same slug → never renders
@@ -332,7 +397,7 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
   }
   for (const e of events) {
     out.push({
-      family: 'rodeo-event',
+      family: 'rodeo-event', title: e.name,
       subject: {
         path: `/rodeo-events/${e.slug}/`, published: true,
         contentEligible: e._count.editions > 0 || e._count.articles > 0 || !!e.description, // = getPublicEventBySlug().indexable
@@ -342,43 +407,39 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
     });
   }
   for (const ed of editions) {
-    out.push({ family: 'rodeo-edition', subject: { path: `/rodeo-events/${ed.event.slug}/${ed.editionSlug}/`, published: true, ...entity('RODEO_EDITION', ed.id) }, changeFrequency: 'weekly', priority: 0.6 });
+    out.push({ family: 'rodeo-edition', title: `${ed.event.name}: ${ed.label}`, subject: { path: `/rodeo-events/${ed.event.slug}/${ed.editionSlug}/`, published: true, ...entity('RODEO_EDITION', ed.id) }, changeFrequency: 'weekly', priority: 0.6 });
   }
 
   // Directory indexes (unfiltered listing is index, follow)
-  out.push({ family: 'directory', subject: { path: '/competitors/', published: true }, changeFrequency: 'weekly', priority: 0.6 });
-  out.push({ family: 'directory', subject: { path: '/venues/', published: true }, changeFrequency: 'weekly', priority: 0.6 });
+  out.push({ family: 'directory', title: 'Rodeo Competitors Directory', subject: { path: '/competitors/', published: true }, changeFrequency: 'weekly', priority: 0.6 });
+  out.push({ family: 'directory', title: 'Rodeo Venues Directory', subject: { path: '/venues/', published: true }, changeFrequency: 'weekly', priority: 0.6 });
 
   // Venues & competitors — existing content rule (candidates) + EntitySeo policy
-  for (const v of venues) out.push({ family: 'venue', subject: { path: `/venues/${v.slug}/`, published: true, ...entity('VENUE', v.id) }, changeFrequency: 'monthly', priority: 0.5 });
-  for (const c of competitors) out.push({ family: 'competitor', subject: { path: `/competitors/${c.slug}/`, published: true, ...entity('COMPETITOR', c.id) }, changeFrequency: 'monthly', priority: 0.5 });
+  for (const v of venues) out.push({ family: 'venue', title: v.name, subject: { path: `/venues/${v.slug}/`, published: true, contentEligible: v.contentEligible, protection: v.protection, protectionKeepsFollow: v.protectionKeepsFollow, ...entity('VENUE', v.id) }, changeFrequency: 'monthly', priority: 0.5 });
+  for (const c of competitors) out.push({ family: 'competitor', title: c.fullName, subject: { path: `/competitors/${c.slug}/`, published: true, contentEligible: c.contentEligible, ...entity('COMPETITOR', c.id) }, changeFrequency: 'monthly', priority: 0.5 });
 
   /*
     AUTH-01F — the authors directory and each public profile.
 
-    `contentEligible` carries the THIN-PROFILE rule, which is the same predicate
-    `isProfileSubstantive` applies when the page renders: a profile with no
-    prose, no attributes and no published article is content-noindex, so §8's
-    "avoid indexing empty or insufficiently developed profiles by default" is
-    enforced here by the shared policy rather than by a second rule that could
-    drift from the page. The editor's own `EntitySeo.noindex` is combined with
-    it by `entity('AUTHOR', …)`, additively — an editor can suppress a rich
-    profile and cannot promote a thin one.
+    Profiles use their published content and article count for automatic
+    eligibility. The owner preferences also apply to the all-articles view,
+    whose page-type default keeps it out of the index and sitemap.
 
     The directory itself is unconditionally eligible: it is a real index page
     whose content is the roster, and when the roster is empty the page renders
     its empty state and no profile candidates exist to list anyway.
   */
-  out.push({ family: 'directory', subject: { path: '/authors/', published: true }, changeFrequency: 'weekly', priority: 0.6 });
+  out.push({ family: 'directory', title: 'Editorial Desks & Authors', subject: { path: '/authors/', published: true }, changeFrequency: 'weekly', priority: 0.6 });
   for (const a of authors) {
-    const substantive = a._count.articles > 0
-      && !!(a.bio?.trim() || a.profileBody?.trim() || a.credentials?.trim() || a.editorialBeat?.trim());
+    const profile = readAuthorSnapshot(a.publishedSnapshot) ?? a;
+    const substantive = isProfileSubstantive({ ...profile, publishedArticleCount: a._count.articles });
     out.push({
-      family: 'author',
+      family: 'author', title: profile.name,
       subject: {
         path: `/authors/${a.slug}/`,
         published: true,
         contentEligible: substantive,
+        contentEligibleKeepsFollow: true,
         ...entity('AUTHOR', a.id),
       },
       // A real timestamp: when the author record last changed. Never `new Date()`.
@@ -386,20 +447,35 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
       changeFrequency: 'monthly',
       priority: 0.5,
     });
+    out.push({
+      family: 'author', title: `${profile.name} — all articles`,
+      subject: {
+        path: `/authors/${a.slug}/articles/`, published: true, sitemapType: false,
+        typeDefaultIndex: false, overridable: false, contentEligibleKeepsFollow: true,
+        ...entity('AUTHOR', a.id),
+      },
+      changeFrequency: 'weekly',
+      priority: 0.5,
+    });
   }
 
   // Edition coverage — only sections with published+verified rows (page is noindex when empty)
+  const editionTitles = new Map(editions.map((edition) => [edition.id, `${edition.event.name}: ${edition.label}`]));
   for (const c of coverage) {
     const base = `/rodeo-events/${c.eventSlug}/${c.editionSlug}`;
     const published = !isHiddenFixtureSlug(c.eventSlug); // page 404s for hidden fixture events
-    if (c.schedule) out.push({ family: 'coverage', subject: { path: `${base}/schedule/`, published }, lastModified: c.scheduleUpdatedAt ?? undefined, changeFrequency: 'weekly', priority: 0.6 });
-    if (c.results) out.push({ family: 'coverage', subject: { path: `${base}/results/`, published }, lastModified: c.resultsUpdatedAt ?? undefined, changeFrequency: 'weekly', priority: 0.6 });
-    if (c.standings) out.push({ family: 'coverage', subject: { path: `${base}/standings/`, published }, lastModified: c.standingsUpdatedAt ?? undefined, changeFrequency: 'weekly', priority: 0.6 });
+    // SEO-INT-02 — each coverage section is its own managed entity
+    // (COVERAGE_PAGE, entityId "<editionId>:<section>"), so its indexing policy
+    // is editable and resolved exactly like every other family's.
+    const cov = (section: 'schedule' | 'results' | 'standings') => entity('COVERAGE_PAGE', coveragePageEntityId(c.editionId, section));
+    const event = editionTitles.get(c.editionId);
+    if (c.schedule) out.push({ family: 'coverage', title: event && `${event} schedule`, subject: { path: `${base}/schedule/`, published, ...cov('schedule') }, lastModified: c.scheduleUpdatedAt ?? undefined, changeFrequency: 'weekly', priority: 0.6 });
+    if (c.results) out.push({ family: 'coverage', title: event && `${event} results`, subject: { path: `${base}/results/`, published, ...cov('results') }, lastModified: c.resultsUpdatedAt ?? undefined, changeFrequency: 'weekly', priority: 0.6 });
+    if (c.standings) out.push({ family: 'coverage', title: event && `${event} standings`, subject: { path: `${base}/standings/`, published, ...cov('standings') }, lastModified: c.standingsUpdatedAt ?? undefined, changeFrequency: 'weekly', priority: 0.6 });
   }
 
   // Legal/info pages — same rule as LegalPageView: indexable when a published DB version
   // exists OR the config copy is owner-approved; otherwise rendered noindex.
-  const infoAt = new Map(infoPages.map((p) => [p.slug, p.updatedAt]));
   const managedLegalSlugs = new Set(managedLegalPages.map((p) => p.slug));
   /**
    * An operator can mark a LIVE page noindex through Landing SEO, and that
@@ -407,23 +483,29 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
    * that renders `noindex` is a contradiction search engines report back, so
    * the two are read from the same place.
    */
-  const infoNoindex = new Set(
-    infoPages
-      .filter((p) => {
-        const snap = p.publishedSnapshot as { seo?: { noindex?: boolean } } | null;
-        return snap?.seo?.noindex === true;
-      })
-      .map((p) => p.slug),
+  /*
+    SEO-INT-02 — the snapshot's UNIFIED preference, read through the same helper
+    the page uses (`publishedSeoPolicy`), so a snapshot published before this
+    mission resolves through its legacy `noindex` boolean and the two agree.
+  */
+  const infoPolicyBySlug = new Map(
+    infoPages.flatMap((p) => {
+      const snap = readInfoPageSnapshot(p.publishedSnapshot);
+      if (!snap) return [];
+      return [[p.slug, { title: snap.title, policy: { ...publishedSeoPolicy(snap.seo), canonical: snap.seo?.canonicalOverride } }] as const];
+    }),
   );
+  const infoAt = new Map(infoPages.filter((p) => infoPolicyBySlug.has(p.slug)).map((p) => [p.slug, p.updatedAt]));
+  const infoPolicy = (slug: string) => infoPolicyBySlug.get(slug)?.policy ?? { indexing: 'AUTO' as const, following: 'AUTO' as const };
 
   for (const p of LEGAL_PAGES) {
     out.push({
-      family: 'legal',
+      family: 'legal', title: infoPolicyBySlug.get(p.slug)?.title ?? p.title,
       subject: {
         path: p.path,
-        published: true,
+        published: infoAt.has(p.slug) || !managedLegalSlugs.has(p.slug),
         contentEligible: infoAt.has(p.slug) || (!managedLegalSlugs.has(p.slug) && isLegalPageIndexable(p)),
-        ...(infoNoindex.has(p.slug) ? { storedRobots: 'noindex' } : {}),
+        ...infoPolicy(p.slug),
       },
       lastModified: infoAt.get(p.slug),
       changeFrequency: 'yearly', priority: 0.3,
@@ -437,20 +519,27 @@ export async function loadSitemapCandidates(): Promise<SitemapCandidate[]> {
    */
   const legalSlugs = new Set(LEGAL_PAGES.map((p) => p.slug));
   for (const ip of infoPages) {
-    if (legalSlugs.has(ip.slug)) continue;
+    if (legalSlugs.has(ip.slug) || !infoAt.has(ip.slug)) continue;
     out.push({
-      family: 'legal',
+      family: 'legal', title: infoPolicyBySlug.get(ip.slug)?.title,
       subject: {
         path: `/info/${ip.slug}/`,
         published: true,
         contentEligible: true,
-        ...(infoNoindex.has(ip.slug) ? { storedRobots: 'noindex' } : {}),
+        ...infoPolicy(ip.slug),
       },
       lastModified: ip.updatedAt,
       changeFrequency: 'yearly', priority: 0.3,
     });
   }
 
+  // The origin-wide kill switch applies even on the canonical hostname.
+  if (process.env.STAGING_NOINDEX === 'true') {
+    for (const { subject } of out) {
+      subject.protection = 'non-production';
+      subject.protectionKeepsFollow = false;
+    }
+  }
   return out;
 }
 

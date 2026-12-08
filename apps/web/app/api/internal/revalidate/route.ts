@@ -5,13 +5,6 @@ import { createHash, timingSafeEqual } from 'node:crypto';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
-/**
- * Paths this internal endpoint is permitted to revalidate. The only caller is
- * the scheduled-publish runner, which revalidates the root layout. Anything
- * else is rejected rather than passed to revalidatePath.
- */
-const ALLOWED_PATHS = new Set(['/']);
-
 /** Constant-time comparison over fixed-length digests, so neither the value nor its length leaks. */
 function secretMatches(supplied: string, expected: string): boolean {
   const a = createHash('sha256').update(supplied).digest();
@@ -29,17 +22,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
 
   const body = await req.json().catch(() => ({})) as Record<string, unknown>;
 
-  const supplied = body.secret;
+  const supplied = body?.secret;
   if (typeof supplied !== 'string' || !secretMatches(supplied, expected)) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
 
-  const path = typeof body.path === 'string' ? body.path : '/';
-  if (!ALLOWED_PATHS.has(path)) {
+  const path = body.path === undefined ? '/' : body.path;
+  if (path !== '/' && path !== '/sitemap.xml') {
     return NextResponse.json({ error: 'invalid_target' }, { status: 400 });
   }
 
-  revalidatePath(path, 'layout');
+  if (path === '/') revalidatePath(path, 'layout');
+  else revalidatePath(path);
 
   return NextResponse.json({ ok: true, revalidated: path }, { headers: { 'Cache-Control': 'no-store' } });
 }

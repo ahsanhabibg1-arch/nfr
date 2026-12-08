@@ -18,6 +18,8 @@ import {
 } from '../../app/admin/landing-seo-actions';
 import { updateDisciplineAction } from '../../app/admin/rodeo-actions';
 import { MediaPickerModal } from '../../components/admin/editor/MediaPickerModal';
+import { SeoIndexingControl } from '../../components/admin/SeoIndexingControl';
+import type { IndexingPreference, FollowingPreference } from '../../lib/seo/policy';
 import {
   DISCIPLINE_CLASSIFICATIONS,
   DISCIPLINE_CLASSIFICATION_HELP,
@@ -51,7 +53,7 @@ export const AdminLandingSeoPage: React.FC<AdminLandingSeoPageProps> = ({ groups
         {/* Entity picker */}
         <aside className="space-y-4">
           {groups.map((g) => (
-            <div key={g.type} className="bg-white border border-stone-200 rounded-xs overflow-hidden">
+            <div id={`landing-family-${g.type}`} key={g.type} className="bg-white border border-stone-200 rounded-xs overflow-hidden">
               <div className="px-3 py-2 bg-stone-50/50 border-b border-stone-200 text-[11px] font-mono uppercase tracking-wider text-stone-500 font-semibold">{g.label} ({g.items.length})</div>
               <ul className="max-h-64 overflow-y-auto divide-y divide-stone-100">
                 {g.items.length === 0 && <li className="px-3 py-2 text-xs text-stone-400">None</li>}
@@ -138,7 +140,11 @@ function LandingEditor({ detail, notify, refresh }: { detail: LandingDetail; not
     metaDescription: detail.seo?.metaDescription ?? '',
     canonicalOverride: detail.seo?.canonicalOverride ?? '',
     ogImage: detail.seo?.ogImage ?? '',
-    noindex: detail.seo?.noindex ?? false,
+    // SEO-INT-02 — the unified preferences replace the old boolean. A row
+    // written before the migration has `indexPolicy` backfilled from `noindex`,
+    // and the `??` chain keeps a stale prop (or a test fixture) working.
+    indexing: detail.seo?.indexPolicy ?? (detail.seo?.noindex ? 'NOINDEX' : 'AUTO') as IndexingPreference,
+    following: (detail.seo?.followPolicy ?? 'AUTO') as FollowingPreference,
     intro: detail.seo?.intro ?? '',
   });
   const et = detail.entityType as LandingEntityType;
@@ -148,7 +154,11 @@ function LandingEditor({ detail, notify, refresh }: { detail: LandingDetail; not
     const r = await upsertEntitySeoAction(et, detail.entityId, {
       seoTitle: seo.seoTitle || null, metaDescription: seo.metaDescription || null,
       canonicalOverride: seo.canonicalOverride || null, ogImage: seo.ogImage || null,
-      noindex: seo.noindex, intro: seo.intro || null,
+      indexing: seo.indexing, following: seo.following,
+      // The legacy mirror is derived server-side from `indexing`; sending it
+      // here as well would let the two disagree if a form ever drifted.
+      noindex: seo.indexing === 'NOINDEX',
+      intro: seo.intro || null,
     });
     // Stage 09 Task H: SEO fields have no draft step — the save revalidates the
     // public site, so say so rather than implying a staged change.
@@ -185,7 +195,34 @@ function LandingEditor({ detail, notify, refresh }: { detail: LandingDetail; not
           </div>
           <div className="md:col-span-2"><label htmlFor={`${fid}-intro`} className={labelCls}>Editorial intro (plain text)</label><textarea id={`${fid}-intro`} maxLength={4000} rows={4} className={inputCls} disabled={disabled} value={seo.intro} onChange={(e) => setSeo({ ...seo, intro: e.target.value })} /></div>
         </div>
-        <label className="flex items-center gap-2 text-xs"><input type="checkbox" className="accent-[#0F1115]" disabled={disabled} checked={seo.noindex} onChange={(e) => setSeo({ ...seo, noindex: e.target.checked })} /><span>noindex this page — renders <code>noindex, follow</code> and removes it from the sitemap (cannot force-index a thin/unpublished entity — only adds restriction)</span></label>
+        {/*
+          SEO-INT-02 §4 — the SHARED control, in place of the old single
+          "noindex" checkbox. It shows the two independent preferences, the
+          effective robots, the deciding level, the explanation, sitemap
+          eligibility and any mandatory restriction, all resolved live by the
+          same resolver the public page uses.
+        */}
+        <SeoIndexingControl
+          idPrefix={`${fid}-policy`}
+          indexing={seo.indexing}
+          following={seo.following}
+          disabled={disabled}
+          onChange={(next) => setSeo({ ...seo, indexing: next.indexing, following: next.following })}
+          context={{
+            path: detail.publicUrl,
+            siteUrl: SITE_URL,
+            protection: detail.policyContext?.protection ?? null,
+            protectionKeepsFollow: detail.policyContext?.protectionKeepsFollow,
+            contentEligible: detail.policyContext?.contentEligible !== false,
+            contentEligibleKeepsFollow: detail.policyContext?.contentEligibleKeepsFollow,
+            overridable: detail.policyContext?.overridable !== false,
+            typeDefaultIndex: detail.policyContext?.typeDefaultIndex !== false,
+            canonical: canonical.source === 'override' ? canonical.url : null,
+          }}
+        />
+        {detail.policyContext?.eligibilityNote && (
+          <p className="text-[11px] text-stone-500" data-testid="landing-eligibility-note">{detail.policyContext.eligibilityNote}</p>
+        )}
         <p className="text-[11px] text-stone-500">SEO fields have no draft step: saving applies them to the public page immediately.</p>
         <button onClick={saveSeo} disabled={pending || disabled} className="px-4 py-2 bg-[#0F1115] text-[#D4A757] text-xs font-semibold rounded-xs disabled:opacity-50">Save SEO</button>
       </div>

@@ -953,8 +953,18 @@ describe('AUTH-01D — the profile returns a real 404', () => {
     // §7 — self-canonical per view, never collapsed onto page one.
     expect(archive).toContain('path: viewPath(slug, sp)');
     expect(archive).toMatch(/if \(page > 1\) q\.set\('page', String\(page\)\)/);
-    // Withheld from the index, links still crawlable.
-    expect(archive).toContain('derivedNoindex: true');
+    /*
+      Withheld from the index, links still crawlable.
+
+      SEO-INT-02 restated this as a PAGE-TYPE DEFAULT (`typeDefaultIndex: false`
+      with promotion unavailable) instead of an editorial thin-content noindex,
+      because the two are not the same thing once owner preferences exist: an
+      INDEX preference may lift a thin-content restriction, and must not be able
+      to turn a paginated duplicate of the profile into an indexable URL. The
+      emitted directive is unchanged — `noindex, follow`.
+    */
+    expect(archive).toContain('typeDefaultIndex: false');
+    expect(archive).toContain('overridable: false');
     expect(archive).toContain('derivedNoindexKeepsFollow: true');
   });
 

@@ -1,4 +1,5 @@
 import 'server-only';
+import { articleUrl } from '../../config/routes';
 import crypto from 'node:crypto';
 import type { PrismaClient, Prisma, SeoSeverity, SeoFindingKind } from '@prisma/client';
 import { RULES, RULE_BY_CODE, SEO_ENGINE_VERSION, DEFAULT_THRESHOLDS, Thresholds } from './rules';
@@ -48,15 +49,16 @@ async function getThresholds(db: PrismaClient): Promise<Thresholds> {
 export async function buildInventory(db: PrismaClient): Promise<Inventory> {
   // Batch S6: the S4 sitemap evaluation (a constant number of batched queries, run once per
   // audit) is the authority for sitemap state and for most route outcomes.
-  const sitemapEvalP = loadSitemapCandidates().then((c) => evaluateSitemap(c, SITE_URL));
+  const sitemapEvalP = loadSitemapCandidates({ includeTimestamps: false }).then((c) => evaluateSitemap(c, SITE_URL));
   const competitorSlugsP = db.competitor.findMany({ select: { slug: true } });
   const [articles, relations, hubs, events, editions, disciplines, venues, categories, redirects, media] = await Promise.all([
     db.article.findMany({
       select: {
         id: true, slug: true, title: true, excerpt: true, workflowStatus: true, categoryId: true, publishedAt: true,
         heroImageUrl: true, imageAltText: true, imageSeoTitle: true, createdById: true,
+        subcategoryTaxon: { select: { slug: true } },
         category: { select: { name: true } }, author: { select: { name: true } },
-        seo: { select: { seoTitle: true, metaDescription: true, canonicalUrl: true, ogImage: true, robots: true } },
+        seo: { select: { seoTitle: true, metaDescription: true, canonicalUrl: true, ogImage: true, robots: true, indexPolicy: true, followPolicy: true } },
         blocks: { select: { blockType: true, data: true }, orderBy: { sortOrder: 'asc' } },
         disciplines: { select: { discipline: { select: { slug: true } } } },
         hubs: { select: { hubId: true } }, events: { select: { eventId: true } },
@@ -111,9 +113,10 @@ export async function buildInventory(db: PrismaClient): Promise<Inventory> {
     blockTextsById.set(a.id, strings);
     hrefsById.set(a.id, hrefs);
     return {
-      id: a.id, slug: a.slug, title: a.title, excerpt: a.excerpt, status: a.workflowStatus,
+      id: a.id, slug: a.slug, publicPath: articleUrl({ slug: a.slug, subcategoryRef: a.subcategoryTaxon }), title: a.title, excerpt: a.excerpt, status: a.workflowStatus,
       categoryId: a.categoryId, categoryName: a.category?.name ?? null, authorName: a.author?.name ?? null, createdById: a.createdById,
       heroImageUrl: a.heroImageUrl, publishedAt: a.publishedAt, robots: a.seo?.robots ?? 'index, follow',
+      indexing: a.seo?.indexPolicy, following: a.seo?.followPolicy,
       seoTitle: a.seo?.seoTitle ?? null, metaDescription: a.seo?.metaDescription ?? null, canonicalUrl: a.seo?.canonicalUrl ?? null, ogImage: a.seo?.ogImage ?? null,
       imageAltText: a.imageAltText, imageSeoTitle: a.imageSeoTitle,
       headings, bodyWords, internalLinks: [], // filled below once the route index exists
@@ -137,7 +140,7 @@ export async function buildInventory(db: PrismaClient): Promise<Inventory> {
   const eventSlugById = new Map(events.map((e) => [e.id, e.slug]));
   const routes = buildRouteIndex({
     sitemap: sitemapEval,
-    articles: artInv.map((a) => ({ slug: a.slug, status: a.status, hiddenFixture: a.hiddenFixture })),
+    articles: artInv.map((a) => ({ slug: a.slug, status: a.status, publicPath: a.publicPath, hiddenFixture: a.hiddenFixture })),
     venueSlugs: venues.map((v) => v.slug),
     competitorSlugs: competitorSlugs.map((c) => c.slug),
     categorySlugs: categories.map((c) => c.slug),

@@ -1,7 +1,8 @@
+import { unexpectedIndexing } from './indexingOverview';
 import { RawFinding, AuditScope } from './types';
 import { SITE_URL } from '../seo';
-import { classifyStoredCanonical, normalizeSameSiteCanonical } from '../seo/canonical';
-import { sitemapExclusionReason, effectiveRobots, type SeoSubject } from '../seo/policy';
+import { classifyStoredCanonical, resolveArticleCanonical } from '../seo/canonical';
+import { resolveSeoPolicy, type UnifiedPolicySubject } from '../seo/policy';
 import { robotsToString } from '../seo/robots';
 import { type RouteIndex, type RouteInfo, resolveRoute, classifyLink, safeNormalizePath, RENDERS_PUBLICLY } from '../seo/routeIndex';
 import { isEmptyAnchor, isNonDescriptiveAnchor, type ArticleLink, type ArticleLinkCounts } from '../seo/articleLinkInventory';
@@ -21,6 +22,7 @@ export interface MediaInv {
 export interface ArticleInv {
   id: string; slug: string; title: string; excerpt: string | null; status: string;
   categoryId: string | null; categoryName: string | null; authorName: string | null; createdById: string | null;
+  publicPath?: string; indexing?: UnifiedPolicySubject['indexing']; following?: UnifiedPolicySubject['following'];
   heroImageUrl: string | null; publishedAt: Date | null; robots: string; seoTitle: string | null;
   metaDescription: string | null; canonicalUrl: string | null; ogImage: string | null;
   imageAltText: string | null; imageSeoTitle: string | null;
@@ -89,7 +91,7 @@ export function analyzeArticles(inv: Inventory, t: Thresholds): RawFinding[] {
   const seoTitleMap = new Map<string, string[]>();
   const metaDescMap = new Map<string, string[]>();
   for (const a of inv.articles) {
-    const url = `/articles/${a.slug}/`;
+    const url = a.publicPath ?? `/articles/${a.slug}/`;
     const F = (ruleCode: string, evidence: string, extra: Partial<RawFinding> = {}): RawFinding =>
       ({ ruleCode, entityType: 'article', entityId: a.id, articleId: a.id, affectedUrl: url, evidence, ...extra });
     if (!wordish(a.title)) out.push(F('ART_NO_HEADLINE', 'Article has no headline.'));
@@ -129,7 +131,7 @@ export function analyzeEditorial(inv: Inventory): RawFinding[] {
   const out: RawFinding[] = [];
   for (const a of inv.articles) {
     if (a.status !== 'PUBLISHED' && a.status !== 'IN_REVIEW') continue;
-    const url = `/articles/${a.slug}/`;
+    const url = a.publicPath ?? `/articles/${a.slug}/`;
     const F = (ruleCode: string, evidence: string): RawFinding => ({ ruleCode, entityType: 'article', entityId: a.id, articleId: a.id, affectedUrl: url, evidence });
     if (a.sourceCount === 0) out.push(F('ED_NO_SOURCES', 'Article cites no sources.'));
     if (a.disciplineSlugs.length === 0 && a.hubIds.length === 0 && a.eventIds.length === 0 && a.editions.length === 0) out.push(F('ED_NO_RODEO_ENTITY', 'Article is not associated with any discipline, hub, event or edition.'));
@@ -146,30 +148,43 @@ export function analyzeTechnical(inv: Inventory, siteUrl: string = SITE_URL): Ra
   const out: RawFinding[] = [];
   for (const a of inv.articles) {
     if (!isPublished(a)) continue;
-    const url = `/articles/${a.slug}/`;
+    const url = a.publicPath ?? `/articles/${a.slug}/`;
     const F = (ruleCode: string, evidence: string): RawFinding => ({ ruleCode, entityType: 'article', entityId: a.id, articleId: a.id, affectedUrl: url, evidence });
     // Batch S5: same classifier as rendering/sitemap (lib/seo/canonical.ts), on SITE_URL —
     // no hard-coded host. Stored production URLs count as this site in every environment.
-    const canon = classifyStoredCanonical(a.canonicalUrl, url, siteUrl);
+    const canonical = resolveArticleCanonical(a.canonicalUrl, url, a.slug, siteUrl);
+    const storedCanonical = classifyStoredCanonical(a.canonicalUrl, url, siteUrl);
+    const canon = storedCanonical === 'same-site-other' && !canonical ? 'self' : storedCanonical;
     if (canon === 'absent') out.push(F('TECH_NO_CANONICAL', 'Published article has no canonical URL recorded.'));
     else if (canon === 'same-site-other') out.push(F('TECH_CANONICAL_MISMATCH', `Canonical "${a.canonicalUrl}" points to another page; the page renders it as its canonical (canonical-away, excluded from the sitemap).`));
     else if (canon === 'ignored-off-site') out.push(F('TECH_CANONICAL_MISMATCH', `Stored canonical "${a.canonicalUrl}" is off-site and is ignored; the page renders its own URL (${url}).`));
     else if (canon === 'ignored-malformed') out.push(F('TECH_CANONICAL_MISMATCH', `Stored canonical "${a.canonicalUrl}" is malformed and is ignored; the page renders its own URL (${url}).`));
-    if (/noindex/i.test(a.robots)) out.push(F('TECH_PUBLISHED_NOINDEX', `Published article robots = "${a.robots}".`));
+    const originNoindex = process.env.STAGING_NOINDEX === 'true';
+    const subject: UnifiedPolicySubject = {
+      path: url, published: !a.hiddenFixture, storedRobots: a.robots, indexing: a.indexing, following: a.following,
+      canonical,
+      ...(originNoindex ? { protection: 'non-production', protectionKeepsFollow: false } : {}),
+    };
+    const { robots, sitemapExclusionReason: reason } = resolveSeoPolicy(subject, siteUrl);
+    if (unexpectedIndexing(subject, siteUrl, inv.routes?.get(url))) {
+      out.push(F('TECH_PUBLISHED_NOINDEX', 'The article route reports noindex despite its indexing policy.'));
+    }
     // Batch S6: sitemap consistency against the S4 authority. The audit's own article data is
     // evaluated with the S4 policy and compared with the ACTUAL evaluateSitemap output, both
     // ways. Correctly excluded articles (noindex, canonical-away, hidden) produce no finding.
     if (inv.sitemap) {
-      const subject: SeoSubject = {
-        path: url, published: !a.hiddenFixture, storedRobots: a.robots,
-        canonical: normalizeSameSiteCanonical(a.canonicalUrl, siteUrl),
-      };
-      const reason = sitemapExclusionReason(subject, siteUrl);
       const listed = inv.sitemap.urls.has(url);
-      const state = `robots ${robotsToString(effectiveRobots(subject))}; canonical ${canon}; expected ${reason ? `excluded (${reason})` : 'listed'}; actual ${listed ? 'listed' : 'not listed'}`;
+      const state = `robots ${robotsToString(robots)}; canonical ${canon}; expected ${reason ? `excluded (${reason})` : 'listed'}; actual ${listed ? 'listed' : 'not listed'}`;
       if (!reason && !listed) out.push({ ...F('TECH_SITEMAP_EXCLUDED', `Published, indexable, self-canonical article is missing from the sitemap (${state}).`), detail: { contentType: 'article', expected: 'listed', actual: 'not listed', reason: null } });
       if (reason && listed) out.push({ ...F('TECH_SITEMAP_EXCLUDED', `Article is listed in the sitemap but the page policy excludes it (${state}).`), detail: { contentType: 'article', expected: 'excluded', actual: 'listed', reason } });
     }
+  }
+  for (const [path, route] of inv.routes ?? []) {
+    if (route.family === 'article' || !route.subject || !unexpectedIndexing(route.subject, siteUrl, route)) continue;
+    out.push({
+      ruleCode: 'TECH_PUBLISHED_NOINDEX', entityType: 'route', entityId: path, affectedUrl: path,
+      evidence: `The ${route.family} landing route reports noindex despite its indexing eligibility or preference.`,
+    });
   }
   // Two sitemap candidates resolving to one URL (S4 keeps the first; the other is shadowed).
   for (const d of inv.sitemap?.duplicates ?? []) {
@@ -190,7 +205,7 @@ export function analyzeStructuredData(inv: Inventory, siteUrl: string = SITE_URL
   const out: RawFinding[] = [];
   for (const a of inv.articles) {
     if (!isPublished(a)) continue;
-    const url = `/articles/${a.slug}/`;
+    const url = a.publicPath ?? `/articles/${a.slug}/`;
     const F = (ruleCode: string, evidence: string): RawFinding => ({ ruleCode, entityType: 'structured_data', entityId: a.id, articleId: a.id, affectedUrl: url, evidence });
     if (!wordish(a.title)) out.push(F('SD_ARTICLE_NO_HEADLINE', 'Article JSON-LD would have no headline (no title).'));
     if (!a.publishedAt) out.push(F('SD_ARTICLE_NO_DATE', 'Article JSON-LD would have no datePublished.'));
@@ -212,7 +227,7 @@ export function analyzeInternalLinks(inv: Inventory, siteUrl: string = SITE_URL)
   for (const a of inv.articles) for (const rid of a.relatedIds) if (slugToId.has(inv.articles.find((x) => x.id === rid)?.slug || '')) bump(rid);
 
   for (const a of inv.articles) {
-    const url = `/articles/${a.slug}/`;
+    const url = a.publicPath ?? `/articles/${a.slug}/`;
     const F = (ruleCode: string, evidence: string, target?: string): RawFinding =>
       ({ ruleCode, entityType: 'article', entityId: a.id, articleId: a.id, affectedUrl: url, evidence, discriminator: target, detail: target ? { target } : undefined });
     // Batch S6: classify each link (S5 same-site hosts — no network), then resolve internal
@@ -339,7 +354,7 @@ export function analyzeImages(inv: Inventory): RawFinding[] {
   const out: RawFinding[] = [];
   for (const a of inv.articles) {
     if (!isPublished(a) || !a.heroImageUrl) continue;
-    const url = `/articles/${a.slug}/`;
+    const url = a.publicPath ?? `/articles/${a.slug}/`;
     const F = (ruleCode: string, evidence: string): RawFinding => ({ ruleCode, entityType: 'article', entityId: a.id, articleId: a.id, affectedUrl: url, evidence });
     const media = inv.mediaByUrl.get(a.heroImageUrl);
 

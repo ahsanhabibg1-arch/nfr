@@ -76,6 +76,16 @@ export async function generateMetadata({ params }: Params): Promise<Metadata> {
      * archive holding one or two articles is a liability rather than an asset.
      */
     derivedNoindex: !sub.indexable,
+    /*
+      SEO-INT-02 — the MANDATORY half of the archive rule. "Archived" and
+      "nothing published" are protections no owner preference may lift; the
+      article-count threshold above them is editorial, so an explicit INDEX
+      preference may lift that one and only that one.
+    */
+    protection: sub.indexProtection,
+    // Unchanged directive: an archived or empty subcategory archive has always
+    // rendered `noindex, follow` (SEO-01), so the protection keeps `follow`.
+    protectionKeepsFollow: true,
     /**
      * SEO-01 — a thin archive is withheld from the index but its links are
      * real published articles, so crawlers may still follow them. The previous

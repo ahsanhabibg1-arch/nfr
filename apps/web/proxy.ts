@@ -1,5 +1,6 @@
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
+import { LEGACY_NOINDEX, robotsToString } from '@/lib/seo/robots';
 import { isIndexableHost } from '@/lib/seo/productionHosts';
 import { resolveManagedRedirectAtBoundary } from '@/lib/redirects/snapshot';
 import { redirectLocation } from '@/lib/redirects/query';
@@ -64,13 +65,22 @@ function isAlwaysNoindexPath(pathname: string): boolean {
 }
 
 export async function proxy(request: NextRequest): Promise<NextResponse> {
+  const noindex =
+    NOINDEX_ALL_HOSTS ||
+    isAlwaysNoindexPath(request.nextUrl.pathname) ||
+    !isIndexableHost(request.headers.get('host'));
+  const protect = (response: NextResponse) => {
+    if (noindex) response.headers.set('X-Robots-Tag', robotsToString(LEGACY_NOINDEX));
+    return response;
+  };
+
   if (request.method === 'GET' || request.method === 'HEAD') {
     const managed = await resolveManagedRedirectAtBoundary(request.nextUrl.pathname);
     if (managed) {
-      return NextResponse.redirect(
+      return protect(NextResponse.redirect(
         redirectLocation(request.url, managed.targetPath),
         { status: managed.statusCode },
-      );
+      ));
     }
 
     const category = /^\/categories\/([^/]+)\/?$/.exec(request.nextUrl.pathname);
@@ -78,25 +88,14 @@ export async function proxy(request: NextRequest): Promise<NextResponse> {
       const sourcePath = ROUTES.CATEGORY(category[1]);
       const canonicalPath = categoryArchiveUrl(category[1]);
       if (sourcePath !== canonicalPath) {
-        return NextResponse.redirect(
+        return protect(NextResponse.redirect(
           redirectLocation(request.url, canonicalPath),
           { status: 308 },
-        );
+        ));
       }
     }
   }
-  const response = NextResponse.next();
-
-  const noindex =
-    NOINDEX_ALL_HOSTS ||
-    isAlwaysNoindexPath(request.nextUrl.pathname) ||
-    !isIndexableHost(request.headers.get('host'));
-
-  if (noindex) {
-    response.headers.set('X-Robots-Tag', 'noindex, nofollow');
-  }
-
-  return response;
+  return protect(NextResponse.next());
 }
 
 export const config = {

@@ -1,13 +1,31 @@
 import 'server-only';
+import { createHash } from 'node:crypto';
+import { PRIMARY_SECTIONS, ROUTES } from '../../config/routes';
+import { SITE_URL } from '../seo';
+import { loadSitemapCandidates, evaluateSitemap } from '../seo/sitemapEntries';
+import { buildRouteIndex, RENDERS_PUBLICLY, type RouteInfo } from '../seo/routeIndex';
+import { indexingRows, summarizeIndexing, type InventoryFilters, type SeoFamily } from '../seo-intel/indexingOverview';
+import { canEditEntitySeo } from './landingEntities';
+import type { LandingEntityType } from '@prisma/client';
 import { z } from 'zod';
 import type { Prisma, SeoSeverity, SeoFindingStatus } from '@prisma/client';
 import { prisma } from '../db';
 import { Actor, audit } from './guard';
 import { roleHasPermission } from '../auth/rbac';
-import { ServiceError } from './articleService';
-import { runAudit, syncSeoRules } from '../seo-intel/orchestrator';
+import { ServiceError, setPublishedArticleSeoPolicy } from './articleService';
+import { applyLiveEntitySeoPolicy } from './entitySeoService';
+import { FOLLOWING_PREFERENCES, INDEXING_PREFERENCES, resolveSeoPolicy } from '../seo/policy';
+import { robotsToString } from '../seo/robots';
+import { productionCanonicalUrl } from '../seo/canonical';
+import { runAudit } from '../seo-intel/orchestrator';
 import { AuditScope } from '../seo-intel/types';
-import { RULES, DEFAULT_THRESHOLDS } from '../seo-intel/rules';
+import { RULES, RULE_BY_CODE, DEFAULT_THRESHOLDS } from '../seo-intel/rules';
+import {
+  INDEXING_POLICY_CONFIG_KEY,
+  MIN_PUBLISHED_ARTICLES_RANGE,
+  normalizeIndexingPolicyConfig,
+  type IndexingPolicyConfig,
+} from '../seo/indexingPolicyConfig';
 
 /**
  * SEO Intelligence service (Batch 06). Default-deny RBAC (seo.*) + audit. Audits
@@ -30,40 +48,213 @@ export async function runSeoAudit(actor: Actor, scope: AuditScope): Promise<Awai
 }
 
 // ---------------- Dashboard ----------------
-export interface SeoDashboard {
-  totalArticles: number; publishedArticles: number; analyzedUrls: number;
-  latestRunAt: string | null; activeIssues: number;
-  bySeverity: Record<string, number>; byCategory: Record<string, number>; byStatus: Record<string, number>;
-  resolved: number; inProgress: number;
-  recentRuns: { id: string; scope: string; startedAt: string; status: string; total: number }[];
-  recentlyResolved: { id: string; ruleCode: string; evidence: string; affectedUrl: string | null; resolvedAt: string | null }[];
-  scopedToOwn: boolean;
-}
+const ACTIVE_STATUSES = ['OPEN', 'IN_PROGRESS', 'REOPENED'] as const;
 
-export async function getSeoDashboard(actor: Actor): Promise<SeoDashboard> {
+export async function getSeoDashboard(actor: Actor) {
   need(actor, 'seo.audit.view');
   const scope = viewScope(actor);
-  const active: Prisma.SeoFindingWhereInput = { ...scope, status: { in: ['OPEN', 'IN_PROGRESS', 'REOPENED'] } };
-  const [totalArticles, publishedArticles, latestRun, activeRows, resolved, inProgress, recentRuns, recentlyResolved] = await Promise.all([
-    prisma.article.count(),
-    prisma.article.count({ where: { workflowStatus: 'PUBLISHED' } }),
-    prisma.seoAuditRun.findFirst({ orderBy: { startedAt: 'desc' }, select: { startedAt: true } }),
-    prisma.seoFinding.findMany({ where: active, select: { severity: true, category: true, status: true } }),
-    prisma.seoFinding.count({ where: { ...scope, status: 'RESOLVED' } }),
-    prisma.seoFinding.count({ where: { ...scope, status: 'IN_PROGRESS' } }),
-    prisma.seoAuditRun.findMany({ orderBy: { startedAt: 'desc' }, take: 5, select: { id: true, scope: true, startedAt: true, status: true, totalFindings: true } }),
-    prisma.seoFinding.findMany({ where: { ...scope, status: 'RESOLVED' }, orderBy: { resolvedAt: 'desc' }, take: 6, select: { id: true, ruleCode: true, evidence: true, affectedUrl: true, resolvedAt: true } }),
+  const [activeIssues, recentRuns] = await Promise.all([
+    prisma.seoFinding.count({ where: { ...scope, status: { in: [...ACTIVE_STATUSES] } } }),
+    prisma.seoAuditRun.findMany({
+      orderBy: { startedAt: 'desc' }, take: 5,
+      select: { id: true, scope: true, startedAt: true, completedAt: true, status: true, totalFindings: true },
+    }),
   ]);
-  const bySeverity: Record<string, number> = {}; const byCategory: Record<string, number> = {}; const byStatus: Record<string, number> = {};
-  for (const f of activeRows) { bySeverity[f.severity] = (bySeverity[f.severity] ?? 0) + 1; byCategory[f.category] = (byCategory[f.category] ?? 0) + 1; byStatus[f.status] = (byStatus[f.status] ?? 0) + 1; }
   return {
-    totalArticles, publishedArticles, analyzedUrls: publishedArticles, // public article URLs analyzed
-    latestRunAt: latestRun?.startedAt.toISOString() ?? null, activeIssues: activeRows.length,
-    bySeverity, byCategory, byStatus, resolved, inProgress,
-    recentRuns: recentRuns.map((r) => ({ id: r.id, scope: r.scope, startedAt: r.startedAt.toISOString(), status: r.status, total: r.totalFindings })),
-    recentlyResolved: recentlyResolved.map((f) => ({ id: f.id, ruleCode: f.ruleCode, evidence: f.evidence ?? '', affectedUrl: f.affectedUrl, resolvedAt: f.resolvedAt?.toISOString() ?? null })),
+    activeIssues,
+    recentRuns: recentRuns.map((run) => ({
+      id: run.id, scope: run.scope, status: run.status, total: run.totalFindings,
+      startedAt: run.startedAt.toISOString(), completedAt: run.completedAt?.toISOString() ?? null,
+    })),
     scopedToOwn: !canViewAll(actor),
   };
+}
+
+export type SeoDashboard = Awaited<ReturnType<typeof getSeoDashboard>>;
+
+const LANDING_EDITOR: Partial<Record<SeoFamily, LandingEntityType>> = {
+  home: 'HOMEPAGE', category: 'CATEGORY', subcategory: 'SUBCATEGORY', section: 'SECTION', discipline: 'DISCIPLINE',
+  'rodeo-hub': 'RODEO_HUB', 'rodeo-event': 'RODEO_EVENT', 'rodeo-edition': 'RODEO_EDITION',
+  coverage: 'COVERAGE_PAGE', venue: 'VENUE', competitor: 'COMPETITOR',
+};
+
+function familyEditor(actor: Actor, family: SeoFamily): { href: string; label: string } | null {
+  const type = LANDING_EDITOR[family];
+  if (type && canEditEntitySeo(actor, type)) {
+    const selection = family === 'home' ? '?type=HOMEPAGE&id=homepage' : `#landing-family-${type}`;
+    return { href: ROUTES.ADMIN_LANDING_SEO + selection, label: 'Landing SEO' };
+  }
+  const has = (permission: Parameters<typeof roleHasPermission>[1]) => roleHasPermission(actor.roles, permission);
+  if (family === 'article' && (has('article.edit.any') || has('article.edit.own'))) return { href: ROUTES.ADMIN_ARTICLES, label: 'Articles' };
+  if (family === 'author' && has('author.manage')) return { href: ROUTES.ADMIN_EDITORIAL_ORG, label: 'Author Bylines' };
+  if (family === 'legal' && has('system.config')) return { href: ROUTES.ADMIN_INFO_PAGES, label: 'Info Pages' };
+  return null;
+}
+
+async function loadPolicyInventory() {
+  const [candidates, redirects] = await Promise.all([
+    loadSitemapCandidates({ includeTimestamps: false }),
+    prisma.articleRedirect.findMany({ where: { status: 'ACTIVE' }, select: { sourcePath: true, targetPath: true } }),
+  ]);
+  const sitemap = evaluateSitemap(candidates, SITE_URL);
+  const routes = buildRouteIndex({
+    sitemap,
+    articles: candidates.filter((c) => c.family === 'article' && c.subject.published).map(({ subject }) => ({
+      slug: subject.path.split('/').at(-2)!, status: 'PUBLISHED', publicPath: subject.path,
+    })),
+    editions: candidates.filter((c) => c.family === 'rodeo-edition' && c.subject.published).map(({ subject }) => {
+      const [, , eventSlug, editionSlug] = subject.path.split('/');
+      return { eventSlug, editionSlug };
+    }),
+    venueSlugs: [], competitorSlugs: [], categorySlugs: Object.keys(PRIMARY_SECTIONS),
+    redirects: new Map(redirects.map((row) => [row.sourcePath, row.targetPath])),
+  });
+  return {
+    routes,
+    listed: new Set(sitemap.included.map((c) => c.subject.path)),
+    duplicates: new Set(sitemap.excluded.filter((x) => x.reason === 'duplicate-url').map((x) => x.candidate.subject.path)),
+  };
+}
+
+export async function getSeoIndexingOverview(actor: Actor) {
+  need(actor, 'seo.audit.view');
+  const { routes, listed, duplicates } = await loadPolicyInventory();
+  const { totals, families } = summarizeIndexing(routes, listed, SITE_URL, duplicates);
+  return {
+    totals,
+    families: families.map((family) => ({ ...family, editor: familyEditor(actor, family.id) })),
+    computedAt: new Date().toISOString(),
+  };
+}
+
+export async function getSeoUrlInventory(actor: Actor, filters: InventoryFilters) {
+  need(actor, 'seo.audit.view');
+  const { routes, listed, duplicates } = await loadPolicyInventory();
+  const query = filters.q?.toLowerCase();
+  const rows = indexingRows(routes, listed, SITE_URL, duplicates).filter((row) =>
+    (!filters.family || row.family === filters.family) &&
+    (!filters.indexing || row.indexing === filters.indexing) &&
+    (!filters.sitemap || row.sitemap === filters.sitemap) &&
+    (!filters.canonical || row.canonical === filters.canonical) &&
+    (!query || row.path.toLowerCase().includes(query) || row.title?.toLowerCase().includes(query)));
+  rows.sort((a, b) => a.path.localeCompare(b.path));
+  const pageSize = filters.size ?? 25;
+  const totalPages = Math.max(1, Math.ceil(rows.length / pageSize));
+  const page = Math.min(filters.page ?? 1, totalPages);
+  return {
+    rows: rows.slice((page - 1) * pageSize, page * pageSize).map((row) => {
+      const route = routes.get(row.path)!;
+      const subject = route.subject;
+      const target = subject?.target;
+      const policy = subject && resolveSeoPolicy(subject, SITE_URL);
+      const publicHref = RENDERS_PUBLICLY.has(route.status) && /^\/(?!\/)[^\\]*$/.test(row.path) ? row.path : null;
+      const editor = target?.type === 'ARTICLE' && roleHasPermission(actor.roles, 'article.edit.any')
+        ? { href: ROUTES.ADMIN_ARTICLE_EDIT(target.id), label: 'Edit SEO' }
+        : target && target.type !== 'ARTICLE' && canEditEntitySeo(actor, target.type)
+          ? { href: `${ROUTES.ADMIN_LANDING_SEO}?${new URLSearchParams({ type: target.type, id: target.id })}`, label: 'Edit SEO' }
+          : familyEditor(actor, row.family);
+      return {
+        ...row, publicHref, editor, editable: Boolean(editableSeoSubject(actor, route)) && !duplicates.has(row.path),
+        policy: policy && {
+          indexing: policy.indexingPreference, following: policy.followingPreference,
+          robots: robotsToString(policy.robots), source: policy.source, explanation: policy.explanation,
+        },
+        canonicalTarget: subject?.published ? subject.canonical ?? row.path : null,
+        publication: route.status === 'redirect' ? 'Redirect' : route.status === 'unpublished' ? 'Unpublished'
+          : subject?.protection === 'archived' ? 'Archived' : publicHref ? 'Public' : 'Protected',
+      };
+    }),
+    total: rows.length, page, totalPages, pageSize,
+  };
+}
+
+export type SeoUrlInventory = Awaited<ReturnType<typeof getSeoUrlInventory>>;
+export type SeoIndexingOverview = Awaited<ReturnType<typeof getSeoIndexingOverview>>;
+
+export async function getRelatedSeoFindings(actor: Actor, rawPath: unknown) {
+  need(actor, 'seo.audit.view');
+  const path = z.string().max(1024).regex(/^\/(?!\/)[^\\?#]*$/).parse(rawPath);
+  const rows = await prisma.seoFinding.findMany({
+    where: { ...viewScope(actor), affectedUrl: { in: [...new Set([path, `${SITE_URL.replace(/\/$/, '')}${path}`, productionCanonicalUrl(path)])] } },
+    orderBy: { lastSeenAt: 'desc' }, take: 5,
+    select: { id: true, ruleCode: true, severity: true, status: true },
+  });
+  return rows.map((row) => ({ ...row, title: RULE_BY_CODE[row.ruleCode]?.title ?? row.ruleCode }));
+}
+
+const policySelection = z.object({
+  paths: z.array(z.string().min(1).max(1024)).min(1).max(25),
+  indexing: z.enum(['KEEP', ...INDEXING_PREFERENCES]),
+  following: z.enum(['KEEP', ...FOLLOWING_PREFERENCES]),
+}).refine((input) => input.indexing !== 'KEEP' || input.following !== 'KEEP', 'Choose a change to indexing or following.');
+
+export type SeoPolicySelection = z.input<typeof policySelection>;
+export type SeoPolicyPreview = {
+  path: string; token?: string; message?: string;
+  before?: string; after?: string; sitemapBefore?: boolean; sitemapAfter?: boolean;
+};
+export type SeoPolicyResult = { path: string; status: 'updated' | 'skipped' | 'failed'; message: string };
+
+function editableSeoSubject(actor: Actor, route?: RouteInfo) {
+  const subject = route?.subject;
+  const target = subject?.target;
+  if (!subject || !target || !subject.published || subject.protection) return null;
+  const allowed = target.type === 'ARTICLE' ? roleHasPermission(actor.roles, 'article.edit.any')
+    : target.type !== 'INFO_PAGE' && target.type !== 'AUTHOR' && canEditEntitySeo(actor, target.type);
+  return allowed ? subject : null;
+}
+
+async function planSeoPolicy(actor: Actor, raw: SeoPolicySelection) {
+  need(actor, 'seo.audit.view');
+  const input = policySelection.parse(raw);
+  const { routes, duplicates } = await loadPolicyInventory();
+  return [...new Set(input.paths)].map((path) => {
+    const preview: SeoPolicyPreview = { path };
+    const subject = editableSeoSubject(actor, routes.get(path));
+    const target = subject?.target;
+    if (!subject || !target || duplicates.has(path)) {
+      preview.message = 'Unavailable for inventory editing. Use the page’s editor if permitted.';
+      return { preview };
+    }
+    const before = resolveSeoPolicy(subject, SITE_URL);
+    const indexing = input.indexing === 'KEEP' ? before.indexingPreference : input.indexing;
+    const following = input.following === 'KEEP' ? before.followingPreference : input.following;
+    const after = resolveSeoPolicy({ ...subject, indexing, following, editorNoindex: false, storedRobots: undefined }, SITE_URL);
+    preview.before = robotsToString(before.robots);
+    preview.after = robotsToString(after.robots);
+    preview.sitemapBefore = before.sitemapEligible;
+    preview.sitemapAfter = after.sitemapEligible;
+    if (indexing === before.indexingPreference && following === before.followingPreference) {
+      preview.message = 'Preferences already match.';
+      return { preview };
+    }
+    preview.token = createHash('sha256').update(JSON.stringify([actor.id, subject, indexing, following])).digest('hex');
+    return { preview, target, indexing, following };
+  });
+}
+
+export async function previewSeoPolicy(actor: Actor, input: SeoPolicySelection): Promise<SeoPolicyPreview[]> {
+  return (await planSeoPolicy(actor, input)).map(({ preview }) => preview);
+}
+
+export async function applySeoPolicy(actor: Actor, input: SeoPolicySelection, rawConfirmations: unknown): Promise<SeoPolicyResult[]> {
+  const confirmations = new Map(z.array(z.tuple([z.string().max(1024), z.string().regex(/^[a-f0-9]{64}$/)])).max(25).parse(rawConfirmations));
+  const results: SeoPolicyResult[] = [];
+  for (const { preview, target, indexing, following } of await planSeoPolicy(actor, input)) {
+    const { path } = preview;
+    if (!target || !indexing || !following || preview.token !== confirmations.get(path)) {
+      results.push({ path, status: 'skipped', message: preview.message ?? 'This URL changed or was not confirmed. Preview again.' });
+      continue;
+    }
+    try {
+      if (target.type === 'ARTICLE') await setPublishedArticleSeoPolicy(actor, target.id, target.version, indexing, following);
+      else await applyLiveEntitySeoPolicy(actor, target.type, target.id, target.updatedAt, indexing, following);
+      results.push({ path, status: 'updated', message: 'Preferences saved.' });
+    } catch (error) {
+      results.push({ path, status: 'failed', message: error instanceof ServiceError ? error.message : 'Could not save this URL.' });
+    }
+  }
+  return results;
 }
 
 // ---------------- Findings list ----------------
@@ -72,25 +263,35 @@ export interface FindingRow {
   evidence: string; recommendation: string | null; affectedUrl: string | null; entityType: string;
   assignedToId: string | null; lastSeenAt: string; firstSeenAt: string; resolutionNote: string | null;
 }
-export interface FindingListParams { status?: string; severity?: string; category?: string; kind?: string; q?: string; articleId?: string; page?: number; pageSize?: number; }
+export interface FindingListParams { status?: string; severity?: string; category?: string; kind?: string; q?: string; articleId?: string; page?: number; pageSize?: number; recent?: boolean; findingId?: string; }
 export interface FindingListResult { rows: FindingRow[]; total: number; page: number; pageSize: number; totalPages: number; }
+
+const FINDING_SEVERITY_ORDER: SeoSeverity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'WARNING', 'LOW', 'NOTICE', 'INFO', 'PASSED'];
 
 const titleByCode = Object.fromEntries(RULES.map((r) => [r.code, r.title]));
 
 export async function listFindings(actor: Actor, params: FindingListParams = {}): Promise<FindingListResult> {
   need(actor, 'seo.audit.view');
   const page = Math.max(1, params.page ?? 1);
-  const pageSize = Math.min(100, Math.max(10, params.pageSize ?? 25));
+  const pageSize = Math.min(100, Math.max(params.recent ? 1 : 10, params.pageSize ?? 25));
   const where: Prisma.SeoFindingWhereInput = { ...viewScope(actor) };
   if (params.status && ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'IGNORED', 'REOPENED'].includes(params.status)) where.status = params.status as SeoFindingStatus;
-  else where.status = { in: ['OPEN', 'IN_PROGRESS', 'REOPENED'] }; // default: active
+  else if (!params.findingId) where.status = { in: [...ACTIVE_STATUSES] };
+  if (params.findingId) where.id = params.findingId;
   if (params.severity) where.severity = params.severity as SeoSeverity;
   if (params.category) where.category = params.category;
   if (params.kind) where.kind = params.kind as never;
   if (params.articleId) where.articleId = params.articleId;
   if (params.q) where.OR = [{ evidence: { contains: params.q, mode: 'insensitive' } }, { affectedUrl: { contains: params.q, mode: 'insensitive' } }, { ruleCode: { contains: params.q, mode: 'insensitive' } }];
+  const recent = params.recent && !where.severity;
+  const orderBy = [{ lastSeenAt: 'desc' }, { id: 'asc' }] satisfies Prisma.SeoFindingOrderByWithRelationInput[];
+  const rowQuery = recent
+    ? Promise.all(FINDING_SEVERITY_ORDER.map((severity) =>
+      prisma.seoFinding.findMany({ where: { ...where, severity }, orderBy, take: pageSize })))
+      .then((groups) => groups.flat().slice(0, pageSize))
+    : prisma.seoFinding.findMany({ where, orderBy: [{ severity: 'asc' }, ...orderBy], skip: (page - 1) * pageSize, take: pageSize });
   const [rows, total] = await Promise.all([
-    prisma.seoFinding.findMany({ where, orderBy: [{ severity: 'asc' }, { lastSeenAt: 'desc' }], skip: (page - 1) * pageSize, take: pageSize }),
+    rowQuery,
     prisma.seoFinding.count({ where }),
   ]);
   return {
@@ -139,14 +340,24 @@ export async function recheckFinding(actor: Actor, id: string): Promise<{ status
 // ---------------- Rules & config (§15) ----------------
 export async function listSeoRules(actor: Actor) {
   need(actor, 'seo.audit.view');
-  await syncSeoRules(prisma);
-  return prisma.seoRule.findMany({ orderBy: [{ category: 'asc' }, { code: 'asc' }], select: { code: true, title: true, category: true, severity: true, enabled: true, description: true } });
+  const rows = await prisma.seoRule.findMany({ select: { code: true, enabled: true } });
+  const enabled = new Map(rows.map((row) => [row.code, row.enabled]));
+  return RULES.map((rule) => ({ ...rule, enabled: enabled.get(rule.code) ?? true }))
+    .sort((a, b) => a.category.localeCompare(b.category) || a.code.localeCompare(b.code));
 }
 
 export async function setRuleEnabled(actor: Actor, code: string, enabled: boolean): Promise<void> {
   need(actor, 'seo.config');
-  if (!(await prisma.seoRule.findUnique({ where: { code }, select: { code: true } }))) throw new ServiceError('not_found', 'Rule not found');
-  await prisma.seoRule.update({ where: { code }, data: { enabled } });
+  const rule = Object.hasOwn(RULE_BY_CODE, code) ? RULE_BY_CODE[code] : undefined;
+  if (!rule) throw new ServiceError('not_found', 'Rule not found');
+  await prisma.seoRule.upsert({
+    where: { code },
+    create: {
+      code, enabled, group: rule.category, category: rule.category, title: rule.title,
+      severity: rule.severity, description: rule.description, defaultKind: rule.kind,
+    },
+    update: { enabled },
+  });
   await audit(actor.id, 'seo.rule.toggle', 'seo_rule', code, enabled ? 'enabled' : 'disabled');
 }
 
@@ -168,6 +379,43 @@ export async function updateSeoThresholds(actor: Actor, raw: ThresholdsInput): P
   const v = ThresholdsInput.parse(raw);
   await prisma.seoConfig.upsert({ where: { key: 'thresholds' }, update: { value: v, updatedById: actor.id }, create: { key: 'thresholds', value: v, updatedById: actor.id } });
   await audit(actor.id, 'seo.config.thresholds', 'seo_config', 'thresholds');
+}
+
+/* ---------------- SEO-INT-02 §3 — automatic-eligibility configuration -------- */
+
+const IndexingPolicyInput = z.object({
+  minPublishedArticles: z.number().int()
+    .min(MIN_PUBLISHED_ARTICLES_RANGE.min)
+    .max(MIN_PUBLISHED_ARTICLES_RANGE.max),
+});
+export type IndexingPolicyInput = z.input<typeof IndexingPolicyInput>;
+
+/**
+ * Read the configured automatic-eligibility minimum, for the ADMIN screen.
+ *
+ * It reuses the EXISTING `SeoConfig` store, under its own key, exactly as
+ * `getSeoThresholds` does — no second settings store. The public, unauthorized
+ * read used by pages and the sitemap is `readIndexingPolicyConfig`
+ * (lib/cms/indexingPolicySettings.ts); both normalise through the same pure
+ * function, so an admin screen and a public page can never disagree about what
+ * the stored value means.
+ */
+export async function getIndexingPolicyConfig(actor: Actor): Promise<IndexingPolicyConfig> {
+  need(actor, 'seo.audit.view');
+  const row = await prisma.seoConfig.findUnique({ where: { key: INDEXING_POLICY_CONFIG_KEY } });
+  return normalizeIndexingPolicyConfig(row?.value);
+}
+
+export async function updateIndexingPolicyConfig(actor: Actor, raw: IndexingPolicyInput): Promise<void> {
+  need(actor, 'seo.config');
+  const v = IndexingPolicyInput.parse(raw);
+  await prisma.seoConfig.upsert({
+    where: { key: INDEXING_POLICY_CONFIG_KEY },
+    update: { value: v, updatedById: actor.id },
+    create: { key: INDEXING_POLICY_CONFIG_KEY, value: v, updatedById: actor.id },
+  });
+  await audit(actor.id, 'seo.config.indexing-policy', 'seo_config', INDEXING_POLICY_CONFIG_KEY,
+    `minPublishedArticles=${v.minPublishedArticles}`);
 }
 
 export async function getFindingDetail(actor: Actor, id: string) {

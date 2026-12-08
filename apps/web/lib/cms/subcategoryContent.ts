@@ -6,6 +6,8 @@ import { sectionCategorySlug } from '../content';
 import type { Article } from '../../types';
 import { PRIMARY_SECTIONS } from '../../config/routes';
 import { hasMeaningfulEditorialContent } from '../content/editorialText';
+import { DEFAULT_INDEXING_POLICY_CONFIG } from '../seo/indexingPolicyConfig';
+import { readIndexingPolicyConfig } from './indexingPolicySettings';
 
 /**
  * The public subcategory archive — `/<subcategory>/`.
@@ -16,8 +18,17 @@ import { hasMeaningfulEditorialContent } from '../content/editorialText';
  * that decides what such a page contains and whether it may be indexed.
  */
 
-/** The number of published articles that makes an archive indexable on its own. */
-export const SUBCATEGORY_INDEX_THRESHOLD = 3;
+/**
+ * The number of published articles that makes an archive indexable on its own.
+ *
+ * SEO-INT-02 §3 — this is now the DEFAULT, not the only value. An administrator
+ * can raise or lower it (`SeoConfig` key `indexing-policy`, read by
+ * `readIndexingPolicyConfig`), and every caller that knows the configured value
+ * passes it as `minPublishedArticles`. The constant stays exported because it
+ * is the safe fallback used whenever the configuration is unavailable, and
+ * because it is the value every existing caller behaves as before with.
+ */
+export const SUBCATEGORY_INDEX_THRESHOLD = DEFAULT_INDEXING_POLICY_CONFIG.minPublishedArticles;
 
 /**
  * SEO-01 — the ONE rule deciding whether a subcategory archive may be indexed.
@@ -97,12 +108,53 @@ export function isSubcategoryArchiveIndexable(input: {
    * whether it holds prose.
    */
   guide?: unknown;
+  /**
+   * SEO-INT-02 §3 — the ADMIN-CONFIGURED minimum published-article count.
+   * Omitted (or non-positive) falls back to the default, so every existing
+   * caller keeps the behaviour it had.
+   *
+   * The separate "at least one published article" floor below is NOT this
+   * setting and stays fixed: an archive listing nothing is an empty page, and
+   * an empty page must not become indexable at any threshold.
+   */
+  minPublishedArticles?: number | null;
 }): boolean {
+  const threshold = typeof input.minPublishedArticles === 'number' && input.minPublishedArticles > 0
+    ? input.minPublishedArticles
+    : SUBCATEGORY_INDEX_THRESHOLD;
   if (input.archived) return false;
   if (input.publishedArticleCount < 1) return false;
-  if (input.publishedArticleCount >= SUBCATEGORY_INDEX_THRESHOLD) return true;
+  if (input.publishedArticleCount >= threshold) return true;
   return hasMeaningfulEditorialContent(input.intro)
     || hasMeaningfulEditorialContent(input.guide);
+}
+
+/**
+ * SEO-INT-02 — which part of `isSubcategoryArchiveIndexable` is MANDATORY.
+ *
+ * The rule has always had three parts, and they are not the same kind of rule:
+ *
+ *   archived                      → a mandatory protection. The page is
+ *                                   withdrawn, so no owner preference may
+ *                                   index it.
+ *   no published article          → an empty placeholder, likewise mandatory
+ *                                   (§2 forbids an empty page becoming
+ *                                   indexable).
+ *   below the article threshold   → an EDITORIAL thin-content restriction, and
+ *                                   the one an explicit INDEX preference may
+ *                                   lift.
+ *
+ * Returning them separately is what lets the resolver honour that difference;
+ * `isSubcategoryArchiveIndexable` is unchanged and still answers the combined
+ * question for every existing caller.
+ */
+export function subcategoryIndexProtection(input: {
+  archived: boolean;
+  publishedArticleCount: number;
+}): 'archived' | 'empty-placeholder' | null {
+  if (input.archived) return 'archived';
+  if (input.publishedArticleCount < 1) return 'empty-placeholder';
+  return null;
 }
 
 export interface PublicSubcategory {
@@ -133,6 +185,13 @@ export interface PublicSubcategory {
    * matching the discipline archive convention.
    */
   indexable: boolean;
+  /**
+   * SEO-INT-02 — the mandatory part of the rule above, when one applies. The
+   * page passes this to the resolver as `protection`, so an owner INDEX
+   * preference can lift the thin-content restriction and can never lift
+   * "archived" or "nothing published".
+   */
+  indexProtection: 'archived' | 'empty-placeholder' | null;
 }
 
 function sectionForCategory(categoryName: string): { name: string; path: string; slug: string } {
@@ -158,8 +217,13 @@ export async function getSubcategoryBySlug(slug: string): Promise<PublicSubcateg
   // page already loads for `EntityIntro`.
   const introRow = await prisma.entitySeo.findUnique({
     where: { entityType_entityId: { entityType: 'SUBCATEGORY', entityId: row.id } },
-    select: { intro: true },
+    // SEO-INT-02 — the unified preferences come from the same row, so the
+    // archive's robots are resolved from one read rather than two.
+    select: { intro: true, noindex: true, indexPolicy: true, followPolicy: true, canonicalOverride: true },
   });
+
+  // SEO-INT-02 §3 — the configured minimum, memoised per request.
+  const indexingConfig = await readIndexingPolicyConfig();
 
   const articles = (
     await prisma.article.findMany({
@@ -188,6 +252,11 @@ export async function getSubcategoryBySlug(slug: string): Promise<PublicSubcateg
       // SEO-INT-01A — the same `guide` the view renders below, so the page's
       // own copy and its indexability cannot disagree about what exists.
       guide: row.guide,
+      minPublishedArticles: indexingConfig.minPublishedArticles,
+    }),
+    indexProtection: subcategoryIndexProtection({
+      archived: !!row.archivedAt,
+      publishedArticleCount: articles.length,
     }),
   };
 }

@@ -6,8 +6,19 @@ import { Actor, audit } from './guard';
 import { ServiceError } from './articleService';
 import { requireEntityPerm, assertEntityExists } from './landingEntities';
 import { SITE_URL, buildMetadata } from '../seo';
-import { combineRobots, EDITOR_NOINDEX, INDEX_FOLLOW, LEGACY_NOINDEX, NOINDEX_FOLLOW } from '../seo/robots';
+import { robotsToString } from '../seo/robots';
 import { normalizeSameSiteCanonical } from '../seo/canonical';
+import {
+  resolveSeoPolicy,
+  INDEXING_PREFERENCES,
+  FOLLOWING_PREFERENCES,
+  type IndexingPreference,
+  type FollowingPreference,
+  type MandatoryProtection,
+  type ResolvedSeoPolicy,
+  storedIndexingPreference,
+  storedFollowingPreference,
+} from '../seo/policy';
 
 /**
  * Editor-controlled SEO overrides for landing entities (Batch 11). Public reads are
@@ -47,6 +58,17 @@ const Input = z.object({
   ogTitle: z.string().max(160).optional().nullable(),
   ogDescription: z.string().max(320).optional().nullable(),
   noindex: z.boolean().default(false),
+  /**
+   * SEO-INT-02 — the unified indexing and link-following preferences.
+   *
+   * OPTIONAL, and ABSENT MEANS "LEAVE ALONE" (as `ogTitle`/`ogDescription`
+   * already do), because not every existing form sends them. A form that sends
+   * only the legacy `noindex` boolean still works: `upsertEntitySeo` derives
+   * `indexPolicy` from it (true → NOINDEX, false → AUTO, never INDEX) so the
+   * two can never contradict each other in the row.
+   */
+  indexing: z.enum(INDEXING_PREFERENCES).optional(),
+  following: z.enum(FOLLOWING_PREFERENCES).optional(),
   intro: z.string().max(4000).regex(/^[^<>]*$/s, 'HTML is not allowed').optional().nullable(),
 });
 export type EntitySeoInput = z.input<typeof Input>;
@@ -62,12 +84,31 @@ export async function upsertEntitySeo(actor: Actor, entityType: LandingEntityTyp
   await assertEntityExists(entityType, entityId);
   const v = Input.parse(raw);
   validateCanonicalOverride(v.canonicalOverride);
+  /**
+   * SEO-INT-02 — the two preferences and the legacy mirror are written TOGETHER
+   * so they cannot disagree.
+   *
+   *   `indexing` sent      → it decides, and `noindex` mirrors it
+   *                          (`noindex = indexing === 'NOINDEX'`).
+   *   `indexing` absent    → the legacy `noindex` boolean decides:
+   *                          true → NOINDEX, false → AUTO. NEVER 'INDEX': a
+   *                          form that merely did not tick "noindex" has not
+   *                          asked to force-index a thin page.
+   *
+   * `noindex` is kept because published Info Page snapshots embed `seo.noindex`
+   * in their JSON, and older snapshots must keep resolving without any rewrite
+   * of stored content.
+   */
+  const indexPolicy: IndexingPreference = v.indexing ?? (v.noindex ? 'NOINDEX' : 'AUTO');
+  const followPolicy: FollowingPreference = v.following ?? 'AUTO';
   const data = {
     seoTitle: v.seoTitle?.trim() || null,
     metaDescription: v.metaDescription?.trim() || null,
     canonicalOverride: v.canonicalOverride?.trim() || null,
     ogImage: v.ogImage?.trim() || null,
-    noindex: v.noindex,
+    noindex: indexPolicy === 'NOINDEX',
+    indexPolicy,
+    followPolicy,
     intro: v.intro?.trim() || null,
     updatedById: actor.id,
     // Three-state: absent leaves the stored value, empty clears it, text replaces it.
@@ -79,8 +120,62 @@ export async function upsertEntitySeo(actor: Actor, entityType: LandingEntityTyp
     create: { entityType, entityId, ...data },
     update: data,
   });
-  await audit(actor.id, 'entity.seo.upsert', 'entity_seo', `${entityType}:${entityId}`, v.noindex ? 'noindex' : 'index');
+  await audit(actor.id, 'entity.seo.upsert', 'entity_seo', `${entityType}:${entityId}`, `index:${indexPolicy} follow:${followPolicy}`);
   return row;
+}
+
+/**
+ * SEO-INT-02 — updates ONLY the two indexing preferences, preserving every
+ * other SEO override. The legacy `noindex` mirror is written from the indexing
+ * preference, so the row stays self-consistent.
+ */
+export async function setEntitySeoIndexingPolicy(
+  actor: Actor,
+  entityType: LandingEntityType,
+  entityId: string,
+  prefs: { indexing: IndexingPreference; following: FollowingPreference },
+): Promise<EntitySeo> {
+  requireEntityPerm(actor, entityType);
+  await assertEntityExists(entityType, entityId);
+  const data = {
+    indexPolicy: prefs.indexing,
+    followPolicy: prefs.following,
+    noindex: prefs.indexing === 'NOINDEX',
+    updatedById: actor.id,
+  };
+  const row = await prisma.entitySeo.upsert({
+    where: { entityType_entityId: { entityType, entityId } },
+    create: { entityType, entityId, ...data },
+    update: data,
+  });
+  await audit(
+    actor.id, 'entity.seo.upsert', 'entity_seo', `${entityType}:${entityId}`,
+    `index:${prefs.indexing} follow:${prefs.following}`,
+  );
+  return row;
+}
+
+/** Apply a confirmed live policy without rewriting metadata or draft snapshots. */
+export async function applyLiveEntitySeoPolicy(
+  actor: Actor, entityType: LandingEntityType, entityId: string, expectedUpdatedAt: string | null,
+  indexing: IndexingPreference, following: FollowingPreference,
+): Promise<void> {
+  if (entityType === 'AUTHOR' || entityType === 'INFO_PAGE') throw new ServiceError('forbidden', 'Use this page’s existing editor.');
+  requireEntityPerm(actor, entityType);
+  await assertEntityExists(entityType, entityId);
+  const data = { indexPolicy: indexing, followPolicy: following, noindex: indexing === 'NOINDEX', updatedById: actor.id };
+  await prisma.$transaction(async (tx) => {
+    if (expectedUpdatedAt === null) {
+      const created = await tx.entitySeo.createMany({ data: [{ entityType, entityId, ...data }], skipDuplicates: true });
+      if (!created.count) throw new ServiceError('conflict', 'SEO settings changed after preview.');
+    } else {
+      const updated = await tx.entitySeo.updateMany({ where: { entityType, entityId, updatedAt: new Date(expectedUpdatedAt) }, data });
+      if (!updated.count) throw new ServiceError('conflict', 'SEO settings changed after preview.');
+    }
+    await tx.auditLog.create({
+      data: { actorId: actor.id, action: 'entity.seo.upsert', entityType: 'entity_seo', entityId: `${entityType}:${entityId}`, detail: `index:${indexing} follow:${following}` },
+    });
+  });
 }
 
 /** Updates only the indexing flag while preserving the other SEO overrides. */
@@ -92,10 +187,14 @@ export async function setEntitySeoNoindex(
 ): Promise<EntitySeo> {
   requireEntityPerm(actor, entityType);
   await assertEntityExists(entityType, entityId);
+  // SEO-INT-02 — the unified preference moves with the legacy boolean, so this
+  // older entry point cannot leave the two fields contradicting each other.
+  // `false` becomes AUTO, never INDEX.
+  const indexPolicy: IndexingPreference = noindex ? 'NOINDEX' : 'AUTO';
   const row = await prisma.entitySeo.upsert({
     where: { entityType_entityId: { entityType, entityId } },
-    create: { entityType, entityId, noindex, updatedById: actor.id },
-    update: { noindex, updatedById: actor.id },
+    create: { entityType, entityId, noindex, indexPolicy, updatedById: actor.id },
+    update: { noindex, indexPolicy, updatedById: actor.id },
   });
   await audit(actor.id, 'entity.seo.upsert', 'entity_seo', `${entityType}:${entityId}`, noindex ? 'noindex' : 'index');
   return row;
@@ -131,28 +230,152 @@ export interface DerivedMeta {
    * archives, whose outbound links are real. Ignored unless `derivedNoindex`.
    */
   derivedNoindexKeepsFollow?: boolean;
+  /**
+   * SEO-INT-02 — a MANDATORY protection an owner may not lift (draft, private,
+   * archived, preview, non-production, a route that does not exist, an empty
+   * placeholder). Distinct from `derivedNoindex`, which is the editorial
+   * thin-content rule an explicit INDEX preference MAY lift.
+   */
+  protection?: MandatoryProtection | null;
+  /** SEO-INT-02 — set false where owner PROMOTION must not apply at all. */
+  overridable?: boolean;
+  /**
+   * SEO-INT-02 — keep `follow` while `protection` applies. Supplied only where
+   * a route's existing directive differs from the protection's default.
+   */
+  protectionKeepsFollow?: boolean;
+  /** SEO-INT-02 — the page type's global default. Default true (indexed). */
+  typeDefaultIndex?: boolean;
 }
+
+/** The EntitySeo fields the unified resolver reads. A null row means "no overrides". */
+export type EntitySeoPolicyFields = Pick<EntitySeo, 'noindex' | 'indexPolicy' | 'followPolicy' | 'canonicalOverride'>;
+
+/**
+ * SEO-INT-02 — THE single resolution of a landing entity's indexing policy.
+ *
+ * Both the public page (through `mergeSeoMeta`) and the admin editors (through
+ * `describeEntitySeoPolicy`) call this, so what an operator is shown is what
+ * the page emits. The legacy `noindex` boolean is NOT consulted here: the row's
+ * `indexPolicy` is authoritative and is kept in step with it on every write,
+ * and a row written before the migration was backfilled from it.
+ */
+export function resolveEntityPolicy(
+  seo: Partial<EntitySeoPolicyFields> | null,
+  d: DerivedMeta,
+  siteUrl: string = SITE_URL,
+): ResolvedSeoPolicy {
+  return resolveSeoPolicy(
+    {
+      path: d.path,
+      // A mandatory protection is stated through `protection`; a page that
+      // reaches metadata generation is otherwise being rendered publicly.
+      published: true,
+      protection: d.protection ?? null,
+      ...(d.protectionKeepsFollow === undefined ? {} : { protectionKeepsFollow: d.protectionKeepsFollow }),
+      contentEligible: d.derivedNoindex ? false : true,
+      contentEligibleKeepsFollow: d.derivedNoindexKeepsFollow === true,
+      overridable: d.overridable !== false,
+      typeDefaultIndex: d.typeDefaultIndex !== false,
+      indexing: storedIndexingPreference(seo),
+      following: storedFollowingPreference(seo),
+      canonical: resolveCanonical(seo?.canonicalOverride),
+    },
+    siteUrl,
+  );
+}
+
+/**
+ * Merge editor SEO overrides onto a page's derived metadata, for `buildMetadata`.
+ * Overrides fall back to derived values.
+ *
+ * SEO-INT-02 — robots now come from the ONE resolver (`resolveEntityPolicy`),
+ * replacing the local `combineRobots` chain. Behaviour for every existing row
+ * is unchanged, because a row with no explicit preference resolves to AUTO:
+ *
+ *   derived thin-content noindex, AUTO   → noindex, nofollow  (as LEGACY_NOINDEX)
+ *   ditto with `derivedNoindexKeepsFollow` → noindex, follow   (as NOINDEX_FOLLOW)
+ *   owner NOINDEX on an eligible page    → noindex, follow     (as EDITOR_NOINDEX)
+ *   nothing restricting                  → index, follow
+ *
+ * What is NEW is that an explicit owner INDEX lifts the thin-content rule — and
+ * still cannot lift a `protection`, which is exactly Safeguard 2 restated:
+ * an owner can never force-index a private, draft, unpublished, archived,
+ * inaccessible, preview or non-production page.
+ */
 export function mergeSeoMeta(seo: EntitySeo | null, d: DerivedMeta): Parameters<typeof buildMetadata>[0] {
   const canonical = resolveCanonical(seo?.canonicalOverride) ?? undefined;
+  const policy = resolveEntityPolicy(seo, d);
   return {
     title: seo?.seoTitle?.trim() || d.title,
     description: seo?.metaDescription?.trim() || d.description,
     path: d.path,
     image: seo?.ogImage?.trim() || d.image,
     type: d.type,
-    robots: combineRobots(
-      d.derivedNoindex
-        ? (d.derivedNoindexKeepsFollow ? NOINDEX_FOLLOW : LEGACY_NOINDEX)
-        : INDEX_FOLLOW,
-      seo?.noindex ? EDITOR_NOINDEX : INDEX_FOLLOW,
-    ),
+    robots: policy.robots,
     canonical,
   };
 }
 
-/** Whether a landing entity is indexable: content-based eligibility AND not editor-noindex. */
-export function isLandingIndexable(seo: EntitySeo | null, contentIndexable: boolean): boolean {
-  return contentIndexable && !(seo?.noindex);
+/** What an admin editor shows for a page's unified indexing policy. */
+export interface EntitySeoPolicyView {
+  indexing: IndexingPreference;
+  following: FollowingPreference;
+  /** e.g. "index, follow". */
+  effectiveRobots: string;
+  source: ResolvedSeoPolicy['source'];
+  reasonCode: ResolvedSeoPolicy['reasonCode'];
+  explanation: string;
+  overrideAvailable: boolean;
+  mandatoryProtection: MandatoryProtection | null;
+  sitemapEligible: boolean;
+  sitemapExclusionReason: ResolvedSeoPolicy['sitemapExclusionReason'];
+}
+
+/**
+ * SEO-INT-02 §4 — the admin-facing projection of the resolver, so every editor
+ * displays the stored preferences, the effective robots, the deciding level,
+ * the explanation, sitemap eligibility and any mandatory restriction from the
+ * SAME computation the public page uses.
+ */
+export function describeEntitySeoPolicy(
+  seo: Partial<EntitySeoPolicyFields> | null,
+  d: DerivedMeta,
+  siteUrl: string = SITE_URL,
+): EntitySeoPolicyView {
+  const r = resolveEntityPolicy(seo, d, siteUrl);
+  return {
+    indexing: r.indexingPreference,
+    following: r.followingPreference,
+    effectiveRobots: robotsToString(r.robots),
+    source: r.source,
+    reasonCode: r.reasonCode,
+    explanation: r.explanation,
+    overrideAvailable: r.overrideAvailable,
+    mandatoryProtection: r.mandatoryProtection,
+    sitemapEligible: r.sitemapEligible,
+    sitemapExclusionReason: r.sitemapExclusionReason,
+  };
+}
+
+/**
+ * Whether a landing entity is indexable: content-based eligibility AND the
+ * owner's indexing preference.
+ *
+ * SEO-INT-02: an explicit INDEX preference now makes an entity indexable even
+ * when `contentIndexable` is false, because that restriction is editorial. It
+ * is the CALLER's job to pass `contentIndexable: false` only for editorial
+ * eligibility — a mandatory protection must be expressed as `protection` and
+ * resolved through `resolveEntityPolicy`, where no preference can lift it.
+ */
+export function isLandingIndexable(
+  seo: Pick<EntitySeo, 'noindex' | 'indexPolicy'> | null,
+  contentIndexable: boolean,
+): boolean {
+  const pref = storedIndexingPreference(seo);
+  if (pref === 'NOINDEX') return false;
+  if (pref === 'INDEX') return true;
+  return contentIndexable;
 }
 
 /** Internal cleanup — called from the owning entity's delete path to avoid orphans. */

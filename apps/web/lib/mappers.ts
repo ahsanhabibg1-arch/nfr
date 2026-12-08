@@ -293,6 +293,9 @@ export function toArticle(row: ArticleWithRelations): Article {
           canonicalUrl: row.seo.canonicalUrl ?? undefined,
           ogImage: row.seo.ogImage ?? undefined,
           robots: row.seo.robots ?? undefined,
+          // SEO-INT-02 — the unified preferences the resolver reads.
+          indexPolicy: row.seo.indexPolicy ?? undefined,
+          followPolicy: row.seo.followPolicy ?? undefined,
           storedTitle: row.seo.seoTitle?.trim() || undefined,
           storedDescription: row.seo.metaDescription?.trim() || undefined,
         }

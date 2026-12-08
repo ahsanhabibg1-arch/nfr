@@ -30,6 +30,9 @@ export default async function Page() {
     select: {
       entityId: true, seoTitle: true, metaDescription: true, canonicalOverride: true,
       ogImage: true, ogTitle: true, ogDescription: true, noindex: true,
+      // SEO-INT-02 — the unified preferences, so the workspace's control shows
+      // the stored decision rather than re-deriving it from the mirror.
+      indexPolicy: true, followPolicy: true,
     },
   });
   const authorSeo: Record<string, AuthorSeoValues> = {};
