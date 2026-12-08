@@ -134,7 +134,28 @@ describe('Stage 09 Task K — no security control was weakened', () => {
 
   it('admin and api responses are still uncacheable', () => {
     expect(config).toContain(`{ source: '/admin/:path*', headers: [{ key: 'Cache-Control', value: 'private, no-store, max-age=0' }] }`);
-    expect(config).toContain(`{ source: '/api/:path*', headers: [{ key: 'Cache-Control', value: 'no-store' }] }`);
+    /*
+      SEO-INT-01A-FIX — this assertion used to pin the literal
+      `{ source: '/api/:path*', ... }`, which SPEED-04B replaced with a negative
+      lookahead so that `/api/media/` could keep the PER-ASSET policy its own
+      handler decides (`public, max-age=31536000, s-maxage=3600, immutable` for
+      a PUBLIC+READY asset, `private, no-store` for everything else, including
+      every refusal). The blanket rule had been overriding that handler, so
+      every CMS image was re-fetched from the origin.
+
+      The control this test exists to guard is unchanged: every API path that is
+      NOT media still answers `no-store`. What changed is only how the rule is
+      spelled, so the assertion now pins the pattern and its value rather than
+      one exact line — and separately pins the exception, so quietly widening
+      the lookahead to exempt another route still fails here.
+    */
+    expect(config).toContain(`{ source: '/api/:path((?!media/).*)', headers: [{ key: 'Cache-Control', value: 'no-store' }] }`);
+    // The ONLY exempted prefix is media; nothing else may be carved out.
+    const exemptions = [...config.matchAll(/source: '\/api\/:path\(\(\?!([^)]*)\)\.\*\)'/g)].map((m) => m[1]);
+    expect(exemptions).toEqual(['media/']);
+    // And no rule may re-impose a static cache policy on the media route,
+    // which serves draft and archived assets through the same path.
+    expect(config).not.toMatch(/source: '\/api\/media/);
   });
 
   it('legal page HTML is sanitized before storage', () => {

@@ -284,7 +284,24 @@ export async function getLandingDetail(actor: Actor, entityType: LandingEntityTy
   else if (entityType === 'CATEGORY') { const c = await prisma.category.findUniqueOrThrow({ where: { id: entityId }, select: { name: true, slug: true } }); label = c.name; publicUrl = categoryArchiveUrl(c.slug); }
   else if (entityType === 'VENUE') { const v = await prisma.venue.findUniqueOrThrow({ where: { id: entityId }, select: { name: true, slug: true } }); label = v.name; publicUrl = `/venues/${v.slug}/`; }
   else if (entityType === 'COMPETITOR') { const c = await prisma.competitor.findUniqueOrThrow({ where: { id: entityId }, select: { fullName: true, slug: true } }); label = c.fullName; publicUrl = `/competitors/${c.slug}/`; }
-  else if (entityType === 'SECTION') { const s = PRIMARY_SECTIONS[entityId]; if (s) { label = s.name; publicUrl = s.path; } }
+  /*
+    SEO-INT-01A-FIX — `Object.hasOwn` guards the READ as well.
+
+    `assertEntityExists` above now rejects a prototype key, so this line is no
+    longer reachable with one. It is still written this way because the bug was
+    never the existence check alone: a bare `PRIMARY_SECTIONS[entityId]` lookup
+    yields a truthy `Object`/`Object.prototype`/function for an inherited key,
+    and `if (s)` waves it through. Keeping the own-property test here means a
+    future caller that reaches this function without the assertion cannot
+    resurrect the same broken detail.
+  */
+  else if (entityType === 'SECTION') {
+    if (Object.hasOwn(PRIMARY_SECTIONS, entityId)) {
+      const s = PRIMARY_SECTIONS[entityId];
+      label = s.name;
+      publicUrl = s.path;
+    }
+  }
   /*
     SEO-INT-01A (Task A-4) — SUBCATEGORY and INFO_PAGE had no branch here.
 

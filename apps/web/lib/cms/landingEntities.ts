@@ -116,7 +116,31 @@ export async function entityExists(t: LandingEntityType, id: string): Promise<bo
     case 'VENUE': return !!(await prisma.venue.findUnique({ where: { id }, select: { id: true } }));
     case 'COMPETITOR': return !!(await prisma.competitor.findUnique({ where: { id }, select: { id: true } }));
     case 'AUTHOR': return !!(await prisma.author.findUnique({ where: { id }, select: { id: true } }));
-    case 'SECTION': return id in PRIMARY_SECTIONS;
+    /*
+      SEO-INT-01A-FIX — `Object.hasOwn`, NOT `in`.
+
+      `PRIMARY_SECTIONS` is an object literal, so `in` consults the prototype
+      chain and answered TRUE for `constructor`, `__proto__`, `toString`,
+      `valueOf` and `hasOwnProperty`. Those ids therefore passed this existence
+      check, and `getLandingDetail` went on to read a prototype MEMBER as if it
+      were a section: `PRIMARY_SECTIONS['constructor']` is the `Object`
+      constructor, which is truthy, so the editor was handed a detail with no
+      label and no public URL. The admin page returned HTTP 200 rendering
+      neither an editor, nor a notice, nor the empty state — the exact
+      "a selection always resolves or says why" invariant this module exists to
+      hold. A real unknown id (`nope`) was rejected correctly all along; only
+      the five inherited keys slipped through.
+
+      It also gated the mutations: `upsertEntitySeo` and `createFaq` both call
+      `assertEntityExists`, so an `EntitySeo` or `EntityFaq` row could have been
+      written against a section that does not exist — the orphan this file's
+      header promises cannot happen.
+
+      `Object.hasOwn` asks the question that was always meant: is this one of
+      OUR keys. Every genuine section id is an own property, so no real
+      selection changes behaviour.
+    */
+    case 'SECTION': return Object.hasOwn(PRIMARY_SECTIONS, id);
     default: return false;
   }
 }
