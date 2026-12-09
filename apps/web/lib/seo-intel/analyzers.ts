@@ -26,7 +26,19 @@ export interface ArticleInv {
   heroImageUrl: string | null; publishedAt: Date | null; robots: string; seoTitle: string | null;
   metaDescription: string | null; canonicalUrl: string | null; ogImage: string | null;
   imageAltText: string | null; imageSeoTitle: string | null;
+  /**
+   * SEO-INT-06: `bodyWords` is EDITORIAL words — prose from every prose block
+   * type, with media metadata, source links, disclosures, embeds and CTAs
+   * excluded (`lib/seo-intel/editorialText.ts`). It used to count `paragraph`
+   * blocks alone, which is why bodies written as lists or tables measured 0.
+   */
   headings: string[]; bodyWords: number; internalLinks: string[];
+  /** How many blocks carried editorial text. Optional for hand-built inventories. */
+  editorialBlocks?: number;
+  /** `globalBlockRef` blocks: body content stored centrally rather than inline. */
+  referencedBlocks?: number;
+  /** Media / embed / CTA / disclosure blocks present (never editorial text). */
+  mediaBlocks?: number;
   /**
    * Batch 06 — every link in the body, with its anchor text and the block it
    * came from. Read from the fields that carry links rather than scraped from
@@ -111,7 +123,32 @@ export function analyzeArticles(inv: Inventory, t: Thresholds): RawFinding[] {
     }
     if (!wordish(a.excerpt)) out.push(F('ART_NO_EXCERPT', 'No editorial excerpt/summary.'));
     if (!a.categoryId) out.push(F('ART_NO_CATEGORY', 'No primary category assigned.'));
-    if (a.bodyWords < t.minBodyWords) out.push(F('ART_EMPTY_BODY', `Body has ~${a.bodyWords} words (minimum guidance ${t.minBodyWords}).`, { detail: { words: a.bodyWords } }));
+    /**
+     * SEO-INT-06 Task 02 — EMPTY and SHORT are different findings.
+     *
+     * `bodyWords` now counts editorial prose from every prose block type
+     * (lib/seo-intel/editorialText.ts), not just `paragraph`, so a body
+     * written as headings, lists, callouts, quotes, tables, FAQs or footnotes
+     * is no longer measured as zero. Image captions, credits, source links,
+     * disclosures, embeds and CTA blocks are excluded: they are markup and
+     * metadata, not the piece.
+     *
+     * Zero editorial words IS a defect — there is nothing to index. Fewer
+     * words than the HOUSE GUIDANCE minimum is a recommendation about a short
+     * piece, and it is reported as such rather than as a confirmed failure.
+     */
+    const editorialBlocks = a.editorialBlocks ?? (a.bodyWords > 0 ? 1 : 0);
+    if (a.bodyWords === 0) {
+      out.push(F('ART_EMPTY_BODY',
+        a.referencedBlocks
+          ? `No block carries editorial text. ${a.referencedBlocks} Global Block reference(s) are present, so some body content may be stored centrally — open the article to confirm what a reader sees.`
+          : `No block carries editorial text${a.mediaBlocks ? ` (${a.mediaBlocks} media/embed block(s) present, which are not counted as editorial text)` : ''}.`,
+        { detail: { words: 0, editorialBlocks: 0, referencedBlocks: a.referencedBlocks ?? 0, mediaBlocks: a.mediaBlocks ?? 0 } }));
+    } else if (a.bodyWords < t.minBodyWords) {
+      out.push(F('ART_THIN_BODY',
+        `Body has ${a.bodyWords} editorial word(s) across ${editorialBlocks} block(s); the configured guidance minimum is ${t.minBodyWords}. Guidance only — this is not a confirmed indexing failure.`,
+        { detail: { words: a.bodyWords, editorialBlocks, threshold: t.minBodyWords, guidance: true } }));
+    }
     if (a.headings.length === 0 && a.bodyWords > t.minBodyWords) out.push(F('ART_HEADING_HIERARCHY', 'Body has no section headings.'));
     const dupHead = a.headings.map((h) => h.trim().toLowerCase()).filter((h, i, arr) => h && arr.indexOf(h) !== i);
     if (dupHead.length) out.push(F('ART_DUP_HEADINGS', `Duplicate heading text: "${dupHead[0]}".`));
@@ -326,18 +363,27 @@ export function analyzeInternalLinks(inv: Inventory, siteUrl: string = SITE_URL)
 // ---------------- Rodeo entity (§11) ----------------
 export function analyzeRodeoEntities(inv: Inventory): RawFinding[] {
   const out: RawFinding[] = [];
-  // Duplicate slugs across all rodeo entity types.
-  const slugOwners = new Map<string, string[]>();
-  const add = (slug: string, who: string) => slugOwners.set(slug, [...(slugOwners.get(slug) || []), who]);
-  for (const h of inv.hubs) add(h.slug, `hub:${h.id}`);
-  for (const e of inv.events) add(e.slug, `event:${e.id}`);
-  for (const ed of inv.editions) add(ed.slug, `edition:${ed.id}`);
-  for (const d of inv.disciplines) add(d.slug, `discipline:${d.id}`);
-  for (const v of inv.venues) add(v.slug, `venue:${v.id}`);
-  for (const [slug, owners] of slugOwners) if (owners.length > 1) out.push({ ruleCode: 'RODEO_DUP_SLUG', entityType: 'rodeo_entity', entityId: slug, evidence: `Slug "${slug}" is used by ${owners.length} entities: ${owners.join(', ')}.`, discriminator: slug });
+  // Route conflicts are about complete public URLs, not bare slugs. Editions
+  // are scoped by their parent event, and disciplines/venues have namespaces.
+  const eventSlug = new Map(inv.events.map((event) => [event.id, event.slug]));
+  const routeOwners = new Map<string, string[]>();
+  const add = (path: string, owner: string) => routeOwners.set(path, [...(routeOwners.get(path) ?? []), owner]);
+  for (const h of inv.hubs) add(`/rodeo-events/${h.slug}/`, `hub:${h.id}`);
+  for (const e of inv.events) add(`/rodeo-events/${e.slug}/`, `event:${e.id}`);
+  for (const ed of inv.editions) {
+    const parent = eventSlug.get(ed.eventId);
+    if (parent) add(`/rodeo-events/${parent}/${ed.slug}/`, `edition:${ed.id}`);
+  }
+  for (const d of inv.disciplines) add(`/disciplines/${d.slug}/`, `discipline:${d.id}`);
+  for (const v of inv.venues) add(`/venues/${v.slug}/`, `venue:${v.id}`);
+  for (const [path, owners] of routeOwners) if (owners.length > 1) out.push({
+    ruleCode: 'RODEO_DUP_SLUG', entityType: 'rodeo_entity', entityId: path, affectedUrl: path,
+    evidence: `Public route "${path}" is claimed by ${owners.length} entities: ${owners.join(', ')}.`,
+    discriminator: path, detail: { path, owners },
+  });
   for (const e of inv.events) if (e.editionCount === 0) out.push({ ruleCode: 'RODEO_EVENT_NO_EDITION', entityType: 'rodeo_event', entityId: e.id, evidence: `Recurring event "${e.name}" has no editions.` });
   for (const ed of inv.editions) {
-    if (ed.articleCount === 0) out.push({ ruleCode: 'RODEO_ORPHAN_EDITION', entityType: 'rodeo_edition', entityId: ed.id, evidence: `Edition "${ed.slug}" of ${ed.eventName} has no articles.` });
+    if (ed.articleCount === 0 && (!ed.year || ed.year <= inv.currentYear)) out.push({ ruleCode: 'RODEO_ORPHAN_EDITION', entityType: 'rodeo_edition', entityId: ed.id, evidence: `Edition "${ed.slug}" of ${ed.eventName} has no articles.` });
     if (!ed.venueId && !ed.year) out.push({ ruleCode: 'RODEO_EDITION_NO_VENUE_DATE', entityType: 'rodeo_edition', entityId: ed.id, evidence: `Edition "${ed.slug}" of ${ed.eventName} has no venue or year.` });
   }
   // Article edition/event mismatch: article linked to an edition whose event isn't among the article's events.
@@ -413,8 +459,12 @@ export function runAnalyzers(inv: Inventory, t: Thresholds, scope: AuditScope): 
   }
   if (scope.kind === 'rodeo') return analyzeRodeoEntities(inv);
   if (scope.kind === 'technical') return [...analyzeTechnical(inv), ...analyzeStructuredData(inv)];
-  return [
+  const all = [
     ...analyzeArticles(inv, t), ...analyzeEditorial(inv), ...analyzeTechnical(inv),
     ...analyzeStructuredData(inv), ...analyzeInternalLinks(inv), ...analyzeRodeoEntities(inv), ...analyzeImages(inv),
   ];
+  if (scope.kind === 'finding') return all.filter((finding) =>
+    finding.ruleCode === scope.ruleCode && finding.entityType === scope.entityType &&
+    (finding.entityId ?? null) === (scope.entityId ?? null));
+  return all;
 }

@@ -21,14 +21,18 @@ import {
   DEFAULT_INDEXING_POLICY_CONFIG,
   type IndexingPolicyConfig,
 } from '../../lib/seo/indexingPolicyConfig';
+import { FIX_CLASS_LABELS, HISTORY_EVENT_LABELS, ISSUE_STATE_LABELS } from '../../lib/seo-intel/issueCenter';
+import type { SearchEnginesWorkspace } from '../../lib/cms/searchEngineIntelligenceService';
+import { SearchEnginesWorkspaceView } from './SearchEnginesWorkspace';
 
 interface RuleRow { code: string; title: string | null; category: string; severity: string; enabled: boolean; description: string | null }
 interface Thresholds { seoTitleMin: number; seoTitleMax: number; metaDescMin: number; metaDescMax: number; minBodyWords: number }
-export type SeoTab = 'overview' | 'inventory' | 'issues' | 'rules' | 'settings';
+export type SeoTab = 'overview' | 'inventory' | 'issues' | 'engines' | 'rules' | 'settings';
 interface Filters { findingId?: string; status?: string; severity?: string; category?: string; q?: string; page?: number }
 interface Props {
   tab: SeoTab; query: string; dashboard: SeoDashboard | null; overview: SeoIndexingOverview | null;
   inventory: SeoUrlInventory | null;
+  engines: SearchEnginesWorkspace | null;
   findings: FindingListResult | null; filters: Filters; rules: RuleRow[]; thresholds?: Thresholds;
   /** SEO-INT-02 §3 — the configured automatic-eligibility minimum. */
   indexingPolicy?: IndexingPolicyConfig;
@@ -71,6 +75,15 @@ function IndexingDonut({ total, statuses }: { total?: number; statuses?: SeoInde
   );
 }
 
+function ProviderDonut({ row }: { row: SeoDashboard['searchProviders'][number] }) {
+  const values = [row.indexed, row.notIndexed, row.unknown]; const colors = ['stroke-emerald-600', 'stroke-rose-600', 'stroke-stone-400']; let offset = 0;
+  return <svg viewBox="0 0 84 84" className="size-20 shrink-0 sm:size-24" aria-label={`${row.label}: ${row.indexed} indexed, ${row.notIndexed} not indexed, ${row.unknown} unknown`}>
+    <circle cx="42" cy="42" r="34" fill="none" stroke="var(--color-line)" strokeWidth="8" />
+    {row.denominator > 0 && values.map((value, index) => { const percent = value * 100 / row.denominator; const start = offset; offset += percent; return percent > 0 && <circle key={index} className={colors[index]} cx="42" cy="42" r="34" fill="none" strokeWidth="8" pathLength="100" strokeDasharray={`${percent} ${100 - percent}`} strokeDashoffset={-start} transform="rotate(-90 42 42)" />; })}
+    <text x="42" y="42" textAnchor="middle" dominantBaseline="central" fill="currentColor" className="text-content text-xl font-bold">{row.denominator}</text>
+  </svg>;
+}
+
 function inventoryHref(filters: InventoryFilters = {}) {
   const params = new URLSearchParams({ tab: 'inventory' });
   for (const [key, value] of Object.entries(filters)) if (value !== undefined && value !== '') params.set(key, String(value));
@@ -102,7 +115,7 @@ function Overview({ overview, dashboard, findings }: {
         <div className="flex flex-wrap items-start justify-between gap-2">
           <div>
             <h2 id="seo-current-policy" className="text-base font-bold text-content">Current website policy</h2>
-            <p className="text-xs text-ink-muted">Indexing permission reflects the site directives. Google indexing status is unavailable.</p>
+            <p className="text-xs text-ink-muted">Website permission and stored provider inspection evidence are separate. Imported aggregate reports are not included in these URL counts.</p>
           </div>
           <p className="flex items-center gap-1.5 text-xs text-ink-muted"><Clock3 aria-hidden="true" className="size-3.5" /> Updated <time dateTime={computedAt}>{timestamp(computedAt)}</time></p>
         </div>
@@ -123,8 +136,12 @@ function Overview({ overview, dashboard, findings }: {
               </Link>
             </div>
           </div>
-          {['Google', 'Bing'].map((engine) => <div key={engine} className="flex items-center gap-3 rounded-md border border-line bg-surface-raised p-3">
-            <IndexingDonut /><div><h3 className="text-sm font-semibold text-content">{engine} indexing status</h3><p className="text-xs text-ink-muted">Not Connected / Unknown</p></div>
+          {dashboard.searchProviders.map((engine) => <div key={engine.provider} className="flex items-center gap-3 rounded-md border border-line bg-surface-raised p-3">
+            <ProviderDonut row={engine} /><div><h3 className="text-sm font-semibold text-content">{engine.label} indexing evidence</h3>
+              <p className="text-xs text-content"><strong>{engine.indexed}</strong> indexed · <strong>{engine.notIndexed}</strong> not indexed · <strong>{engine.unknown}</strong> unknown</p>
+              <p className="text-[10px] text-ink-muted">{engine.connected && engine.propertyRef ? `${Math.round(engine.coverage * 100)}% coverage of ${engine.denominator}; ${engine.stale} stale` : `Not connected / Unknown; denominator ${engine.denominator}`}</p>
+              <p className="text-[10px] text-ink-muted">Source: {engine.dataSource}. Evidence {engine.lastEvidenceAt ? timestamp(engine.lastEvidenceAt) : 'never'}; sync {engine.lastSuccessAt ? timestamp(engine.lastSuccessAt) : 'never'}.</p>
+            </div>
           </div>)}
         </div>
         <div className="space-y-2 rounded-md border border-line bg-surface-raised p-4">
@@ -219,11 +236,13 @@ const INVENTORY_CHOICES = [
   ['indexing', 'Indexing status', INDEXING_STATUS_LABELS],
   ['sitemap', 'Sitemap', { included: 'In sitemap', excluded: 'Outside sitemap' }],
   ['canonical', 'Canonical', CANONICAL_LABELS],
+  ['google', 'Google evidence', { INDEXED: 'Indexed', NOT_INDEXED: 'Not indexed', UNKNOWN: 'Unknown', PARTIAL: 'Partial' }],
+  ['bing', 'Bing evidence', { INDEXED: 'Indexed', NOT_INDEXED: 'Not indexed', UNKNOWN: 'Unknown', PARTIAL: 'Partial' }],
   ['size', 'Page size', INVENTORY_PAGE_SIZES, null],
 ] as const;
 
 const ISSUE_CHOICES = [
-  ['status', 'Status', { OPEN: 'Open', IN_PROGRESS: 'In progress', REOPENED: 'Reopened', RESOLVED: 'Resolved', IGNORED: 'Dismissed' }, 'Active'],
+  ['status', 'Status', ISSUE_STATE_LABELS, 'Active'],
   ['severity', 'Severity', Object.fromEntries(Object.keys(SEV_COLOR).map((value) => [value, value]))],
   ['category', 'Category', Object.fromEntries(['content', 'editorial', 'technical', 'structured_data', 'internal_link', 'rodeo_entity', 'image'].map((value) => [value, value.replace('_', ' ')]))],
 ] as const;
@@ -253,6 +272,11 @@ function UrlDetails({ row, onClose }: { row: SeoUrlInventory['rows'][number]; on
     ['Canonical status', CANONICAL_LABELS[row.canonical]],
     ['Canonical target', row.canonicalTarget],
     ['Sitemap', row.sitemap === 'included' ? 'Included' : 'Excluded'],
+    ['Google indexing evidence', row.providerEvidence.google?.verdict ?? 'Unknown / not inspected'],
+    ['Google coverage reason', row.providerEvidence.google?.coverageState],
+    ['Google selected canonical', row.providerEvidence.google?.providerCanonical],
+    ['Bing indexing evidence', row.providerEvidence.bing?.verdict ?? 'Unknown / not inspected'],
+    ['Bing status detail', row.providerEvidence.bing?.coverageState],
   ];
   return (
     <AdminModal isOpen onClose={onClose} title={row.title ?? 'URL details'} subtitle={row.path} maxWidth="md" className="ml-auto h-[85dvh]">
@@ -377,7 +401,7 @@ function UrlInventory({ data, filtering, changePage }: { data: SeoUrlInventory; 
   );
 }
 
-export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview, inventory, findings, filters, rules, thresholds, indexingPolicy, canEditLandings, canRun, canManage, canConfig }) => {
+export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview, inventory, engines, findings, filters, rules, thresholds, indexingPolicy, canEditLandings, canRun, canManage, canConfig }) => {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [notice, setNotice] = useState<string | null>(null);
@@ -414,6 +438,7 @@ export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview,
         { id: 'overview', label: 'Overview' },
         { id: 'inventory', label: 'URL Inventory' },
         { id: 'issues', label: 'Issues', count: dashboard?.activeIssues },
+        { id: 'engines', label: 'Search Engines' },
         { id: 'rules', label: 'Rules' },
         { id: 'settings', label: 'Settings' },
       ]} activeTab={tab} onChange={(next) => router.push(`${ROUTES.ADMIN_SEO}?tab=${next}`)} />
@@ -425,11 +450,31 @@ export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview,
           <UrlInventory key={`${query}:${controls.revision}`} data={inventory} filtering={controls.filtering} changePage={controls.page} />
         </section>
       )}
+      {tab === 'engines' && engines && <SearchEnginesWorkspaceView data={engines} canConfig={canConfig} canRun={canRun} canManage={canManage} />}
 
       {tab === 'issues' && findings && (
         <div className="space-y-3">
           {filters.findingId && <Link href={`${ROUTES.ADMIN_SEO}?tab=issues`} className="text-xs text-[#8B5E3C] hover:underline">All issues</Link>}
           <CmsUrlFilters controls={controls} choices={ISSUE_CHOICES} searchLabel="Search findings" count={`${findings.total} matching findings`} />
+
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4" aria-label="Issue summaries">
+            <div className="rounded-sm border border-line bg-surface-raised p-3 sm:col-span-2">
+              <h2 className="mb-2 text-[10px] font-bold uppercase tracking-wider text-ink-muted">Severity summary</h2>
+              <div className="flex flex-wrap gap-2">{findings.severitySummary.map((item) => <Link key={item.severity} href={`${ROUTES.ADMIN_SEO}?${new URLSearchParams({ tab: 'issues', severity: item.severity })}`} className={`rounded border px-2 py-1 text-[10px] ${SEV_COLOR[item.severity] ?? ''}`}>{item.severity}: {item.findings} finding{item.findings === 1 ? '' : 's'} · {item.resources} resource{item.resources === 1 ? '' : 's'}</Link>)}</div>
+            </div>
+            <div className="rounded-sm border border-line bg-surface-raised p-3 sm:col-span-2">
+              <h2 className="mb-2 text-[10px] font-bold uppercase tracking-wider text-ink-muted">Category summary</h2>
+              <div className="flex flex-wrap gap-2">{findings.categorySummary.map((item) => <Link key={item.category} href={`${ROUTES.ADMIN_SEO}?${new URLSearchParams({ tab: 'issues', category: item.category })}`} className="rounded border border-line px-2 py-1 text-[10px] text-content hover:border-[#D4A757]">{item.category.replace('_', ' ')}: {item.findings} · {item.resources} resources</Link>)}</div>
+            </div>
+          </div>
+
+          {findings.groups.length > 0 && <details className="rounded-sm border border-line bg-surface-raised p-3" open>
+            <summary className="cursor-pointer text-xs font-bold text-content">Grouped findings ({findings.groups.length} rules)</summary>
+            <div className="mt-2 grid gap-2 sm:grid-cols-2 xl:grid-cols-3">{findings.groups.map((group) => <Link key={group.ruleCode} href={`${ROUTES.ADMIN_SEO}?${new URLSearchParams({ tab: 'issues', finding: group.sampleFindingId })}`} className="rounded border border-line p-2 hover:border-[#D4A757]">
+              <div className="flex items-center gap-2"><span className={`text-[9px] font-mono rounded border px-1 ${SEV_COLOR[group.severity] ?? ''}`}>{group.severity}</span><span className="text-[9px] uppercase text-ink-muted">{FIX_CLASS_LABELS[group.fix]}</span></div>
+              <div className="mt-1 text-xs font-semibold text-content">{group.title}</div><div className="text-[10px] text-ink-muted">{group.findings} findings across {group.resources} resources</div>
+            </Link>)}</div>
+          </details>}
 
           <div aria-busy={controls.filtering} className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
             <div className="lg:col-span-7 bg-white border border-stone-200 rounded-sm overflow-x-auto">
@@ -442,7 +487,7 @@ export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview,
                       <td className="py-2 px-3"><span className={`text-[9px] font-mono px-1 rounded border ${SEV_COLOR[f.severity] || ''}`}>{f.severity}</span></td>
                       <td className="py-2 px-3"><button type="button" onClick={() => { setSelId(f.id); setNote(''); }} aria-pressed={selected?.id === f.id} className="block text-left font-semibold text-stone-800 hover:underline">{f.title}</button><div className="text-ink-muted truncate max-w-[280px]">{f.evidence}</div></td>
                       <td className="py-2 px-3 text-ink-muted capitalize">{f.category.replace('_', ' ')}</td>
-                      <td className="py-2 px-3 text-ink-muted">{f.status}</td>
+                      <td className="py-2 px-3 text-ink-muted">{ISSUE_STATE_LABELS[f.state]}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -461,11 +506,18 @@ export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview,
                 <div className="bg-white border border-stone-200 rounded-sm p-4 space-y-3 sticky top-20 text-xs">
                   <div className="flex items-center gap-2"><span className={`text-[9px] font-mono px-1 rounded border ${SEV_COLOR[selected.severity] || ''}`}>{selected.severity}</span><span className="text-[10px] font-mono text-ink-muted">{KIND_LABEL[selected.kind] || selected.kind}</span><span className="font-mono text-[10px] text-ink-muted ml-auto">{selected.ruleCode}</span></div>
                   <h2 className="font-bold text-sm text-stone-900">{selected.title}</h2>
+                  <div className="flex flex-wrap items-center gap-2"><span className="rounded border border-line px-1.5 py-0.5 text-[10px] font-semibold">{FIX_CLASS_LABELS[selected.fix]}</span><span className="text-[10px] text-ink-muted">{ISSUE_STATE_LABELS[selected.state]}</span></div>
+                  <div><div className="text-[10px] font-mono uppercase text-ink-muted">Affected resource</div><p className="font-semibold text-content">{selected.entityTitle ?? 'Untitled resource'}</p><p className="text-[10px] text-ink-muted">{selected.entityType}{selected.entityId ? ` · ${selected.entityId}` : ''}</p></div>
                   <div><div className="text-[10px] font-mono uppercase text-ink-muted">Evidence</div><p className="text-stone-700">{selected.evidence}</p></div>
+                  {selected.evidenceStale && <div className="rounded border border-amber-300 bg-amber-50 p-2 text-[11px] text-amber-900">This provider evidence is stale. Synchronize the selected provider before treating this finding as current.</div>}
+                  <div><div className="text-[10px] font-mono uppercase text-ink-muted">Root cause</div><p className="text-stone-700">{selected.rootCause}</p></div>
+                  <div><div className="text-[10px] font-mono uppercase text-ink-muted">SEO impact</div><p className="text-stone-700">{selected.impact}</p></div>
                   {selected.recommendation && <div><div className="text-[10px] font-mono uppercase text-ink-muted">Recommended action</div><p className="text-stone-700">{selected.recommendation}</p></div>}
                   {selected.affectedUrl && <div><div className="text-[10px] font-mono uppercase text-ink-muted">Affected</div><a href={selected.affectedUrl} target="_blank" rel="noreferrer" className="text-[#8B5E3C] hover:underline font-mono break-all">{selected.affectedUrl}</a></div>}
                   <div className="text-[10px] text-ink-muted">First seen {timestamp(selected.firstSeenAt)} · last seen {timestamp(selected.lastSeenAt)}</div>
                   {selected.resolutionNote && <div className="text-[11px] text-emerald-700 bg-emerald-50 border border-emerald-200 rounded-xs p-2">{selected.resolutionNote}</div>}
+                  {selected.actions.length > 0 && <div><div className="mb-1 text-[10px] font-mono uppercase text-ink-muted">Contextual actions</div><div className="flex flex-wrap gap-2">{selected.actions.map((action) => <Link key={action.kind} href={action.href} prefetch={false} target={action.kind === 'VIEW_PUBLIC_PAGE' ? '_blank' : undefined} rel={action.kind === 'VIEW_PUBLIC_PAGE' ? 'noopener noreferrer' : undefined} className={`rounded-xs px-2 py-1 text-[10px] font-semibold ${action.kind === 'DIRECT_FIX_INDEXING' ? 'bg-[#0F1115] text-[#D4A757]' : 'border border-stone-300 text-content'}`}>{action.label}</Link>)}</div></div>}
+                  <details className="border-t border-stone-100 pt-2"><summary className="cursor-pointer text-[10px] font-mono uppercase text-ink-muted">Detection &amp; resolution history ({selected.history.length || 1})</summary><ol className="mt-2 space-y-1 text-[10px] text-ink-muted">{selected.history.length ? selected.history.map((entry, index) => <li key={`${entry.at}-${index}`}><span className="font-semibold text-content">{HISTORY_EVENT_LABELS[entry.event]}</span> · {timestamp(entry.at)}{entry.note ? ` — ${entry.note}` : ''}</li>) : <li>Detected · {timestamp(selected.firstSeenAt)}</li>}</ol></details>
 
                   {canManage ? (
                     <div className="space-y-2 pt-2 border-t border-stone-100">
@@ -474,7 +526,7 @@ export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview,
                         <button onClick={() => run(updateFindingAction(selected.id, { status: 'IN_PROGRESS', resolutionNote: note || undefined }), 'Marked in progress.')} className="px-2 py-1 border border-stone-300 rounded-xs">In progress</button>
                         <button onClick={() => run(updateFindingAction(selected.id, { status: 'RESOLVED', resolutionNote: note || undefined }), 'Marked resolved (manual).')} className="px-2 py-1 bg-emerald-700 text-white rounded-xs">Mark resolved</button>
                         <button onClick={() => run(updateFindingAction(selected.id, { status: 'IGNORED', resolutionNote: note || undefined }), 'Dismissed (accepted risk).')} className="px-2 py-1 border border-stone-300 rounded-xs">Dismiss</button>
-                        {canRun && <button onClick={() => run(recheckFindingAction(selected.id), 'Re-checked (verified).')} className="px-2 py-1 bg-[#0F1115] text-[#D4A757] rounded-xs ml-auto">Recheck</button>}
+                        {canRun && !selected.ruleCode.startsWith('EXT_') && <button onClick={() => run(recheckFindingAction(selected.id), 'Re-checked (verified).')} className="px-2 py-1 bg-[#0F1115] text-[#D4A757] rounded-xs ml-auto">Recheck</button>}
                       </div>
                       <p className="text-[10px] text-ink-muted">Manual status is recorded separately from verified technical resolution. A re-audit (Recheck) reconciles the finding against current data.</p>
                     </div>

@@ -52,6 +52,8 @@ vi.mock('../lib/db', () => ({
     }] },
     seoRule: { findMany: mock.rules, upsert: mock.upsertRule },
     seoConfig: { findUnique: async () => null },
+    analyticsProviderConnection: { findMany: async () => [] },
+    searchUrlInspection: { findMany: async () => [] },
     article: { findUnique: mock.article },
     $transaction: mock.transaction,
   },
@@ -134,9 +136,9 @@ describe('SEO overview', () => {
       return !where.severity || where.severity === 'HIGH' ? [recent] : [];
     });
     const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
-    expect(html).toContain('Google indexing status is unavailable.');
-    expect(html).toContain('Bing indexing status');
-    expect(html.match(/Not Connected \/ Unknown/g)).toHaveLength(2);
+    expect(html).toContain('Google indexing evidence');
+    expect(html).toContain('Bing indexing evidence');
+    expect(html.match(/Not connected \/ Unknown/g)).toHaveLength(2);
     expect(html).toContain('2026-01-01 10:02 UTC');
     expect(html).toContain('tab=issues&amp;finding=recent');
     expect(html.indexOf('finding=critical')).toBeLessThan(html.indexOf('finding=recent'));

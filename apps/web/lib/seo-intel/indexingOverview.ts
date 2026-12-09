@@ -65,7 +65,8 @@ export type SeoCounts = ReturnType<typeof emptyCounts>;
 
 export const CANONICAL_LABELS = { self: 'Self-canonical', override: 'Canonical override', conflict: 'Canonical conflict', unverified: 'Unknown' } as const;
 export const INVENTORY_PAGE_SIZES = { 25: '25', 50: '50', 100: '100' } as const;
-export type InventoryFilters = { family?: SeoFamily; indexing?: IndexingStatus; sitemap?: 'included' | 'excluded'; canonical?: keyof typeof CANONICAL_LABELS; q?: string; page?: number; size?: 25 | 50 | 100 };
+export type ProviderVerdictFilter = 'INDEXED' | 'NOT_INDEXED' | 'UNKNOWN' | 'PARTIAL';
+export type InventoryFilters = { family?: SeoFamily; indexing?: IndexingStatus; sitemap?: 'included' | 'excluded'; canonical?: keyof typeof CANONICAL_LABELS; google?: ProviderVerdictFilter; bing?: ProviderVerdictFilter; q?: string; page?: number; size?: 25 | 50 | 100 };
 
 export function indexingRows(routes: RouteIndex, listed: ReadonlySet<string>, siteUrl: string, duplicates: ReadonlySet<string> = new Set()) {
   return Array.from(routes, ([path, route]) => {

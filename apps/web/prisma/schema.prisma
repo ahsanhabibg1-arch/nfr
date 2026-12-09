@@ -483,13 +483,13 @@ model ArticleBlock {
 
 /// Per-article SEO payload (Master Reqs §5 / Batch 02 §4 ArticleSEO).
 model ArticleSeo {
-  id                 String  @id @default(uuid())
-  articleId          String  @unique
+  id                 String                 @id @default(uuid())
+  articleId          String                 @unique
   seoTitle           String?
   metaDescription    String?
   canonicalUrl       String?
   ogImage            String?
-  robots             String  @default("index, follow")
+  robots             String                 @default("index, follow")
   /// SEO-INT-02 — unified indexing policy for articles.
   ///
   /// AUTO is the default, and the legacy `robots` default of "index, follow"
@@ -500,8 +500,8 @@ model ArticleSeo {
   /// from the two preferences, so existing readers keep working.
   indexPolicy        SeoIndexingPreference  @default(AUTO)
   followPolicy       SeoFollowingPreference @default(AUTO)
-  structuredDataType String  @default("Article")
-  article            Article @relation(fields: [articleId], references: [id], onDelete: Cascade)
+  structuredDataType String                 @default("Article")
+  article            Article                @relation(fields: [articleId], references: [id], onDelete: Cascade)
 }
 
 model ArticleRevision {
@@ -1401,17 +1401,28 @@ model AnalyticsDailyAggregate {
 /// External analytics provider connection. Credentials are NEVER stored here
 /// (§9/§13); `propertyRef` is a non-secret label (e.g. GA4 property id, GSC site).
 model AnalyticsProviderConnection {
-  id             String                   @id @default(uuid())
-  provider       AnalyticsProvider        @unique
-  displayName    String
-  status         ProviderConnectionStatus @default(NOT_CONNECTED)
-  propertyRef    String?
-  configuredById String?
-  lastSyncAt     DateTime?
-  lastError      String?
-  createdAt      DateTime                 @default(now())
-  updatedAt      DateTime                 @default(now()) @updatedAt
-  syncRuns       AnalyticsSyncRun[]
+  id               String                     @id @default(uuid())
+  provider         AnalyticsProvider          @unique
+  displayName      String
+  status           ProviderConnectionStatus   @default(NOT_CONNECTED)
+  propertyRef      String?
+  configuredById   String?
+  lastSyncAt       DateTime?
+  lastSuccessAt    DateTime?
+  lastHealthAt     DateTime?
+  authExpiresAt    DateTime?
+  authErrorCode    String?
+  lastError        String?
+  createdAt        DateTime                   @default(now())
+  updatedAt        DateTime                   @default(now()) @updatedAt
+  syncRuns         AnalyticsSyncRun[]
+  credential       SearchProviderCredential?
+  inspections      SearchUrlInspection[]
+  performance      SearchPerformanceRow[]
+  sitemapSnapshots SearchSitemapSnapshot[]
+  reportImports    SearchReportImport[]
+  submissions      SearchSubmissionAttempt[]
+  quotaStates      SearchProviderQuotaState[]
 }
 
 /// A provider ingestion attempt (foundation; no runs execute until connected).
@@ -1423,10 +1434,203 @@ model AnalyticsSyncRun {
   startedAt     DateTime                    @default(now())
   completedAt   DateTime?
   rowsIngested  Int                         @default(0)
+  syncKind      String                      @default("general")
+  requestsMade  Int                         @default(0)
+  partial       Boolean                     @default(false)
+  dedupeKey     String?                     @unique
+  summary       Json?
   errorCategory String?
   connection    AnalyticsProviderConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
 
   @@index([provider, startedAt])
+}
+
+/// AES-256-GCM encrypted OAuth tokens. Ciphertext is never selected into a
+/// browser payload. The master key stays in SEARCH_CREDENTIAL_MASTER_KEYS.
+model SearchProviderCredential {
+  id                String                      @id @default(uuid())
+  connectionId      String                      @unique
+  accessCiphertext  Bytes
+  accessNonce       Bytes
+  accessTag         Bytes
+  refreshCiphertext Bytes?
+  refreshNonce      Bytes?
+  refreshTag        Bytes?
+  keyVersion        String
+  expiresAt         DateTime?
+  refreshVersion    Int                         @default(0)
+  createdAt         DateTime                    @default(now())
+  updatedAt         DateTime                    @default(now()) @updatedAt
+  connection        AnalyticsProviderConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+}
+
+/// One-time OAuth state + encrypted PKCE verifier. State is stored as a hash,
+/// consumed once and expires quickly, so callbacks are replay-safe across hosts.
+model SearchOAuthAttempt {
+  id                 String            @id @default(uuid())
+  provider           AnalyticsProvider
+  stateHash          String            @unique
+  verifierCiphertext Bytes
+  verifierNonce      Bytes
+  verifierTag        Bytes
+  keyVersion         String
+  redirectUriHash    String
+  createdById        String
+  expiresAt          DateTime
+  consumedAt         DateTime?
+  createdAt          DateTime          @default(now())
+
+  @@index([provider, expiresAt])
+}
+
+/// Append-only provider URL evidence. A missing nullable field means the
+/// provider did not return it, never a negative result.
+model SearchUrlInspection {
+  id                String                      @id @default(uuid())
+  connectionId      String
+  provider          AnalyticsProvider
+  propertyRef       String
+  inspectedUrl      String
+  verdict           String
+  coverageState     String?
+  robotsState       String?
+  indexingState     String?
+  pageFetchState    String?
+  lastCrawlAt       DateTime?
+  declaredCanonical String?
+  providerCanonical String?
+  sitemaps          Json?
+  referringUrls     Json?
+  rawFingerprint    String
+  inspectedAt       DateTime
+  source            String                      @default("api")
+  createdAt         DateTime                    @default(now())
+  connection        AnalyticsProviderConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, propertyRef, inspectedUrl, inspectedAt, rawFingerprint])
+  @@index([provider, propertyRef, inspectedUrl, inspectedAt])
+  @@index([provider, propertyRef, verdict])
+}
+
+/// Search performance at one explicit aggregation grain. Empty dimension
+/// strings keep the compound key deterministic and prevent NULL duplicates.
+model SearchPerformanceRow {
+  id           String                      @id @default(uuid())
+  connectionId String
+  syncRunId    String?
+  provider     AnalyticsProvider
+  propertyRef  String
+  day          DateTime                    @db.Date
+  grain        String
+  query        String                      @default("")
+  page         String                      @default("")
+  country      String                      @default("")
+  device       String                      @default("")
+  clicks       Float                       @default(0)
+  impressions  Float                       @default(0)
+  ctr          Float?
+  position     Float?
+  createdAt    DateTime                    @default(now())
+  updatedAt    DateTime                    @default(now()) @updatedAt
+  connection   AnalyticsProviderConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, propertyRef, day, grain, query, page, country, device])
+  @@index([provider, propertyRef, grain, day])
+  @@index([syncRunId])
+}
+
+model SearchSitemapSnapshot {
+  id              String                      @id @default(uuid())
+  connectionId    String
+  provider        AnalyticsProvider
+  propertyRef     String
+  sitemapUrl      String
+  status          String?
+  lastSubmittedAt DateTime?
+  lastProcessedAt DateTime?
+  errors          Int?
+  warnings        Int?
+  discoveredUrls  Int?
+  submittedUrls   Int?
+  indexedUrls     Int?
+  fingerprint     String
+  observedAt      DateTime
+  createdAt       DateTime                    @default(now())
+  connection      AnalyticsProviderConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, propertyRef, sitemapUrl, fingerprint])
+  @@index([provider, propertyRef, observedAt])
+}
+
+model SearchReportImport {
+  id           String                      @id @default(uuid())
+  connectionId String
+  provider     AnalyticsProvider
+  propertyRef  String
+  reportType   String
+  reportDate   DateTime                    @db.Date
+  originalName String
+  fileHash     String
+  importedById String
+  importedAt   DateTime                    @default(now())
+  aggregate    Json?
+  rowCount     Int                         @default(0)
+  connection   AnalyticsProviderConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  rows         SearchReportImportRow[]
+
+  @@unique([provider, propertyRef, reportType, fileHash])
+  @@index([provider, propertyRef, reportDate])
+}
+
+model SearchReportImportRow {
+  id             String             @id @default(uuid())
+  importId       String
+  url            String?
+  status         String
+  reason         String?
+  count          Int?
+  rowFingerprint String
+  reportImport   SearchReportImport @relation(fields: [importId], references: [id], onDelete: Cascade)
+
+  @@unique([importId, rowFingerprint])
+  @@index([url])
+}
+
+/// External submission acknowledgement only; never interpreted as indexing.
+model SearchSubmissionAttempt {
+  id             String                       @id @default(uuid())
+  connectionId   String?
+  provider       AnalyticsProvider
+  propertyRef    String?
+  method         String
+  urls           Json
+  requestHash    String
+  idempotencyKey String                       @unique
+  status         String
+  responseCode   Int?
+  responseDetail String?
+  confirmedById  String
+  submittedAt    DateTime                     @default(now())
+  connection     AnalyticsProviderConnection? @relation(fields: [connectionId], references: [id], onDelete: SetNull)
+
+  @@index([provider, submittedAt])
+  @@index([requestHash])
+}
+
+model SearchProviderQuotaState {
+  id           String                      @id @default(uuid())
+  connectionId String
+  provider     AnalyticsProvider
+  scope        String
+  used         Int                         @default(0)
+  limit        Int?
+  resetAt      DateTime?
+  retryAfter   DateTime?
+  updatedAt    DateTime                    @default(now()) @updatedAt
+  connection   AnalyticsProviderConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+
+  @@unique([connectionId, scope])
+  @@index([provider, resetAt])
 }
 
 /// Analytics configuration (key → JSON): collection-enabled flag, retention days,
@@ -1696,7 +1900,7 @@ model SystemSetting {
 /// optional; absent values fall back to the page's derived metadata. `noindex` is
 /// additive-only (combined with content-based noindex, never overriding it).
 model EntitySeo {
-  id                String            @id @default(uuid())
+  id                String                 @id @default(uuid())
   entityType        LandingEntityType
   entityId          String
   seoTitle          String?
@@ -1710,7 +1914,7 @@ model EntitySeo {
   /// because the store is shared; only the author panel exposes them today.
   ogTitle           String?
   ogDescription     String?
-  noindex           Boolean           @default(false)
+  noindex           Boolean                @default(false)
   /// SEO-INT-02 — the unified indexing policy, as two INDEPENDENT owner
   /// preferences. Additive: both default to AUTO, which reproduces the
   /// behaviour the legacy `noindex` boolean already produced, so every row
@@ -1725,7 +1929,7 @@ model EntitySeo {
   followPolicy      SeoFollowingPreference @default(AUTO)
   intro             String?
   updatedById       String?
-  updatedAt         DateTime          @default(now()) @updatedAt
+  updatedAt         DateTime               @default(now()) @updatedAt
 
   @@unique([entityType, entityId])
   @@index([entityType])
@@ -2023,6 +2227,8 @@ enum AnalyticsProvider {
   INTERNAL_SEARCH
   GOOGLE_SEARCH_CONSOLE
   GOOGLE_ANALYTICS_4
+  BING_WEBMASTER
+  INDEXNOW
 }
 
 /// External-provider connection lifecycle. NOT_CONNECTED until real, authorized

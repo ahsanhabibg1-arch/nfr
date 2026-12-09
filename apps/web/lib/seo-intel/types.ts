@@ -36,6 +36,10 @@ export interface RawFinding {
 }
 
 export interface AuditScope {
-  kind: 'full' | 'article' | 'rodeo' | 'technical';
+  kind: 'full' | 'article' | 'rodeo' | 'technical' | 'finding';
   articleId?: string;       // for a single-article audit
+  /** Exact persisted resource/rule target. Avoids turning one Recheck into a full audit. */
+  ruleCode?: string;
+  entityType?: string;
+  entityId?: string | null;
 }

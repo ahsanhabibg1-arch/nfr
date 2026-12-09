@@ -12,6 +12,8 @@ import { acquireAuditLock, AuditLockError, FULL_SCOPE, type AcquireResult, type 
 import { log } from '../logger';
 import { AuditScope, RawFinding } from './types';
 import { Inventory, ArticleInv, MediaInv, runAnalyzers } from './analyzers';
+import { measureEditorialText } from './editorialText';
+import { mergeFindingDetail, type HistoryEntry } from './issueCenter';
 
 /**
  * SEO audit orchestrator (Batch 06 §3/§17). Builds a bounded inventory from the
@@ -84,8 +86,7 @@ export async function buildInventory(db: PrismaClient): Promise<Inventory> {
   const hrefsById = new Map<string, string[]>();
   const bodyLinksById = new Map<string, ArticleLink[]>();
   const artInv: ArticleInv[] = articles.map((a) => {
-    const headings: string[] = [];
-    let bodyWords = 0;
+    const editorial = measureEditorialText(a.blocks);
     const strings: string[] = [];
     const hrefs: string[] = [];
     /**
@@ -103,9 +104,6 @@ export async function buildInventory(db: PrismaClient): Promise<Inventory> {
     bodyLinksById.set(a.id, collectArticleLinks(a.blocks.map((b) => b.data)));
     for (const b of a.blocks) {
       const data = b.data as Record<string, unknown>;
-      const text = typeof data?.text === 'string' ? data.text : '';
-      if (b.blockType === 'heading' && text) headings.push(text);
-      if (b.blockType === 'paragraph' && text) bodyWords += text.trim().split(/\s+/).filter(Boolean).length;
       blockStrings(b.data, strings);
       // sourceLink.url is rendered as a real <a href> (ArticleBody) — always checked, any scheme.
       if (b.blockType === 'sourceLink' && typeof data?.url === 'string' && data.url.trim()) hrefs.push(data.url.trim());
@@ -119,7 +117,9 @@ export async function buildInventory(db: PrismaClient): Promise<Inventory> {
       indexing: a.seo?.indexPolicy, following: a.seo?.followPolicy,
       seoTitle: a.seo?.seoTitle ?? null, metaDescription: a.seo?.metaDescription ?? null, canonicalUrl: a.seo?.canonicalUrl ?? null, ogImage: a.seo?.ogImage ?? null,
       imageAltText: a.imageAltText, imageSeoTitle: a.imageSeoTitle,
-      headings, bodyWords, internalLinks: [], // filled below once the route index exists
+      headings: editorial.headings, bodyWords: editorial.words,
+      editorialBlocks: editorial.blocks, referencedBlocks: editorial.referencedBlocks, mediaBlocks: editorial.mediaBlocks,
+      internalLinks: [], // filled below once the route index exists
       bodyLinks: bodyLinksById.get(a.id) ?? [],
       linkCounts: { internalEditorial: 0, externalEditorial: 0, citations: 0, unrenderable: 0, distinctInternalTargets: 0 },
       hiddenFixture: isHiddenFixtureSlug(a.slug),
@@ -181,6 +181,7 @@ export interface AuditResult { auditRunId: string; total: number; created: numbe
 
 /** The logical scope string — the audit-run `scope` column and the lock identity. */
 export function auditScopeKey(scope: AuditScope): string {
+  if (scope.kind === 'finding') return `finding:${scope.ruleCode}:${scope.entityType}:${scope.entityId ?? ''}`;
   return scope.kind + (scope.articleId ? `:${scope.articleId}` : '');
 }
 
@@ -261,7 +262,7 @@ async function executeAudit(db: PrismaClient, scope: AuditScope, actorId: string
       const severity = (raw.severity ?? rule.severity) as SeoSeverity;
       const kind = (raw.kind ?? rule.kind) as SeoFindingKind;
       summary[severity] = (summary[severity] ?? 0) + 1;
-      const existing = await db.seoFinding.findUnique({ where: { fingerprint: fp }, select: { id: true, status: true } });
+      const existing = await db.seoFinding.findUnique({ where: { fingerprint: fp }, select: { id: true, status: true, detail: true } });
       const base = {
         ruleId, ruleCode: raw.ruleCode, ruleVersion: '1', auditRunId: run.id, articleId: raw.articleId ?? null,
         entityType: raw.entityType, entityId: raw.entityId ?? null, affectedUrl: raw.affectedUrl ?? null,
@@ -269,9 +270,15 @@ async function executeAudit(db: PrismaClient, scope: AuditScope, actorId: string
         detail: (raw.detail ?? undefined) as Prisma.InputJsonValue | undefined, lastSeenAt: new Date(),
       };
       try {
-        if (!existing) { await db.seoFinding.create({ data: { ...base, fingerprint: fp, status: 'OPEN' } }); created++; }
-        else if (existing.status === 'RESOLVED') { await db.seoFinding.update({ where: { id: existing.id }, data: { ...base, status: 'REOPENED', resolvedAt: null, resolutionNote: null } }); reopened++; }
-        else { await db.seoFinding.update({ where: { id: existing.id }, data: base }); } // OPEN/IN_PROGRESS/REOPENED/IGNORED keep status
+        if (!existing) {
+          const detected: HistoryEntry = { at: new Date().toISOString(), event: 'detected' };
+          await db.seoFinding.create({ data: { ...base, detail: mergeFindingDetail(undefined, raw.detail, { append: detected }) as Prisma.InputJsonValue, fingerprint: fp, status: 'OPEN' } }); created++;
+        } else if (existing.status === 'RESOLVED') {
+          const event: HistoryEntry = { at: new Date().toISOString(), event: 'reopened', note: 'Detected again by the SEO engine.' };
+          await db.seoFinding.update({ where: { id: existing.id }, data: { ...base, detail: mergeFindingDetail(existing.detail, raw.detail, { append: event, resolution: 'clear' }) as Prisma.InputJsonValue, status: 'REOPENED', resolvedAt: null, resolvedById: null, resolutionNote: null } }); reopened++;
+        } else {
+          await db.seoFinding.update({ where: { id: existing.id }, data: { ...base, detail: mergeFindingDetail(existing.detail, raw.detail) as Prisma.InputJsonValue } });
+        } // OPEN/IN_PROGRESS/REOPENED/IGNORED keep status
       } catch {
         // Tolerate an entity (e.g. article) deleted mid-scan: drop this finding and
         // don't count it as "seen" so stale findings are still reconciled correctly.
@@ -285,8 +292,27 @@ async function executeAudit(db: PrismaClient, scope: AuditScope, actorId: string
     if (scope.kind === 'article') scopeWhere.articleId = scope.articleId;
     else if (scope.kind === 'rodeo') scopeWhere.category = 'rodeo_entity';
     else if (scope.kind === 'technical') scopeWhere.category = { in: ['technical', 'structured_data'] };
-    const toResolve = await db.seoFinding.findMany({ where: scopeWhere, select: { id: true } });
-    if (toResolve.length) await db.seoFinding.updateMany({ where: { id: { in: toResolve.map((f) => f.id) } }, data: { status: 'RESOLVED', resolvedAt: new Date(), resolutionNote: 'Auto-resolved: no longer detected by the SEO engine.' } });
+    else if (scope.kind === 'finding') {
+      // A targeted recheck is also how a human's manual resolution becomes
+      // technical proof. Include RESOLVED here (but nowhere in broad audits):
+      // if the rule still fires the persistence loop reopens it; if it does
+      // not, this reconciliation stamps VERIFIED resolution metadata.
+      scopeWhere.status = { in: ['OPEN', 'IN_PROGRESS', 'REOPENED', 'RESOLVED'] };
+      scopeWhere.ruleCode = scope.ruleCode;
+      scopeWhere.entityType = scope.entityType;
+      scopeWhere.entityId = scope.entityId ?? null;
+    }
+    const toResolve = await db.seoFinding.findMany({ where: scopeWhere, select: { id: true, detail: true } });
+    const resolvedAt = new Date();
+    for (const finding of toResolve) {
+      const resolution = { mode: 'VERIFIED' as const, at: resolvedAt.toISOString(), engineVersion: SEO_ENGINE_VERSION };
+      const event: HistoryEntry = { at: resolvedAt.toISOString(), event: 'verified-resolved', note: 'No longer detected by the targeted audit.' };
+      await db.seoFinding.update({ where: { id: finding.id }, data: {
+        status: 'RESOLVED', resolvedAt, resolvedById: null,
+        resolutionNote: 'Auto-resolved: no longer detected by the SEO engine.',
+        detail: mergeFindingDetail(finding.detail, finding.detail, { append: event, resolution }) as Prisma.InputJsonValue,
+      } });
+    }
 
     await lock.assertHeld(); // checkpoint: never record success without the lock
     // Ownership-checked completion: exactly our running row, or nothing.

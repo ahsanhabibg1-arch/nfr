@@ -21,6 +21,11 @@ import { runAudit } from '../seo-intel/orchestrator';
 import { AuditScope } from '../seo-intel/types';
 import { RULES, RULE_BY_CODE, DEFAULT_THRESHOLDS } from '../seo-intel/rules';
 import {
+  ACTION_LABELS, RULE_EDITOR_ANCHOR, issueState, mergeFindingDetail, playbookFor,
+  readHistory, resourceKey, SEVERITY_RANK, type ActionKind, type HistoryEntry, type IssueGroup,
+  type IssueState, type SeverityBucket, type CategoryBucket,
+} from '../seo-intel/issueCenter';
+import {
   INDEXING_POLICY_CONFIG_KEY,
   MIN_PUBLISHED_ARTICLES_RANGE,
   normalizeIndexingPolicyConfig,
@@ -53,13 +58,34 @@ const ACTIVE_STATUSES = ['OPEN', 'IN_PROGRESS', 'REOPENED'] as const;
 export async function getSeoDashboard(actor: Actor) {
   need(actor, 'seo.audit.view');
   const scope = viewScope(actor);
-  const [activeIssues, recentRuns] = await Promise.all([
+  const [activeIssues, recentRuns, policyInventory, connections] = await Promise.all([
     prisma.seoFinding.count({ where: { ...scope, status: { in: [...ACTIVE_STATUSES] } } }),
     prisma.seoAuditRun.findMany({
       orderBy: { startedAt: 'desc' }, take: 5,
       select: { id: true, scope: true, startedAt: true, completedAt: true, status: true, totalFindings: true },
     }),
+    loadPolicyInventory(),
+    prisma.analyticsProviderConnection.findMany({ where: { provider: { in: ['GOOGLE_SEARCH_CONSOLE', 'BING_WEBMASTER'] } }, select: { provider: true, status: true, propertyRef: true, lastSuccessAt: true } }),
   ]);
+  const population = indexingRows(policyInventory.routes, policyInventory.listed, SITE_URL, policyInventory.duplicates).length;
+  const selected = connections.filter((row) => row.propertyRef);
+  const inspections = selected.length ? await prisma.searchUrlInspection.findMany({
+    where: { OR: selected.map((row) => ({ provider: row.provider, propertyRef: row.propertyRef! })) },
+    orderBy: { inspectedAt: 'desc' }, distinct: ['provider', 'propertyRef', 'inspectedUrl'],
+    select: { provider: true, propertyRef: true, inspectedUrl: true, verdict: true, inspectedAt: true },
+  }) : [];
+  const staleDays = Math.max(1, Math.min(365, Number(process.env.SEARCH_EVIDENCE_STALE_DAYS) || 30));
+  const freshAfter = Date.now() - staleDays * 86400000;
+  const searchProviders = (['GOOGLE_SEARCH_CONSOLE', 'BING_WEBMASTER'] as const).map((provider) => {
+    const connection = connections.find((row) => row.provider === provider); const propertyRef = connection?.propertyRef ?? null;
+    const latest = inspections.filter((row) => row.provider === provider && row.propertyRef === propertyRef);
+    const fresh = latest.filter((row) => row.inspectedAt.getTime() >= freshAfter); const inspected = new Set(fresh.map((row) => row.inspectedUrl));
+    return { provider, label: provider === 'GOOGLE_SEARCH_CONSOLE' ? 'Google' : 'Bing', connected: connection?.status === 'CONNECTED', propertyRef,
+      indexed: fresh.filter((row) => row.verdict === 'INDEXED').length, notIndexed: fresh.filter((row) => row.verdict === 'NOT_INDEXED').length,
+      unknown: Math.max(0, population - inspected.size), stale: latest.length - fresh.length, coverage: population ? inspected.size / population : 0,
+      denominator: population, dataSource: propertyRef ? 'Stored URL inspection evidence' : 'No selected provider property',
+      lastEvidenceAt: latest[0]?.inspectedAt.toISOString() ?? null, lastSuccessAt: connection?.lastSuccessAt?.toISOString() ?? null, staleAfterDays: staleDays };
+  });
   return {
     activeIssues,
     recentRuns: recentRuns.map((run) => ({
@@ -67,6 +93,7 @@ export async function getSeoDashboard(actor: Actor) {
       startedAt: run.startedAt.toISOString(), completedAt: run.completedAt?.toISOString() ?? null,
     })),
     scopedToOwn: !canViewAll(actor),
+    searchProviders,
   };
 }
 
@@ -129,13 +156,28 @@ export async function getSeoIndexingOverview(actor: Actor) {
 
 export async function getSeoUrlInventory(actor: Actor, filters: InventoryFilters) {
   need(actor, 'seo.audit.view');
-  const { routes, listed, duplicates } = await loadPolicyInventory();
+  const [{ routes, listed, duplicates }, providerConnections] = await Promise.all([
+    loadPolicyInventory(),
+    prisma.analyticsProviderConnection.findMany({ where: { provider: { in: ['GOOGLE_SEARCH_CONSOLE', 'BING_WEBMASTER'] }, propertyRef: { not: null } }, select: { provider: true, propertyRef: true } }),
+  ]);
+  const externalEvidence = providerConnections.length ? await prisma.searchUrlInspection.findMany({
+      where: { OR: providerConnections.map((row) => ({ provider: row.provider, propertyRef: row.propertyRef! })) },
+      orderBy: { inspectedAt: 'desc' }, distinct: ['provider', 'propertyRef', 'inspectedUrl'],
+      select: { provider: true, inspectedUrl: true, verdict: true, coverageState: true, inspectedAt: true, lastCrawlAt: true, declaredCanonical: true, providerCanonical: true, robotsState: true, indexingState: true, pageFetchState: true, source: true },
+    }) : [];
+  const evidenceByPath = new Map<string, Record<string, typeof externalEvidence[number]>>();
+  for (const evidence of externalEvidence) {
+    let path: string; try { path = new URL(evidence.inspectedUrl, SITE_URL).pathname; } catch { continue; }
+    const current = evidenceByPath.get(path) ?? {}; current[evidence.provider] = evidence; evidenceByPath.set(path, current);
+  }
   const query = filters.q?.toLowerCase();
   const rows = indexingRows(routes, listed, SITE_URL, duplicates).filter((row) =>
     (!filters.family || row.family === filters.family) &&
     (!filters.indexing || row.indexing === filters.indexing) &&
     (!filters.sitemap || row.sitemap === filters.sitemap) &&
     (!filters.canonical || row.canonical === filters.canonical) &&
+    (!filters.google || (evidenceByPath.get(row.path)?.GOOGLE_SEARCH_CONSOLE?.verdict ?? 'UNKNOWN') === filters.google) &&
+    (!filters.bing || (evidenceByPath.get(row.path)?.BING_WEBMASTER?.verdict ?? 'UNKNOWN') === filters.bing) &&
     (!query || row.path.toLowerCase().includes(query) || row.title?.toLowerCase().includes(query)));
   rows.sort((a, b) => a.path.localeCompare(b.path));
   const pageSize = filters.size ?? 25;
@@ -155,6 +197,10 @@ export async function getSeoUrlInventory(actor: Actor, filters: InventoryFilters
           : familyEditor(actor, row.family);
       return {
         ...row, publicHref, editor, editable: Boolean(editableSeoSubject(actor, route)) && !duplicates.has(row.path),
+        providerEvidence: {
+          google: evidenceByPath.get(row.path)?.GOOGLE_SEARCH_CONSOLE ? { ...evidenceByPath.get(row.path)!.GOOGLE_SEARCH_CONSOLE, inspectedAt: evidenceByPath.get(row.path)!.GOOGLE_SEARCH_CONSOLE.inspectedAt.toISOString(), lastCrawlAt: evidenceByPath.get(row.path)!.GOOGLE_SEARCH_CONSOLE.lastCrawlAt?.toISOString() ?? null } : null,
+          bing: evidenceByPath.get(row.path)?.BING_WEBMASTER ? { ...evidenceByPath.get(row.path)!.BING_WEBMASTER, inspectedAt: evidenceByPath.get(row.path)!.BING_WEBMASTER.inspectedAt.toISOString(), lastCrawlAt: evidenceByPath.get(row.path)!.BING_WEBMASTER.lastCrawlAt?.toISOString() ?? null } : null,
+        },
         policy: policy && {
           indexing: policy.indexingPreference, following: policy.followingPreference,
           robots: robotsToString(policy.robots), source: policy.source, explanation: policy.explanation,
@@ -262,41 +308,95 @@ export interface FindingRow {
   id: string; ruleCode: string; title: string; category: string; kind: string; severity: string; status: string;
   evidence: string; recommendation: string | null; affectedUrl: string | null; entityType: string;
   assignedToId: string | null; lastSeenAt: string; firstSeenAt: string; resolutionNote: string | null;
+  entityId: string | null; entityTitle: string | null; state: IssueState; rootCause: string; impact: string;
+  fix: 'DIRECT' | 'GUIDED' | 'MANUAL'; actions: Array<{ kind: ActionKind; label: string; href: string }>;
+  evidenceStale: boolean;
+  history: ReturnType<typeof readHistory>;
 }
 export interface FindingListParams { status?: string; severity?: string; category?: string; kind?: string; q?: string; articleId?: string; page?: number; pageSize?: number; recent?: boolean; findingId?: string; }
-export interface FindingListResult { rows: FindingRow[]; total: number; page: number; pageSize: number; totalPages: number; }
+export interface FindingListResult {
+  rows: FindingRow[]; total: number; page: number; pageSize: number; totalPages: number;
+  severitySummary: SeverityBucket[]; categorySummary: CategoryBucket[]; groups: IssueGroup[];
+}
 
 const FINDING_SEVERITY_ORDER: SeoSeverity[] = ['CRITICAL', 'HIGH', 'MEDIUM', 'WARNING', 'LOW', 'NOTICE', 'INFO', 'PASSED'];
 
 const titleByCode = Object.fromEntries(RULES.map((r) => [r.code, r.title]));
+
+function actionHref(kind: ActionKind, f: { articleId: string | null; affectedUrl: string | null; ruleCode: string }): string | null {
+  const anchor = RULE_EDITOR_ANCHOR[f.ruleCode];
+  const editor = f.articleId ? `${ROUTES.ADMIN_ARTICLE_EDIT(f.articleId)}${anchor ? `#${anchor}` : ''}` : null;
+  switch (kind) {
+    case 'EDIT_ARTICLE': case 'MANAGE_SOURCES': case 'EDIT_RODEO_ASSOCIATIONS': case 'REVIEW_INTERNAL_LINKS': return editor;
+    case 'EDIT_INDEXING_POLICY': case 'DIRECT_FIX_INDEXING': case 'INSPECT_URL': return f.affectedUrl ? `${ROUTES.ADMIN_SEO}?${new URLSearchParams({ tab: 'inventory', q: f.affectedUrl })}` : null;
+    case 'VERIFY_PROVIDER_SITEMAP': return `${ROUTES.ADMIN_SEO}?tab=engines`;
+    case 'MANAGE_EDITION_COVERAGE': return ROUTES.ADMIN_RODEO_COVERAGE;
+    case 'MANAGE_REDIRECTS': return ROUTES.ADMIN_REDIRECTS;
+    case 'MANAGE_MEDIA': return ROUTES.ADMIN_MEDIA;
+    case 'INSPECT_CONFLICTING_ENTITIES': return `${ROUTES.ADMIN_SEO}?${new URLSearchParams({ tab: 'issues', q: f.affectedUrl ?? f.ruleCode })}`;
+    case 'VIEW_PUBLIC_PAGE': return f.affectedUrl?.startsWith('/') ? f.affectedUrl : null;
+  }
+}
+
+function allowedActions(actor: Actor, f: { articleId: string | null; affectedUrl: string | null; ruleCode: string }, candidates: readonly ActionKind[]) {
+  const has = (permission: Parameters<typeof roleHasPermission>[1]) => roleHasPermission(actor.roles, permission);
+  return candidates.flatMap((kind) => {
+    if ((kind === 'EDIT_ARTICLE' || kind === 'MANAGE_SOURCES' || kind === 'EDIT_RODEO_ASSOCIATIONS' || kind === 'REVIEW_INTERNAL_LINKS') && !has('article.edit.any') && !has('article.edit.own')) return [];
+    if (kind === 'MANAGE_EDITION_COVERAGE' && !has('rodeo.manage')) return [];
+    if (kind === 'MANAGE_REDIRECTS' && !has('redirect.manage')) return [];
+    if (kind === 'MANAGE_MEDIA' && !has('media.view')) return [];
+    if ((kind === 'DIRECT_FIX_INDEXING' || kind === 'EDIT_INDEXING_POLICY') && !has('seo.finding.manage')) return [];
+    const href = actionHref(kind, f);
+    return href ? [{ kind, label: ACTION_LABELS[kind], href }] : [];
+  });
+}
 
 export async function listFindings(actor: Actor, params: FindingListParams = {}): Promise<FindingListResult> {
   need(actor, 'seo.audit.view');
   const page = Math.max(1, params.page ?? 1);
   const pageSize = Math.min(100, Math.max(params.recent ? 1 : 10, params.pageSize ?? 25));
   const where: Prisma.SeoFindingWhereInput = { ...viewScope(actor) };
-  if (params.status && ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'IGNORED', 'REOPENED'].includes(params.status)) where.status = params.status as SeoFindingStatus;
+  const requestedState = params.status;
+  if (requestedState === 'MANUALLY_RESOLVED' || requestedState === 'VERIFIED_RESOLVED') where.status = 'RESOLVED';
+  else if (requestedState === 'DISMISSED') where.status = 'IGNORED';
+  else if (requestedState && ['OPEN', 'IN_PROGRESS', 'RESOLVED', 'IGNORED', 'REOPENED'].includes(requestedState)) where.status = requestedState as SeoFindingStatus;
   else if (!params.findingId) where.status = { in: [...ACTIVE_STATUSES] };
   if (params.findingId) where.id = params.findingId;
   if (params.severity) where.severity = params.severity as SeoSeverity;
   if (params.category) where.category = params.category;
   if (params.kind) where.kind = params.kind as never;
   if (params.articleId) where.articleId = params.articleId;
-  if (params.q) where.OR = [{ evidence: { contains: params.q, mode: 'insensitive' } }, { affectedUrl: { contains: params.q, mode: 'insensitive' } }, { ruleCode: { contains: params.q, mode: 'insensitive' } }];
-  const recent = params.recent && !where.severity;
-  const orderBy = [{ lastSeenAt: 'desc' }, { id: 'asc' }] satisfies Prisma.SeoFindingOrderByWithRelationInput[];
-  const rowQuery = recent
-    ? Promise.all(FINDING_SEVERITY_ORDER.map((severity) =>
-      prisma.seoFinding.findMany({ where: { ...where, severity }, orderBy, take: pageSize })))
-      .then((groups) => groups.flat().slice(0, pageSize))
-    : prisma.seoFinding.findMany({ where, orderBy: [{ severity: 'asc' }, ...orderBy], skip: (page - 1) * pageSize, take: pageSize });
-  const [rows, total] = await Promise.all([
-    rowQuery,
-    prisma.seoFinding.count({ where }),
-  ]);
+  const found = await prisma.seoFinding.findMany({ where, include: { article: { select: { title: true } } } });
+  const query = params.q?.toLocaleLowerCase();
+  const filtered = found.filter((f) =>
+    (!requestedState || !['MANUALLY_RESOLVED', 'VERIFIED_RESOLVED'].includes(requestedState) || issueState(f) === requestedState) &&
+    (!query || [f.evidence, f.affectedUrl, f.ruleCode, titleByCode[f.ruleCode], f.article?.title, f.entityType, f.entityId]
+      .some((value) => value?.toLocaleLowerCase().includes(query))));
+  filtered.sort((a, b) => (SEVERITY_RANK[a.severity] ?? 99) - (SEVERITY_RANK[b.severity] ?? 99) || b.lastSeenAt.getTime() - a.lastSeenAt.getTime() || a.id.localeCompare(b.id));
+  const total = filtered.length;
+  const selectedRows = params.recent ? filtered.slice(0, pageSize) : filtered.slice((page - 1) * pageSize, page * pageSize);
+  const bucket = <T extends string>(key: (f: typeof filtered[number]) => T) => {
+    const map = new Map<T, { findings: number; resources: Set<string> }>();
+    for (const f of filtered) { const k = key(f); const value = map.get(k) ?? { findings: 0, resources: new Set<string>() }; value.findings++; value.resources.add(resourceKey(f)); map.set(k, value); }
+    return map;
+  };
+  const severity = bucket((f) => String(f.severity));
+  const category = bucket((f) => f.category);
+  const grouped = new Map<string, { first: typeof filtered[number]; resources: Set<string>; findings: number }>();
+  for (const f of filtered) { const g = grouped.get(f.ruleCode) ?? { first: f, resources: new Set<string>(), findings: 0 }; g.findings++; g.resources.add(resourceKey(f)); grouped.set(f.ruleCode, g); }
   return {
-    rows: rows.map((f) => ({ id: f.id, ruleCode: f.ruleCode, title: titleByCode[f.ruleCode] ?? f.ruleCode, category: f.category, kind: f.kind, severity: f.severity, status: f.status, evidence: f.evidence ?? '', recommendation: f.recommendation, affectedUrl: f.affectedUrl, entityType: f.entityType, assignedToId: f.assignedToId, lastSeenAt: f.lastSeenAt.toISOString(), firstSeenAt: f.firstSeenAt.toISOString(), resolutionNote: f.resolutionNote })),
+    rows: selectedRows.map((f) => { const playbook = playbookFor(f.ruleCode, f.category); const detail = f.detail && typeof f.detail === 'object' && !Array.isArray(f.detail) ? f.detail as Record<string, unknown> : {}; const expiresAt = typeof detail.externalEvidenceExpiresAt === 'string' ? Date.parse(detail.externalEvidenceExpiresAt) : NaN; return {
+      id: f.id, ruleCode: f.ruleCode, title: titleByCode[f.ruleCode] ?? f.ruleCode, category: f.category, kind: f.kind, severity: f.severity, status: f.status,
+      evidence: f.evidence ?? '', recommendation: f.recommendation, affectedUrl: f.affectedUrl, entityType: f.entityType, entityId: f.entityId,
+      entityTitle: f.article?.title ?? f.affectedUrl ?? f.entityId, assignedToId: f.assignedToId, lastSeenAt: f.lastSeenAt.toISOString(), firstSeenAt: f.firstSeenAt.toISOString(),
+      resolutionNote: f.resolutionNote, state: issueState(f), rootCause: playbook.rootCause, impact: playbook.impact, fix: playbook.fix,
+      evidenceStale: Number.isFinite(expiresAt) && expiresAt < Date.now(),
+      actions: allowedActions(actor, f, playbook.actions), history: readHistory(f.detail),
+    }; }),
     total, page, pageSize, totalPages: Math.max(1, Math.ceil(total / pageSize)),
+    severitySummary: [...severity].map(([severity, v]) => ({ severity, findings: v.findings, resources: v.resources.size })).sort((a, b) => (SEVERITY_RANK[a.severity] ?? 99) - (SEVERITY_RANK[b.severity] ?? 99)),
+    categorySummary: [...category].map(([category, v]) => ({ category, findings: v.findings, resources: v.resources.size })).sort((a, b) => b.findings - a.findings),
+    groups: [...grouped].map(([ruleCode, g]) => { const rule = RULE_BY_CODE[ruleCode]; return { ruleCode, title: rule?.title ?? ruleCode, category: g.first.category, severity: String(g.first.severity), kind: String(g.first.kind), fix: playbookFor(ruleCode, g.first.category).fix, findings: g.findings, resources: g.resources.size, sampleFindingId: g.first.id }; }).sort((a, b) => (SEVERITY_RANK[a.severity] ?? 99) - (SEVERITY_RANK[b.severity] ?? 99) || b.findings - a.findings),
   };
 }
 
@@ -311,7 +411,7 @@ export type FindingPatchInput = z.input<typeof FindingPatch>;
 export async function updateFinding(actor: Actor, id: string, raw: FindingPatchInput): Promise<void> {
   need(actor, 'seo.finding.manage');
   const v = FindingPatch.parse(raw);
-  const existing = await prisma.seoFinding.findUnique({ where: { id }, select: { id: true } });
+  const existing = await prisma.seoFinding.findFirst({ where: { id, ...viewScope(actor) }, select: { id: true, detail: true } });
   if (!existing) throw new ServiceError('not_found', 'Finding not found');
   const data: Prisma.SeoFindingUpdateInput = {};
   if (v.assignedToId !== undefined) data.assignedToId = v.assignedToId;
@@ -320,7 +420,11 @@ export async function updateFinding(actor: Actor, id: string, raw: FindingPatchI
     data.status = v.status;
     // Manual status is distinct from verified technical resolution. Mark who/when
     // but keep it as a manually-recorded state (a re-audit still reconciles reality).
-    if (v.status === 'RESOLVED') { data.resolvedById = actor.id; data.resolvedAt = new Date(); }
+    const at = new Date().toISOString();
+    const event: HistoryEntry['event'] = v.status === 'IN_PROGRESS' ? 'in-progress' : v.status === 'RESOLVED' ? 'manually-resolved' : v.status === 'IGNORED' ? 'dismissed' : 'reopened';
+    const resolution = v.status === 'RESOLVED' ? { mode: 'MANUAL' as const, at, by: actor.id } : v.status === 'OPEN' || v.status === 'REOPENED' ? 'clear' as const : undefined;
+    data.detail = mergeFindingDetail(existing.detail, existing.detail, { append: { at, event, by: actor.id, note: v.resolutionNote }, resolution }) as Prisma.InputJsonValue;
+    if (v.status === 'RESOLVED') { data.resolvedById = actor.id; data.resolvedAt = new Date(at); }
     else if (v.status === 'OPEN' || v.status === 'REOPENED') { data.resolvedById = null; data.resolvedAt = null; }
   }
   await prisma.seoFinding.update({ where: { id }, data });
@@ -330,11 +434,12 @@ export async function updateFinding(actor: Actor, id: string, raw: FindingPatchI
 /** Re-run the audit for a finding's scope to get a VERIFIED current status (§14). */
 export async function recheckFinding(actor: Actor, id: string): Promise<{ status: string }> {
   need(actor, 'seo.audit.run');
-  const f = await prisma.seoFinding.findUnique({ where: { id }, select: { articleId: true } });
+  const f = await prisma.seoFinding.findFirst({ where: { id, ...viewScope(actor) }, select: { ruleCode: true, entityType: true, entityId: true } });
   if (!f) throw new ServiceError('not_found', 'Finding not found');
-  await runAudit(prisma, f.articleId ? { kind: 'article', articleId: f.articleId } : { kind: 'full' }, actor.id);
-  const after = await prisma.seoFinding.findUnique({ where: { id }, select: { status: true } });
-  return { status: after?.status ?? 'RESOLVED' };
+  if (f.ruleCode.startsWith('EXT_')) throw new ServiceError('validation', 'External evidence must be verified from the Search Engines workspace; no provider request is made by Issue Center Recheck.');
+  await runAudit(prisma, { kind: 'finding', ruleCode: f.ruleCode, entityType: f.entityType, entityId: f.entityId }, actor.id);
+  const after = await prisma.seoFinding.findUnique({ where: { id }, select: { status: true, detail: true, resolutionNote: true } });
+  return { status: after ? issueState(after) : 'VERIFIED_RESOLVED' };
 }
 
 // ---------------- Rules & config (§15) ----------------
