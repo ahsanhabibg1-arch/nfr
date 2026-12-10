@@ -237,7 +237,10 @@ describe('S6 — LINK_BROKEN: valid destinations are not broken; real breakage i
     ['/articles/missing/', 'LINK_BROKEN'],
     ['/rodeo-events/no-such-event/', 'LINK_BROKEN'],
     ['/categories/made-up/', 'LINK_BROKEN'],
-    ['/admin/articles/', 'LINK_BROKEN'],
+    // SEO-INT-08 reclassified these: an admin path and a signed-in page are
+    // not "broken" — they resolve, they are simply not public destinations.
+    ['/admin/articles/', 'LINK_TO_PROTECTED'],
+    ['/account/comments/', 'LINK_TO_PROTECTED'],
     ['javascript:alert(1)', 'LINK_BROKEN'],
     ['/articles/%E0%A4%A/', 'LINK_BROKEN'],
     ['/articles/draft-piece/', 'LINK_TO_UNPUBLISHED'],

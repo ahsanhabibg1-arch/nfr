@@ -21,7 +21,11 @@ export const AdminLayout: React.FC<{
   visibleModules?: string[];
   /** Resolved Site Identity branding for the admin chrome (Stage 06-R, R-06). */
   branding?: Branding | null;
-}> = ({ children, user, visibleModules, branding }) => {
+  /** SEO-INT-09 — whether this user may read monitoring alerts at all. */
+  canViewAlerts?: boolean;
+  /** SEO-INT-09 — shared (not per-user) alert counts for the topbar badge. */
+  alertBadge?: { unacknowledged: number; open: number } | null;
+}> = ({ children, user, visibleModules, branding, canViewAlerts = false, alertBadge = null }) => {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
@@ -83,6 +87,7 @@ export const AdminLayout: React.FC<{
           onOpenNotifications={() => setNotificationsOpen(true)}
           breadcrumbs={getBreadcrumbs()}
           user={user}
+          alertCount={canViewAlerts ? alertBadge?.unacknowledged ?? 0 : 0}
         />
 
         {/* Workspace Canvas */}
@@ -103,6 +108,7 @@ export const AdminLayout: React.FC<{
       <AdminNotificationPanel
         isOpen={notificationsOpen}
         onClose={() => setNotificationsOpen(false)}
+        canViewAlerts={canViewAlerts}
       />
     </div>
     </BusyProvider>

@@ -9,7 +9,10 @@ import { PrismaClient } from '@prisma/client';
  * can never reach the browser. A single client instance is reused across hot
  * reloads in development to avoid exhausting connections.
  */
-const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
+const globalForPrisma = globalThis as unknown as {
+  prisma?: PrismaClient;
+  prismaUrl?: string;
+};
 
 /**
  * Bound the connection pool on managed PostgreSQL.
@@ -47,20 +50,65 @@ const globalForPrisma = globalThis as unknown as { prisma?: PrismaClient };
  *
  * WHAT THIS DOES. `connection_limit` can only be given to Prisma through the
  * connection string, so when the URL does not already carry one this appends a
- * small production default. An explicit value in `DATABASE_URL` always wins, so
- * the deploy configuration stays authoritative and a larger database plan can
- * raise it without touching code.
+ * conservative default. An explicit value in `DATABASE_URL` always wins, so the
+ * deploy configuration stays authoritative and a larger database plan can raise
+ * it without touching code; `DATABASE_POOL_LIMIT` is the second lever, for
+ * raising or lowering the fallback without editing the connection string.
  *
- * SCOPE. Production only. Development and the test suites keep Prisma's default
- * pool against a local PostgreSQL that allows 100 connections, so local work and
- * the DB-backed suites are unaffected.
+ * SCOPE: THE TARGET, NOT THE ENVIRONMENT. An earlier version keyed off
+ * `NODE_ENV === 'production'`, which is the wrong question. The constraint
+ * belongs to the DATABASE, not to the build: pointing a development server at
+ * the managed database reproduced the production failure exactly —
+ *
+ *     P2037  Too many database connections opened: FATAL: sorry, too many
+ *            clients already
+ *
+ * — because `next dev` on a many-core machine opened ~95 sockets against the
+ * same twenty-connection database, while the guard sat disabled. So the bound
+ * now applies whenever the target is REMOTE, in every environment, and is left
+ * off only for a local PostgreSQL (which allows 100 connections and is what the
+ * DB-backed test suites run against, several of which need genuinely concurrent
+ * connections to exercise leases and fencing).
+ *
+ * The host test mirrors `classifyDatabase` in `lib/env-guard.ts` deliberately
+ * rather than importing it: that module pulls in the validated `env` module and
+ * the environment-consistency guard, and this file is imported by nearly every
+ * server module, including in unit tests that set no environment at all.
  */
-function boundedDatabaseUrl(): string | undefined {
-  const raw = process.env.DATABASE_URL;
-  if (!raw || process.env.NODE_ENV !== 'production') return undefined;
+/**
+ * Deliberately the SAME value production has been running since the P2037 fix,
+ * so widening the scope of the bound does not quietly widen production's socket
+ * footprint as well: the deployed service currently holds nine client backends
+ * of the database's twenty, and raising the per-client default would be an
+ * unreviewed change to that budget. `DATABASE_POOL_LIMIT` is the lever for
+ * raising it deliberately, on a larger plan or for a long maintenance script.
+ */
+const DEFAULT_POOL_LIMIT = 2;
+
+function isRemoteDatabase(url: string): boolean {
+  let host: string;
+  try {
+    host = new URL(url).hostname;
+  } catch {
+    return true; // unparseable: assume remote and stay bounded
+  }
+  if (host === 'localhost' || host === '127.0.0.1' || host === '::1' || host === '[::1]') return false;
+  return !host.endsWith('.local');
+}
+
+function poolLimit(): number {
+  const raw = process.env.DATABASE_POOL_LIMIT;
+  if (!raw) return DEFAULT_POOL_LIMIT;
+  const parsed = Number.parseInt(raw, 10);
+  return Number.isInteger(parsed) && parsed > 0 ? parsed : DEFAULT_POOL_LIMIT;
+}
+
+export function boundedDatabaseUrl(raw = process.env.DATABASE_URL): string | undefined {
+  if (!raw) return undefined;
   if (/[?&]connection_limit=/.test(raw)) return undefined; // explicit value wins
+  if (!isRemoteDatabase(raw)) return undefined;
   const sep = raw.includes('?') ? '&' : '?';
-  return `${raw}${sep}connection_limit=2&pool_timeout=30`;
+  return `${raw}${sep}connection_limit=${poolLimit()}&pool_timeout=30`;
 }
 
 const boundedUrl = boundedDatabaseUrl();
@@ -93,14 +141,40 @@ const boundedUrl = boundedDatabaseUrl();
  */
 const TRANSACTION_OPTIONS = { maxWait: 15_000, timeout: 30_000 } as const;
 
-export const prisma =
-  globalForPrisma.prisma ??
-  new PrismaClient({
+/**
+ * ONE CLIENT PER TARGET, ACROSS HOT RELOADS.
+ *
+ * Caching the client on `globalThis` is what stops `next dev` from leaking a new
+ * pool on every edit — module state is replaced on reload, global state is not.
+ * The cache is keyed by the RESOLVED connection string as well, because reusing
+ * it blindly has a second failure mode: change `DATABASE_URL` (local → cloud, or
+ * the pool bound) and a bare `globalForPrisma.prisma ??` keeps handing back a
+ * client still connected to the previous target, so the new setting appears to
+ * have no effect. A changed key builds a fresh client and closes the old one.
+ */
+const effectiveUrl = boundedUrl ?? process.env.DATABASE_URL ?? '';
+
+function createClient(): PrismaClient {
+  return new PrismaClient({
     log: process.env.NODE_ENV === 'development' ? ['warn', 'error'] : ['error'],
     transactionOptions: { ...TRANSACTION_OPTIONS },
     ...(boundedUrl ? { datasources: { db: { url: boundedUrl } } } : {}),
   });
+}
+
+function resolveClient(): PrismaClient {
+  const cached = globalForPrisma.prisma;
+  if (cached && globalForPrisma.prismaUrl === effectiveUrl) return cached;
+  if (cached) {
+    // Release the previous target's sockets rather than holding both pools open.
+    void cached.$disconnect().catch(() => {});
+  }
+  return createClient();
+}
+
+export const prisma = resolveClient();
 
 if (process.env.NODE_ENV !== 'production') {
   globalForPrisma.prisma = prisma;
+  globalForPrisma.prismaUrl = effectiveUrl;
 }

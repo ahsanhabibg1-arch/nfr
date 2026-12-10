@@ -120,6 +120,14 @@ suite('S6 — audit inventory, route index and findings (isolated test DB)', () 
     }
     const after = await count();
     expect(after).toBe(before);
-    expect(before).toBeLessThanOrEqual(12); // queries issued through the audit's client (S4 loader is separate, also batched)
+    /**
+     * Queries issued through the audit's client (the S4 loader is separate and
+     * also batched). SEO-INT-08 raised the budget from 12 to 14: `buildInventory`
+     * now also reads visible navigation items and enabled global blocks, which is
+     * what lets a listed article be reported as weakly linked instead of an orphan.
+     * Both are constant-cost reads of small tables — the assertion above is the
+     * one that guards against an N+1.
+     */
+    expect(before).toBeLessThanOrEqual(14);
   });
 });

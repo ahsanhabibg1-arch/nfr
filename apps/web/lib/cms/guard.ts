@@ -44,7 +44,25 @@ export async function audit(
   entityId?: string,
   detail?: string,
 ): Promise<void> {
-  await prisma.auditLog.create({ data: { actorId, action, entityType, entityId: entityId ?? null, detail: detail ?? null } });
+  try {
+    await prisma.auditLog.create({ data: { actorId, action, entityType, entityId: entityId ?? null, detail: detail ?? null } });
+  } catch (error) {
+    /*
+      SEO-INT-09 — `actorId` is a real foreign key to User, and an automated
+      pass has no user row behind it. Before this, an unattributable action
+      raised P2003 and took its CALLER down with it: the audit trail is a
+      record of work, and failing to write the record must never fail the work.
+
+      The entry is still written, with no actor and the label it was given
+      preserved in `detail`, so an automated action is auditable and visibly
+      not a person. Any other error still propagates.
+    */
+    if ((error as { code?: string } | null)?.code !== 'P2003') throw error;
+    const attributed = `actor=${actorId}${detail ? ` · ${detail}` : ''}`;
+    await prisma.auditLog.create({
+      data: { actorId: null, action, entityType, entityId: entityId ?? null, detail: attributed },
+    });
+  }
 }
 
 /**

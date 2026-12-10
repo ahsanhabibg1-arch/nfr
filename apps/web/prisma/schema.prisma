@@ -1138,6 +1138,13 @@ model SeoAuditRun {
   totalFindings Int          @default(0)
   triggeredById String?
   findings      SeoFinding[]
+  /// SEO-INT-08 Option B — link analysis reuses this run table. A link run is
+  /// told apart from an ordinary rule audit by its `scope` prefix
+  /// (`link-graph`), and its coverage/freshness metrics live in `summary`.
+  internalLinks   SeoInternalLink[]
+  linkSuggestions SeoLinkRecommendation[]
+  /// SEO-INT-09 — monitoring occurrences that delegated to this run.
+  monitorRuns     SeoMonitorOccurrence[]
 
   @@index([startedAt])
 }
@@ -1183,6 +1190,137 @@ model SeoConfig {
   updatedAt   DateTime @default(now()) @updatedAt
 }
 
+/// Where a discovered internal link sits. A repeated navigation link is NEVER
+/// equivalent to a contextual editorial recommendation, so placement is stored
+/// rather than inferred later.
+enum SeoLinkPlacement {
+  EDITORIAL
+  NAVIGATION
+  BREADCRUMB
+  RELATED
+  LISTING
+  GLOBAL_BLOCK
+}
+
+/// Link health derived from DATABASE ROUTE RESOLUTION, never from an HTTP
+/// request. `UNRESOLVED` says so explicitly instead of implying a 404.
+enum SeoLinkHealth {
+  OK
+  BROKEN
+  REDIRECTED
+  UNPUBLISHED
+  PROTECTED
+  CANONICAL_CONFLICT
+  UNRESOLVED
+}
+
+/// Recommendation lifecycle. Separate from SeoFindingStatus on purpose: a
+/// recommendation is accepted or rejected by an editor and only becomes
+/// INSERTED once the link is VERIFIED in saved content.
+enum SeoLinkRecommendationStatus {
+  PROPOSED
+  ACCEPTED
+  REJECTED
+  INSERTED
+  STALE
+}
+
+/// One discovered internal link occurrence (SEO-INT-08 §04/§05).
+///
+/// Holds HEALTHY edges too, which is why SeoFinding could not be used: findings
+/// are one row per problem keyed by a unique fingerprint, with open/resolved
+/// semantics and no source->target pair, anchor, placement or block provenance.
+///
+/// `sourceId` / `targetId` are deliberately NOT foreign keys to Article or the
+/// rodeo entities: a deleted or renamed resource must not break the stored graph
+/// or cascade-delete history. Reconciliation removes stale edges instead.
+model SeoInternalLink {
+  id              String  @id @default(uuid())
+  /// Stable identity of one occurrence: source + placement + block/item +
+  /// declared href + anchor + occurrence index. Two identical links in
+  /// different placements, or repeated in one block, stay distinct rows.
+  edgeFingerprint String  @unique
+  sourceType      String
+  sourceId        String
+  sourcePath      String
+  /// The href EXACTLY as authored, kept distinguishable from where it resolves.
+  declaredHref    String
+  /// Normalized internal path of `declaredHref` (host, trailing slash, query
+  /// and fragment normalized away).
+  targetPath      String
+  /// Final destination after redirect resolution. NULL when it cannot be
+  /// resolved, which is not the same as resolving to a missing page.
+  resolvedPath    String?
+  targetType      String?
+  targetId        String?
+  placement       SeoLinkPlacement
+  anchorText      String
+  contextExcerpt  String?
+  blockIndex      Int?
+  itemIndex       Int?
+  occurrenceIndex Int     @default(0)
+  health          SeoLinkHealth    @default(OK)
+  redirectTo      String?
+  targetPublication String?
+  targetIndexing  String?
+  analysisRunId   String?
+  firstSeenAt     DateTime @default(now())
+  lastSeenAt      DateTime @default(now())
+  analysisRun     SeoAuditRun? @relation(fields: [analysisRunId], references: [id], onDelete: SetNull)
+
+  @@index([targetPath])
+  @@index([resolvedPath])
+  @@index([sourceType, sourceId])
+  @@index([health])
+  @@index([lastSeenAt])
+  @@index([analysisRunId])
+  @@index([placement])
+}
+
+/// A contextual linking recommendation and its editor decision (SEO-INT-08 §07/§08).
+///
+/// Identity is the source->target PAIR, not the analysis run, so an accept or
+/// reject survives every later re-analysis. Scores are internal heuristics and
+/// are never presented as search-engine ranking data.
+model SeoLinkRecommendation {
+  id                String   @id @default(uuid())
+  sourceType        String
+  sourceId          String
+  sourcePath        String
+  targetType        String
+  targetId          String
+  targetPath        String
+  suggestedAnchor   String
+  /// Human-readable explanation of the evidence behind this suggestion.
+  reason            String
+  /// The individual signals and their contributions, for explainability.
+  signals           Json
+  score             Int
+  /// Where insertion is proposed, when a reliable block could be identified.
+  blockIndex        Int?
+  status            SeoLinkRecommendationStatus @default(PROPOSED)
+  /// Hash of the source body at proposal time. A changed body makes the
+  /// recommendation STALE instead of letting an editor act on old content.
+  sourceContentHash String
+  decidedById       String?
+  decidedAt         DateTime?
+  decisionNote      String?
+  /// Set only once the link is VERIFIED present in saved content.
+  insertedLinkId    String?
+  verifiedAt        DateTime?
+  analysisRunId     String?
+  firstSeenAt       DateTime @default(now())
+  lastSeenAt        DateTime @default(now())
+  decidedBy         User?        @relation("LinkRecommendationDecidedBy", fields: [decidedById], references: [id], onDelete: SetNull)
+  analysisRun       SeoAuditRun? @relation(fields: [analysisRunId], references: [id], onDelete: SetNull)
+
+  @@unique([sourceType, sourceId, targetType, targetId])
+  @@index([status])
+  @@index([score])
+  @@index([sourcePath])
+  @@index([lastSeenAt])
+}
+
 model User {
   id                 String                     @id @default(uuid())
   email              String                     @unique
@@ -1200,6 +1338,9 @@ model User {
   auditLogs          AuditLog[]
   redirectsCreated   ArticleRedirect[]          @relation("RedirectCreatedBy")
   redirectsUpdated   ArticleRedirect[]          @relation("RedirectUpdatedBy")
+  linkRecommendationDecisions SeoLinkRecommendation[] @relation("LinkRecommendationDecidedBy")
+  monitorOccurrences          SeoMonitorOccurrence[]  @relation("MonitorOccurrenceRequestedBy")
+  monitorAlertsAcknowledged   SeoMonitorAlert[]       @relation("MonitorAlertAcknowledgedBy")
   workflowEvents     EditorialWorkflowHistory[]
   uploadedMedia      MediaAsset[]               @relation("MediaUploader")
   passwordResets     PasswordResetToken[]
@@ -2701,4 +2842,214 @@ model ArticleDraftSnapshot {
   @@unique([userId, composerKey])
   @@index([userId, updatedAt])
   @@index([articleId])
+}
+
+/// SEO-INT-09 — lifecycle of ONE execution of ONE monitoring job.
+///
+/// `SCHEDULED` rows are materialised the moment a due occurrence is discovered,
+/// so the claim is a database fact rather than a race between workers.
+/// `INTERRUPTED` means a worker's lease expired mid-run: its results are never
+/// committed and nothing it was reconciling is removed.
+enum SeoMonitorStatus {
+  SCHEDULED
+  RUNNING
+  COMPLETED
+  PARTIAL
+  FAILED
+  SKIPPED
+  CANCELLED
+  INTERRUPTED
+}
+
+/// SEO-INT-09 — one occurrence of one monitoring job.
+///
+/// COORDINATION. Contabo and Render share one production database, so liveness
+/// cannot be process-local. `occurrenceKey` is the stable identity of a single
+/// scheduled moment (`<jobKey>@<ISO instant>` for a schedule, `<jobKey>!<uuid>`
+/// for a manual run) and it is UNIQUE: two workers that both think the job is
+/// due write the same key, and exactly one insert survives.
+///
+/// LEASE + FENCE. A claim sets `claimedBy`, `leaseExpiresAt` and increments
+/// `fenceToken`. Every later write — heartbeat, completion, retry — is an
+/// `updateMany` filtered on `id + claimedBy + fenceToken + status`, so a worker
+/// whose lease expired and was re-claimed by someone else updates ZERO rows and
+/// learns it no longer owns the run instead of committing a stale result. The
+/// lease is a row, not an open transaction: no transaction is held across an
+/// external provider request.
+model SeoMonitorOccurrence {
+  id            String           @id @default(uuid())
+  /// Registry key of the job (`lib/seo-monitor/jobs.ts`), never free text.
+  jobKey        String
+  /// Stable identity of this occurrence. UNIQUE — this is the claim primitive.
+  occurrenceKey String           @unique
+  /// The instant this occurrence represents, always stored in UTC.
+  scheduledFor  DateTime
+  /// `schedule` or `manual`.
+  trigger       String           @default("schedule")
+  status        SeoMonitorStatus @default(SCHEDULED)
+  requestedById String?
+
+  /// Opaque worker identity (instance id + pid), never a credential.
+  claimedBy      String?
+  claimedAt      DateTime?
+  /// Bounded lease. A `RUNNING` row past this instant is recoverable.
+  leaseExpiresAt DateTime?
+  heartbeatAt    DateTime?
+  /// Monotonic per occurrence. Incremented on every claim; a stale worker
+  /// still holds the old value and therefore cannot write.
+  fenceToken     Int              @default(0)
+
+  startedAt   DateTime?
+  completedAt DateTime?
+  durationMs  Int?
+
+  attempt     Int       @default(1)
+  maxAttempts Int       @default(1)
+  nextRetryAt DateTime?
+  /// Provider `Retry-After`, persisted so backoff survives a process restart.
+  retryAfter  DateTime?
+
+  /// Why a run did nothing: `automation-disabled`, `job-disabled`,
+  /// `not-configured`, `not-connected`, `no-property`, `quota-exhausted`,
+  /// `backoff`, `incompatible-run-active`. A skip is never a failure.
+  skipReason    String?
+  errorCategory String?
+  /// SANITIZED message only. Never a raw provider payload, URL with a token,
+  /// or any environment value.
+  errorMessage  String?
+  /// True when the job did real work but could not finish its whole scope.
+  partial       Boolean @default(false)
+  cancelRequested Boolean @default(false)
+  /// Counts and coverage produced by the job. Never credentials.
+  summary       Json?
+
+  /// Set when the job delegated to the existing audit/link-analysis engine.
+  linkedAuditRunId String?
+  /// Set when the job delegated to the existing provider sync infrastructure.
+  linkedSyncRunId  String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  requestedBy User?        @relation("MonitorOccurrenceRequestedBy", fields: [requestedById], references: [id], onDelete: SetNull)
+  auditRun    SeoAuditRun? @relation(fields: [linkedAuditRunId], references: [id], onDelete: SetNull)
+  snapshots   SeoMonitorSnapshot[]
+  alerts      SeoMonitorAlert[]
+
+  @@index([jobKey, scheduledFor])
+  /// Stale-lease sweep: RUNNING rows whose lease has expired.
+  @@index([status, leaseExpiresAt])
+  /// "last execution" / "last successful execution" for the dashboard.
+  @@index([jobKey, status, completedAt])
+  @@index([scheduledFor])
+}
+
+/// SEO-INT-09 — one stored observation of SEO posture.
+///
+/// THE THREE LANES NEVER MIX. `source` separates what the WEBSITE declares
+/// (policy), what a PROVIDER confirmed (evidence) and what an operator IMPORTED
+/// (aggregate report). A chart that blended them would read as one number and
+/// be wrong; indexing totals are never inferred from an inspection sample.
+///
+/// NULLABLE-UNIQUE HAZARD, ADDRESSED. In PostgreSQL every NULL is distinct, so
+/// a unique index over nullable `provider`/`propertyRef` would NOT stop two
+/// website-policy rows for the same day — each NULL pair compares unequal and
+/// both inserts succeed. `providerKey` and `propertyKey` are therefore NOT NULL
+/// with an empty-string default meaning "not provider-scoped", and the unique
+/// index is built over those. The guarantee is a database constraint, not a
+/// convention in application code.
+model SeoMonitorSnapshot {
+  id         String   @id @default(uuid())
+  /// Real observation time (UTC), not the time the row was written.
+  observedAt DateTime @default(now())
+  /// Calendar day of `observedAt` in UTC — the grain of the unique index.
+  day        DateTime @db.Date
+  /// `website-policy` | `provider-evidence` | `imported-report`.
+  source     String
+  /// "" when the lane is not provider-scoped. NEVER null — see the note above.
+  providerKey String  @default("")
+  /// "" when the lane is not property-scoped. NEVER null.
+  propertyKey String  @default("")
+
+  /// False when the job could not observe its whole scope. A row written from
+  /// an incomplete observation never replaces a complete one for the same day.
+  complete  Boolean @default(true)
+  /// How many resources the observation actually covered, so "complete" is
+  /// backed by a number rather than asserted.
+  coverage  Int     @default(0)
+  /// Flat numeric map of computed metrics. No estimates, no extrapolation.
+  metrics   Json
+
+  occurrenceId String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @default(now()) @updatedAt
+
+  occurrence SeoMonitorOccurrence? @relation(fields: [occurrenceId], references: [id], onDelete: SetNull)
+
+  @@unique([day, source, providerKey, propertyKey])
+  @@index([source, observedAt])
+  @@index([providerKey, propertyKey, observedAt])
+  @@index([observedAt])
+}
+
+/// SEO-INT-09 — a detected change worth an administrator's attention.
+///
+/// DEDUPLICATION AND RECURRENCE. `dedupeKey` identifies the CONDITION. While a
+/// condition persists, detection upserts the open row and bumps `occurrences`
+/// instead of creating a second alert. Once the condition clears, the row is
+/// resolved — and if it comes back later it opens a NEW row with the next
+/// `cycle`, so history shows two distinct episodes rather than one resurrected
+/// alert. `@@unique([dedupeKey, cycle])` is what makes both halves safe.
+///
+/// READ STATE IS SHARED, AND IS NOT A FIX. Acknowledgement is recorded once for
+/// the whole CMS (`acknowledgedAt` + who), because this is a shared operational
+/// queue, not a per-user inbox — nothing here implies a personal unread count.
+/// Acknowledging an alert NEVER sets `resolvedAt`: only detection, observing
+/// that the condition is gone, may resolve it.
+model SeoMonitorAlert {
+  id        String      @id @default(uuid())
+  /// Identity of the CONDITION (not of this row).
+  dedupeKey String
+  /// Which episode of that condition this row is. Starts at 1.
+  cycle     Int         @default(1)
+  /// Registry key of the detector that raised it.
+  kind      String
+  severity  SeoSeverity
+  title     String
+  /// Concrete, quotable evidence. Never a credential or environment value.
+  evidence  String
+  detail    Json?
+
+  resourceType String?
+  resourceId   String?
+  affectedUrl  String?
+  providerKey  String  @default("")
+  propertyKey  String  @default("")
+  jobKey       String?
+  occurrenceId String?
+  /// Deep link into the Issue Center or the affected workspace.
+  contextHref  String?
+
+  detectedAt  DateTime  @default(now())
+  lastSeenAt  DateTime  @default(now())
+  occurrences Int       @default(1)
+
+  acknowledgedAt   DateTime?
+  acknowledgedById String?
+  /// Set ONLY by detection when the condition is observed to be gone.
+  resolvedAt       DateTime?
+  resolutionNote   String?
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @default(now()) @updatedAt
+
+  acknowledgedBy User?                 @relation("MonitorAlertAcknowledgedBy", fields: [acknowledgedById], references: [id], onDelete: SetNull)
+  occurrence     SeoMonitorOccurrence? @relation(fields: [occurrenceId], references: [id], onDelete: SetNull)
+
+  @@unique([dedupeKey, cycle])
+  /// The drawer's query: unacknowledged, unresolved, newest first.
+  @@index([resolvedAt, acknowledgedAt, detectedAt])
+  @@index([severity, detectedAt])
+  @@index([kind, detectedAt])
+  @@index([dedupeKey, resolvedAt])
 }

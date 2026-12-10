@@ -14,6 +14,8 @@ interface AdminTopbarProps {
   onOpenNotifications: () => void;
   breadcrumbs?: AdminBreadcrumbItem[];
   user: AdminUserInfo;
+  /** SEO-INT-09 — unacknowledged monitoring alerts. Shared across the team. */
+  alertCount?: number;
 }
 
 export const AdminTopbar: React.FC<AdminTopbarProps> = ({
@@ -21,6 +23,7 @@ export const AdminTopbar: React.FC<AdminTopbarProps> = ({
   onOpenNotifications,
   breadcrumbs = [],
   user,
+  alertCount = 0,
 }) => {
   const router = useRouter();
   const [searchQuery, setSearchQuery] = useState('');
@@ -85,12 +88,25 @@ export const AdminTopbar: React.FC<AdminTopbarProps> = ({
         <button
           onClick={onOpenNotifications}
           className="relative p-2 text-stone-500 hover:text-stone-900 hover:bg-stone-100 rounded-xs transition-colors"
-          aria-label="Open notifications"
+          aria-label={alertCount > 0 ? `Open notifications, ${alertCount} unacknowledged` : 'Open notifications'}
         >
           <svg className="w-5 h-5" fill="none" viewBox="0 0 24 24" stroke="currentColor">
             <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.8} d="M15 17h5l-1.405-1.405A2.032 2.032 0 0118 14.158V11a6.002 6.002 0 00-4-5.659V5a2 2 0 10-4 0v.341C7.67 6.165 6 8.388 6 11v3.159c0 .538-.214 1.055-.595 1.436L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
           </svg>
-          {/* No unread indicator: there is no notification source yet (Batch A). */}
+          {/*
+            SEO-INT-09 — a real count, from SeoMonitorAlert rows. It counts
+            UNACKNOWLEDGED alerts, not unresolved ones: acknowledgement is what
+            the team has seen, and is shared rather than per-person, so the
+            badge clears for everyone at once. It is never "unread by you".
+          */}
+          {alertCount > 0 && (
+            <span
+              data-testid="notification-badge"
+              className="absolute right-1 top-1 min-w-4 rounded-full bg-rose-600 px-1 text-center text-[10px] font-bold leading-4 tabular-nums text-white"
+            >
+              {alertCount > 99 ? '99+' : alertCount}
+            </span>
+          )}
         </button>
 
         {/* User Profile Avatar / Menu */}

@@ -24,15 +24,28 @@ import {
 import { FIX_CLASS_LABELS, HISTORY_EVENT_LABELS, ISSUE_STATE_LABELS } from '../../lib/seo-intel/issueCenter';
 import type { SearchEnginesWorkspace } from '../../lib/cms/searchEngineIntelligenceService';
 import { SearchEnginesWorkspaceView } from './SearchEnginesWorkspace';
+import type { SearchEngineSetup } from '../../lib/search-engines/setupReadiness';
+import { SearchEngineSetupPanel, SEARCH_SETUP_ANCHOR } from './SearchEngineSetupPanel';
+import { InternalLinkingWorkspace, type LinkOverview } from './InternalLinkingWorkspace';
+import { SeoMonitoringWorkspace, type MonitoringOverview } from './SeoMonitoringWorkspace';
 
 interface RuleRow { code: string; title: string | null; category: string; severity: string; enabled: boolean; description: string | null }
 interface Thresholds { seoTitleMin: number; seoTitleMax: number; metaDescMin: number; metaDescMax: number; minBodyWords: number }
-export type SeoTab = 'overview' | 'inventory' | 'issues' | 'engines' | 'rules' | 'settings';
+export type SeoTab = 'overview' | 'inventory' | 'issues' | 'engines' | 'linking' | 'monitoring' | 'rules' | 'settings';
 interface Filters { findingId?: string; status?: string; severity?: string; category?: string; q?: string; page?: number }
 interface Props {
   tab: SeoTab; query: string; dashboard: SeoDashboard | null; overview: SeoIndexingOverview | null;
   inventory: SeoUrlInventory | null;
   engines: SearchEnginesWorkspace | null;
+  /** SEO-INT-07 — presence-only provider configuration report. */
+  setup?: SearchEngineSetup;
+  /** SEO-INT-08 — stored link-graph aggregates; null unless the Linking tab is open. */
+  linkOverview?: LinkOverview | null;
+  /**
+   * SEO-INT-09 — monitoring status; null unless the Monitoring tab is open, so
+   * opening any other tab does not even read the monitoring tables.
+   */
+  monitoring?: MonitoringOverview | null;
   findings: FindingListResult | null; filters: Filters; rules: RuleRow[]; thresholds?: Thresholds;
   /** SEO-INT-02 §3 — the configured automatic-eligibility minimum. */
   indexingPolicy?: IndexingPolicyConfig;
@@ -139,7 +152,18 @@ function Overview({ overview, dashboard, findings }: {
           {dashboard.searchProviders.map((engine) => <div key={engine.provider} className="flex items-center gap-3 rounded-md border border-line bg-surface-raised p-3">
             <ProviderDonut row={engine} /><div><h3 className="text-sm font-semibold text-content">{engine.label} indexing evidence</h3>
               <p className="text-xs text-content"><strong>{engine.indexed}</strong> indexed · <strong>{engine.notIndexed}</strong> not indexed · <strong>{engine.unknown}</strong> unknown</p>
-              <p className="text-[10px] text-ink-muted">{engine.connected && engine.propertyRef ? `${Math.round(engine.coverage * 100)}% coverage of ${engine.denominator}; ${engine.stale} stale` : `Not connected / Unknown; denominator ${engine.denominator}`}</p>
+              <p className="text-[10px] text-ink-muted">{engine.connected && engine.propertyRef ? `${Math.round(engine.coverage * 100)}% coverage of ${engine.denominator}; ${engine.stale} stale` : (
+                <>
+                  {/* SEO-INT-07 — the dead-end status now routes to the place the connection is made. */}
+                  <Link href={`${ROUTES.ADMIN_SEO}?tab=engines`} className="font-semibold text-[#8B5E3C] hover:underline">
+                    {engine.connected ? 'No property selected' : 'Not connected'}
+                  </Link>
+                  {` / Unknown; denominator ${engine.denominator}. `}
+                  <Link href={`${ROUTES.ADMIN_SEO}?tab=settings#${SEARCH_SETUP_ANCHOR}`} className="text-[#8B5E3C] hover:underline">
+                    Setup &amp; configuration
+                  </Link>
+                </>
+              )}</p>
               <p className="text-[10px] text-ink-muted">Source: {engine.dataSource}. Evidence {engine.lastEvidenceAt ? timestamp(engine.lastEvidenceAt) : 'never'}; sync {engine.lastSuccessAt ? timestamp(engine.lastSuccessAt) : 'never'}.</p>
             </div>
           </div>)}
@@ -401,7 +425,7 @@ function UrlInventory({ data, filtering, changePage }: { data: SeoUrlInventory; 
   );
 }
 
-export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview, inventory, engines, findings, filters, rules, thresholds, indexingPolicy, canEditLandings, canRun, canManage, canConfig }) => {
+export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview, inventory, engines, setup, linkOverview, monitoring, findings, filters, rules, thresholds, indexingPolicy, canEditLandings, canRun, canManage, canConfig }) => {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [notice, setNotice] = useState<string | null>(null);
@@ -439,6 +463,8 @@ export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview,
         { id: 'inventory', label: 'URL Inventory' },
         { id: 'issues', label: 'Issues', count: dashboard?.activeIssues },
         { id: 'engines', label: 'Search Engines' },
+        { id: 'linking', label: 'Internal Linking' },
+        { id: 'monitoring', label: 'Monitoring', count: monitoring?.totals.unacknowledgedAlerts || undefined },
         { id: 'rules', label: 'Rules' },
         { id: 'settings', label: 'Settings' },
       ]} activeTab={tab} onChange={(next) => router.push(`${ROUTES.ADMIN_SEO}?tab=${next}`)} />
@@ -451,6 +477,8 @@ export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview,
         </section>
       )}
       {tab === 'engines' && engines && <SearchEnginesWorkspaceView data={engines} canConfig={canConfig} canRun={canRun} canManage={canManage} />}
+      {tab === 'linking' && linkOverview && <InternalLinkingWorkspace overview={linkOverview} canRun={canRun} canManage={canManage} />}
+      {tab === 'monitoring' && monitoring && <SeoMonitoringWorkspace overview={monitoring} />}
 
       {tab === 'issues' && findings && (
         <div className="space-y-3">
@@ -538,6 +566,11 @@ export const AdminSEOPage: React.FC<Props> = ({ tab, query, dashboard, overview,
         </div>
       )}
 
+      {tab === 'settings' && (
+        <div className="space-y-4">
+          {setup && <SearchEngineSetupPanel setup={setup} />}
+        </div>
+      )}
       {tab === 'settings' && thr && (
         <div className="space-y-4">
           <div className="bg-white border border-stone-200 rounded-sm p-4 space-y-3">

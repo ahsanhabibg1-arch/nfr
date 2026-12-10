@@ -15,6 +15,7 @@ import { indexNowKeyLocation, submissionConfirmationToken, submissionIneligibili
 import { mergeFindingDetail } from '../seo-intel/issueCenter';
 import { conservativeQuotaPolicy, propertyQuotaScope, type QuotaOperation } from '../search-engines/quota';
 import { oauthAttemptMatches } from '../search-engines/oauthState';
+import { searchEngineSetup, type SearchEngineSetup } from '../search-engines/setupReadiness';
 
 const SEARCH_PROVIDERS: SearchProvider[] = ['GOOGLE_SEARCH_CONSOLE', 'BING_WEBMASTER'];
 const SUBMISSION_PENDING_REVIEW_MS = 10 * 60_000;
@@ -22,7 +23,16 @@ const sha256 = (value: string) => createHash('sha256').update(value).digest('hex
 const need = (actor: Actor, permission: Parameters<typeof roleHasPermission>[1]) => {
   if (!roleHasPermission(actor.roles, permission)) throw new ServiceError('forbidden', `Not permitted (${permission}).`);
 };
-const providerAdapter = (provider: SearchProvider): SearchProviderAdapter => provider === 'GOOGLE_SEARCH_CONSOLE' ? googleSearchConsoleAdapter() : bingWebmasterAdapter();
+/**
+ * SEO-INT-10 §04 — the adapter is resolved per call, with an optional override.
+ *
+ * The override exists so the monitoring execution path can be verified end to
+ * end against a MOCKED provider: production callers pass nothing and get the
+ * real adapter, and there is no mutable module state a request could poison.
+ * It is not a credential bypass — `accessToken` still has to produce a token.
+ */
+const providerAdapter = (provider: SearchProvider, override?: SearchProviderAdapter): SearchProviderAdapter =>
+  override ?? (provider === 'GOOGLE_SEARCH_CONSOLE' ? googleSearchConsoleAdapter() : bingWebmasterAdapter());
 const providerLabel = (provider: SearchProvider) => SEARCH_PROVIDER_CAPABILITIES[provider].label;
 
 function retryAt(value: unknown): Date {
@@ -221,11 +231,11 @@ export async function reconcileSitemapFinding(actor: Actor, provider: SearchProv
   }
 }
 
-export async function inspectSearchUrls(actor: Actor, provider: SearchProvider, rawUrls: string[]) {
+export async function inspectSearchUrls(actor: Actor, provider: SearchProvider, rawUrls: string[], options: { adapter?: SearchProviderAdapter } = {}) {
   need(actor, 'seo.audit.run'); const urls = [...new Set(rawUrls)].slice(0, 25);
   if (!urls.length || rawUrls.length > 25) throw new ServiceError('validation', 'Inspect between 1 and 25 distinct URLs.');
   const auth = await accessToken(provider); if (!auth.connection.propertyRef) throw new ServiceError('validation', 'Select a verified provider property first.');
-  const property = auth.connection.propertyRef; const adapter = providerAdapter(provider);
+  const property = auth.connection.propertyRef; const adapter = providerAdapter(provider, options.adapter);
   const allowed = new Map<string, Awaited<ReturnType<typeof getSeoUrlInventory>>['rows'][number]>();
   for (const raw of urls) {
     const resolved = new URL(raw, SITE_URL); const inventory = await getSeoUrlInventory(actor, { q: resolved.pathname, size: 100 });
@@ -249,7 +259,7 @@ export async function inspectSearchUrls(actor: Actor, provider: SearchProvider, 
   return results;
 }
 
-export async function syncSearchEvidence(actor: Actor, provider: SearchProvider, input: { from: string; to: string; grains: string[] }) {
+export async function syncSearchEvidence(actor: Actor, provider: SearchProvider, input: { from: string; to: string; grains: string[] }, options: { adapter?: SearchProviderAdapter } = {}) {
   need(actor, 'seo.audit.run'); const auth = await accessToken(provider); const property = auth.connection.propertyRef;
   if (!property) throw new ServiceError('validation', 'Select a verified provider property first.');
   validateDateRange(input.from, input.to);
@@ -263,8 +273,8 @@ export async function syncSearchEvidence(actor: Actor, provider: SearchProvider,
   catch (error) { const concurrent = await prisma.analyticsSyncRun.findUnique({ where: { dedupeKey } }); if (concurrent) return { reused: true, rows: concurrent.rowsIngested }; throw error; }
   let count = 0; let requests = 0;
   try {
-    for (const grain of grains) { await reserveProviderRequest(auth.connection.id, provider, property, 'synchronization'); const data = await providerAdapter(provider).fetchPerformance(auth.token, property, input.from, input.to, grain); requests++; for (const row of data) { await prisma.searchPerformanceRow.upsert({ where: { provider_propertyRef_day_grain_query_page_country_device: { provider: provider as AnalyticsProvider, propertyRef: property, day: new Date(`${row.day}T00:00:00Z`), grain, query: row.query ?? '', page: row.page ?? '', country: row.country ?? '', device: row.device ?? '' } }, create: { connectionId: auth.connection.id, syncRunId: run.id, provider: provider as AnalyticsProvider, propertyRef: property, day: new Date(`${row.day}T00:00:00Z`), grain, query: row.query ?? '', page: row.page ?? '', country: row.country ?? '', device: row.device ?? '', clicks: row.clicks, impressions: row.impressions, ctr: row.ctr, position: row.position }, update: { syncRunId: run.id, clicks: row.clicks, impressions: row.impressions, ctr: row.ctr, position: row.position } }); count++; } }
-    await reserveProviderRequest(auth.connection.id, provider, property, 'synchronization'); const sitemaps = await providerAdapter(provider).fetchSitemaps(auth.token, property); requests++;
+    for (const grain of grains) { await reserveProviderRequest(auth.connection.id, provider, property, 'synchronization'); const data = await providerAdapter(provider, options.adapter).fetchPerformance(auth.token, property, input.from, input.to, grain); requests++; for (const row of data) { await prisma.searchPerformanceRow.upsert({ where: { provider_propertyRef_day_grain_query_page_country_device: { provider: provider as AnalyticsProvider, propertyRef: property, day: new Date(`${row.day}T00:00:00Z`), grain, query: row.query ?? '', page: row.page ?? '', country: row.country ?? '', device: row.device ?? '' } }, create: { connectionId: auth.connection.id, syncRunId: run.id, provider: provider as AnalyticsProvider, propertyRef: property, day: new Date(`${row.day}T00:00:00Z`), grain, query: row.query ?? '', page: row.page ?? '', country: row.country ?? '', device: row.device ?? '', clicks: row.clicks, impressions: row.impressions, ctr: row.ctr, position: row.position }, update: { syncRunId: run.id, clicks: row.clicks, impressions: row.impressions, ctr: row.ctr, position: row.position } }); count++; } }
+    await reserveProviderRequest(auth.connection.id, provider, property, 'synchronization'); const sitemaps = await providerAdapter(provider, options.adapter).fetchSitemaps(auth.token, property); requests++;
     for (const item of sitemaps) { const fingerprint = sha256(JSON.stringify(item)); const observedAt = new Date(); await prisma.searchSitemapSnapshot.upsert({ where: { provider_propertyRef_sitemapUrl_fingerprint: { provider: provider as AnalyticsProvider, propertyRef: property, sitemapUrl: item.url, fingerprint } }, create: { connectionId: auth.connection.id, provider: provider as AnalyticsProvider, propertyRef: property, sitemapUrl: item.url, status: item.status, lastSubmittedAt: item.lastSubmittedAt ? new Date(item.lastSubmittedAt) : null, lastProcessedAt: item.lastProcessedAt ? new Date(item.lastProcessedAt) : null, errors: item.errors, warnings: item.warnings, discoveredUrls: item.discoveredUrls, submittedUrls: item.submittedUrls, indexedUrls: item.indexedUrls, fingerprint, observedAt }, update: {} }); await reconcileSitemapFinding(actor, provider, property, item, observedAt); }
     await prisma.$transaction([prisma.analyticsSyncRun.update({ where: { id: run.id }, data: { status: 'completed', completedAt: new Date(), rowsIngested: count, requestsMade: requests, summary: { sitemaps: sitemaps.length, grains } } }), prisma.analyticsProviderConnection.update({ where: { id: auth.connection.id }, data: { lastSyncAt: new Date(), lastSuccessAt: new Date(), status: 'CONNECTED' } })]);
     return { reused: false, rows: count };
@@ -381,8 +391,20 @@ export async function getSearchEnginesWorkspace(actor: Actor) {
     imports: imports.map((i) => ({ ...i, reportDate: i.reportDate.toISOString().slice(0, 10), importedAt: i.importedAt.toISOString() })),
     submissions: submissions.map((s) => { const lifecycle = submissionLifecycle(s.status, s.submittedAt, new Date(), SUBMISSION_PENDING_REVIEW_MS); return { ...s, status: lifecycle.displayStatus, needsManualReview: lifecycle.needsManualReview, submittedAt: s.submittedAt.toISOString(), urlCount: Array.isArray(s.urls) ? s.urls.length : 0, urls: undefined }; }),
     quotaStates: quotaStates.map((q) => ({ ...q, retryAfter: q.retryAfter?.toISOString() ?? null, resetAt: q.resetAt?.toISOString() ?? null, updatedAt: q.updatedAt.toISOString() })),
-    credentialEncryptionReady: credentialEncryptionReady(), population: { label: 'Current URL Inventory', total: inventory.total, evidenceStaleAfterDays: staleDays },
+    credentialEncryptionReady: credentialEncryptionReady(), setup: searchEngineSetup(process.env, SITE_URL), population: { label: 'Current URL Inventory', total: inventory.total, evidenceStaleAfterDays: staleDays },
   };
 }
 
 export type SearchEnginesWorkspace = Awaited<ReturnType<typeof getSearchEnginesWorkspace>>;
+
+/**
+ * SEO-INT-07 — the configuration report on its own, for the Settings tab.
+ *
+ * Deliberately does no provider I/O and reads no credential rows: it reports
+ * only which server variables are PRESENT, so the Settings tab can explain a
+ * disabled Connect button without the cost of the whole engines workspace.
+ */
+export async function getSearchEngineSetup(actor: Actor): Promise<SearchEngineSetup> {
+  need(actor, 'seo.audit.view');
+  return searchEngineSetup(process.env, SITE_URL);
+}

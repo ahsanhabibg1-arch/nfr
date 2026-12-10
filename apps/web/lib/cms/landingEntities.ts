@@ -110,20 +110,37 @@ export const SEO_ENTITY_EDIT_PERMISSION: Permission = 'seo.config';
  * entity has its own authoritative publication workflow that the generic
  * editor must not bypass.
  *
- *   - INFO_PAGE — SEO lives in `publishedSnapshot.seo` and reaches the public
- *     page only through draft → approve → publish (`legalPageMetadata` reads
- *     the snapshot, never the live row). A generic live write to `EntitySeo`
- *     would record a decision that rendering ignores, and would sidestep the
- *     approval the page's own editor enforces. `system.config` stays required.
  *   - AUTHOR — edited in the Author workspace beside the identity it describes,
  *     under `author.manage`, so that an author's byline and its search
  *     appearance answer to one permission.
  *
- * Both remain editable by their owning permission exactly as before; this set
- * only withholds the SEO-wide shortcut.
+ * It remains editable by its owning permission exactly as before; this set only
+ * withholds the SEO-wide shortcut.
+ *
+ * FINAL-SEO-RELEASE-01 §1 — INFO_PAGE WAS HERE AND NO LONGER IS.
+ *
+ * It was withheld because an information or policy page publishes its SEO
+ * through `publishedSnapshot.seo`, which is what the public page and the
+ * sitemap both read — so a write to the live `EntitySeo` row has no effect
+ * until the next publish. That is a real property of the workflow, but it is a
+ * reason to TELL the operator when the change takes effect, not a reason to
+ * withhold the permission: the consequence of withholding it was that nobody
+ * below Super Admin could manage the search metadata of About or Editorial
+ * Policy at all, because `system.config` is Super-Admin-only.
+ *
+ * What makes opening it safe is that the SEO row is the ONLY thing `seo.config`
+ * reaches. `publishInfoPage` re-reads `EntitySeo` immediately before it
+ * snapshots, so an SEO manager's decision is picked up by the next publish
+ * rather than lost; and every content and workflow mutation in
+ * `infoPageService` — draft, submit, approve, publish, unpublish, archive,
+ * revision restore — independently requires `system.config`, so the approval
+ * step and the publishing authority are untouched. The Page Manager now shows
+ * the pending-publication notice (`policyContext.publicationNote`) so the
+ * editor is never told a value is live when it is not, and
+ * `applyLiveEntitySeoPolicy` still refuses INFO_PAGE outright, keeping the
+ * bulk URL-Inventory path off a page that publishes by snapshot.
  */
 export const SEO_EDIT_DELEGATED_TYPES: ReadonlySet<LandingEntityType> = new Set<LandingEntityType>([
-  'INFO_PAGE',
   'AUTHOR',
 ]);
 

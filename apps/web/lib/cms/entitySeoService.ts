@@ -160,7 +160,25 @@ export async function applyLiveEntitySeoPolicy(
   actor: Actor, entityType: LandingEntityType, entityId: string, expectedUpdatedAt: string | null,
   indexing: IndexingPreference, following: FollowingPreference,
 ): Promise<void> {
-  if (entityType === 'AUTHOR' || entityType === 'INFO_PAGE') throw new ServiceError('forbidden', 'Use this page’s existing editor.');
+  /**
+   * FINAL-SEO-RELEASE-01 §1 — these two stay out of the BULK live-write path,
+   * and the reason is no longer permission.
+   *
+   * INFO_PAGE is now editable through `seo.config` in the Page Manager, which
+   * tells the operator that the value goes public at the next publish. This
+   * path is the URL Inventory's bulk "apply policy", which reports its results
+   * as applied — and for a page that renders from a published snapshot that
+   * would be untrue. AUTHOR keeps its own workspace. Both refusals name the
+   * editor to use instead, so neither is a dead end.
+   */
+  if (entityType === 'INFO_PAGE') {
+    throw new ServiceError(
+      'forbidden',
+      'An information or policy page publishes its search settings by snapshot, so they cannot be applied in bulk. '
+      + 'Set them in Page Manager, then publish the page.',
+    );
+  }
+  if (entityType === 'AUTHOR') throw new ServiceError('forbidden', 'Use this page’s existing editor.');
   requireEntityPerm(actor, entityType);
   await assertEntityExists(entityType, entityId);
   const data = { indexPolicy: indexing, followPolicy: following, noindex: indexing === 'NOINDEX', updatedById: actor.id };

@@ -223,7 +223,22 @@ function LandingEditor({ detail, notify, refresh }: { detail: LandingDetail; not
         {detail.policyContext?.eligibilityNote && (
           <p className="text-[11px] text-stone-500" data-testid="landing-eligibility-note">{detail.policyContext.eligibilityNote}</p>
         )}
-        <p className="text-[11px] text-stone-500">SEO fields have no draft step: saving applies them to the public page immediately.</p>
+        {/*
+          When a save goes live is a property of the FAMILY, not a fixed
+          sentence. Every family but one applies immediately; an information or
+          policy page renders from its approved snapshot, so saying "immediately"
+          there would be the one thing an editor must not be told.
+        */}
+        {detail.policyContext?.publicationNote ? (
+          <p
+            className="rounded-xs border border-amber-300 bg-amber-50 px-2 py-1.5 text-[11px] text-amber-900"
+            data-testid="landing-publication-note"
+          >
+            {detail.policyContext.publicationNote}
+          </p>
+        ) : (
+          <p className="text-[11px] text-stone-500">SEO fields have no draft step: saving applies them to the public page immediately.</p>
+        )}
         <button onClick={saveSeo} disabled={pending || disabled} className="px-4 py-2 bg-[#0F1115] text-[#D4A757] text-xs font-semibold rounded-xs disabled:opacity-50">Save SEO</button>
       </div>
 

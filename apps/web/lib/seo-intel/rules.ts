@@ -83,7 +83,20 @@ export const RULES: SeoRuleDef[] = [
   { code: 'LINK_ANCHOR_EMPTY', title: 'Link has no anchor text', category: 'internal_link', severity: 'MEDIUM', kind: 'DEFECT', description: 'A link in the article body has no readable anchor text, so a reader scanning links or using assistive technology cannot tell where it goes.', recommendation: 'Give the link descriptive anchor text.' },
   { code: 'LINK_ANCHOR_NONDESCRIPTIVE', title: 'Anchor text does not describe its destination', category: 'internal_link', severity: 'LOW', kind: 'RECOMMENDATION', description: 'A link uses a context-free phrase such as "click here" or "read more".', recommendation: 'Replace it with words that name the destination.' },
   { code: 'LINK_OPPORTUNITY', title: 'Related-link opportunity', category: 'internal_link', severity: 'LOW', kind: 'OPPORTUNITY', description: 'Two published articles share a discipline/event/category but are not linked.', recommendation: 'Consider adding a contextual internal link (editor approval required).' },
-
+  /**
+   * SEO-INT-08 — link graph rules.
+   *
+   * LINK_ORPHAN is now LITERAL: no inbound link of ANY placement was
+   * discovered. A page reachable through navigation or a section listing but
+   * carrying no prose link is LINK_WEAK_CONTEXTUAL instead — editorial
+   * guidance, not a structural defect. Reporting them as one number was what
+   * made legitimately-listed articles look broken.
+   */
+  { code: 'LINK_WEAK_CONTEXTUAL', title: 'No contextual link to a reachable page', category: 'internal_link', severity: 'LOW', kind: 'RECOMMENDATION', description: 'The page is reachable through navigation, a section listing, a related-content component or a global block, but no editorial prose links to it. Guidance only — it is reachable and indexable.', recommendation: 'Link to it from a relevant article where it genuinely helps the reader.' },
+  { code: 'LINK_REDIRECT_CHAIN', title: 'Internal link enters a redirect chain or loop', category: 'internal_link', severity: 'MEDIUM', kind: 'DEFECT', description: 'The link target redirects more than once, or the redirects loop. Resolved from the stored redirect table; no HTTP request is made.', recommendation: 'Point the link at the final destination and flatten the redirect.' },
+  { code: 'LINK_CANONICAL_CONFLICT', title: 'Internal link to a canonicalised-away page', category: 'internal_link', severity: 'LOW', kind: 'RECOMMENDATION', description: 'The target renders, but its canonical points at a different page, so the link passes value to a URL the site does not want indexed.', recommendation: 'Link to the canonical destination instead.' },
+  { code: 'LINK_TO_PROTECTED', title: 'Internal link to a protected or non-public route', category: 'internal_link', severity: 'MEDIUM', kind: 'DEFECT', description: 'A public page links to a route that requires sign-in, or to an admin/API path, so most readers cannot follow it.', recommendation: 'Remove the link or point it at a public page.' },
+  { code: 'LINK_REPEATED_CONTEXTUAL', title: 'Same destination linked repeatedly in one page', category: 'internal_link', severity: 'LOW', kind: 'RECOMMENDATION', description: 'One page carries several contextual links to the same destination. Navigation and template links repeat by design and are never counted here.', recommendation: 'Keep the clearest single link and vary the others.' },
   // ---------------- Rodeo entity (rodeo_entity) ----------------
   /**
    * SEO-INT-06 Task 02 — this was a bare slug-equality check across every

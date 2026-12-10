@@ -138,7 +138,14 @@ describe('SEO overview', () => {
     const html = renderToStaticMarkup(await Page({ searchParams: Promise.resolve({}) }));
     expect(html).toContain('Google indexing evidence');
     expect(html).toContain('Bing indexing evidence');
-    expect(html.match(/Not connected \/ Unknown/g)).toHaveLength(2);
+    /**
+     * SEO-INT-07 made this dead-end status a link to the connection screen, so
+     * "Not connected" and " / Unknown" are no longer one text node. Both
+     * providers must still show the status and offer the way out of it.
+     */
+    expect(html.match(/Not connected<\/a>/g)).toHaveLength(2);
+    expect(html.match(/ \/ Unknown; denominator /g)).toHaveLength(2);
+    expect(html.match(/Setup &amp; configuration/g)).toHaveLength(2);
     expect(html).toContain('2026-01-01 10:02 UTC');
     expect(html).toContain('tab=issues&amp;finding=recent');
     expect(html.indexOf('finding=critical')).toBeLessThan(html.indexOf('finding=recent'));

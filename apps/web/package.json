@@ -31,6 +31,8 @@
     "bootstrap:admin": "tsx prisma/bootstrap-admin.ts",
     "bootstrap:article-types": "tsx scripts/bootstrap-article-types.ts",
     "bootstrap:classifications": "tsx scripts/bootstrap-discipline-classifications.ts",
+    "seo:monitor": "tsx scripts/seo-monitor.mts",
+    "seo:monitor:status": "tsx scripts/seo-monitor.mts --status",
     "media:variants": "tsx scripts/generate-static-image-variants.mts",
     "media:variants:check": "tsx scripts/generate-static-image-variants.mts --check",
     "test:e2e": "tsx scripts/e2e.mts",

@@ -24,7 +24,7 @@ import type { MandatoryProtection } from '../seo/policy';
 import { getEntitySeo } from './entitySeoService';
 import { listFaqsAdmin } from './faqService';
 import { PRIMARY_SECTIONS, ROUTES, categoryArchiveUrl } from '../../config/routes';
-import { LEGACY_SLUGS } from './infoPageService';
+import { LEGACY_SLUGS, readInfoPageSnapshot } from './infoPageService';
 import { listAssignableClassifications, type PublicClassification } from './disciplineClassificationService';
 
 /**
@@ -82,14 +82,6 @@ export const LANDING_MANAGER_TYPES: ReadonlyArray<LandingEntityType> =
  * and selecting one hands the operator the authoritative editor.
  */
 export const DELEGATED_SEO_EDITORS: Readonly<Partial<Record<LandingEntityType, { module: string; path: string; reason: string }>>> = {
-  INFO_PAGE: {
-    module: 'Info & Legal Pages',
-    path: '/admin/info-pages/',
-    reason:
-      'An information or policy page publishes its SEO through its draft → approve → publish snapshot, '
-      + 'which is what the public page and the sitemap both read. Editing it here would write a live value '
-      + 'that neither reads, and would bypass the approval step.',
-  },
   AUTHOR: {
     module: 'Organization & Taxonomy → Authors',
     path: '/admin/editorial-organization/',
@@ -271,6 +263,15 @@ export interface LandingDetail {
     typeDefaultIndex: boolean;
     /** Why automatic eligibility decided as it did, for the editor's notice. */
     eligibilityNote?: string;
+    /**
+     * FINAL-SEO-RELEASE-01 §1 — when a saved value actually reaches the public
+     * page, for a family that publishes by snapshot rather than live.
+     *
+     * Present ONLY when "saved" and "live" are different things. Its absence
+     * means a save takes effect immediately, which is true of every other
+     * family, so the editor never has to guess which kind of page it is on.
+     */
+    publicationNote?: string;
   };
   /**
    * Editable discipline fields. Issue 03 added `name`, `image`, `imageCredit`
@@ -437,6 +438,30 @@ async function loadLandingPolicyContext(
   seo: EntitySeo | null,
 ): Promise<LandingDetail['policyContext']> {
   const base = { protection: null as MandatoryProtection | null, contentEligible: true, overridable: true, typeDefaultIndex: true };
+
+  /**
+   * An information or policy page renders from `publishedSnapshot.seo`, and so
+   * does the sitemap. Saving here records the decision on the live `EntitySeo`
+   * row, which `publishInfoPage` re-reads at the moment it snapshots — so the
+   * value is kept, and it goes public with the next publish, not with this save.
+   * Saying so is the whole reason `seo.config` can be trusted with this family.
+   */
+  if (entityType === 'INFO_PAGE') {
+    const page = await prisma.infoPage.findUnique({
+      where: { id: entityId },
+      select: { slug: true, status: true, archivedAt: true, publishedSnapshot: true },
+    });
+    const live = readInfoPageSnapshot(page?.publishedSnapshot ?? null);
+    const publicationNote = page?.archivedAt
+      ? 'This page is archived, so nothing saved here is public. Restore it in Info & Legal Pages first.'
+      : live
+        ? 'Saved immediately, public at the next publish. This page serves its approved snapshot, so the public page '
+          + 'and the sitemap keep showing the previously published search settings until someone with publishing '
+          + 'rights publishes it again in Info & Legal Pages.'
+        : 'Saved immediately, public once this page is published for the first time in Info & Legal Pages. Until then '
+          + 'the page has no approved snapshot, so these settings affect nothing public.';
+    return { ...base, protection: page?.archivedAt ? 'archived' : null, publicationNote };
+  }
 
   if (entityType === 'SUBCATEGORY') {
     const [sub, count, config] = await Promise.all([

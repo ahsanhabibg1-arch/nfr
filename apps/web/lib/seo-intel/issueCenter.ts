@@ -301,6 +301,11 @@ export const RULE_EDITOR_ANCHOR: Record<string, string> = {
   LINK_INVENTORY: 'field-04-body',
   LINK_OPPORTUNITY: 'field-04-body',
   LINK_ORPHAN: 'editor-relationships',
+  LINK_WEAK_CONTEXTUAL: 'field-04-body',
+  LINK_REDIRECT_CHAIN: 'field-04-body',
+  LINK_CANONICAL_CONFLICT: 'field-04-body',
+  LINK_TO_PROTECTED: 'field-04-body',
+  LINK_REPEATED_CONTEXTUAL: 'field-04-body',
 };
 
 /* ------------------------------------------------------------------ *
@@ -370,6 +375,11 @@ export const ISSUE_PLAYBOOK: Record<string, Playbook> = {
   LINK_ANCHOR_EMPTY: { rootCause: 'A rendered link in the body has no readable anchor text.', impact: 'Nothing describes the destination to a reader using assistive technology or to a crawler.', fix: 'GUIDED', actions: ['REVIEW_INTERNAL_LINKS', 'EDIT_ARTICLE'] },
   LINK_ANCHOR_NONDESCRIPTIVE: { rootCause: 'A link anchor text is a context-free phrase such as "click here".', impact: 'The anchor passes no topical signal about its destination.', fix: 'GUIDED', actions: ['REVIEW_INTERNAL_LINKS', 'EDIT_ARTICLE'] },
   LINK_OPPORTUNITY: { rootCause: 'Two published articles share a discipline, event or category and are not linked.', impact: 'A possible internal link, offered for editorial judgement. Nothing is wrong with the page.', fix: 'MANUAL', actions: ['REVIEW_INTERNAL_LINKS', 'EDIT_ARTICLE'] },
+  LINK_WEAK_CONTEXTUAL: { rootCause: 'The page is reachable — a section listing, navigation or a global block links to it — but no editorial prose links to it.', impact: 'Discovery is fine. The page receives no topical link signal from the body of any article.', fix: 'MANUAL', actions: ['REVIEW_INTERNAL_LINKS', 'EDIT_ARTICLE', 'INSPECT_URL'] },
+  LINK_REDIRECT_CHAIN: { rootCause: 'A body link targets a redirect source whose destination is itself a redirect, or the hops form a loop.', impact: 'Every extra hop loses link signal, and a loop is an error page for the reader.', fix: 'GUIDED', actions: ['REVIEW_INTERNAL_LINKS', 'MANAGE_REDIRECTS', 'EDIT_ARTICLE'] },
+  LINK_CANONICAL_CONFLICT: { rootCause: 'A body link targets a page that renders but whose canonical URL points at a different page.', impact: 'The link feeds a URL the site does not want indexed. The page itself still works.', fix: 'MANUAL', actions: ['REVIEW_INTERNAL_LINKS', 'EDIT_ARTICLE', 'INSPECT_URL'] },
+  LINK_TO_PROTECTED: { rootCause: 'A body link targets a route behind sign-in, or an admin or API route, which is never a public destination.', impact: 'A reader who is not signed in cannot follow the link, and a crawler cannot reach it.', fix: 'GUIDED', actions: ['REVIEW_INTERNAL_LINKS', 'EDIT_ARTICLE', 'INSPECT_URL'] },
+  LINK_REPEATED_CONTEXTUAL: { rootCause: 'The body links to one destination more times than the guidance limit.', impact: 'Repetition dilutes the anchor signal and reads as padding. No count is enforced.', fix: 'MANUAL', actions: ['REVIEW_INTERNAL_LINKS', 'EDIT_ARTICLE'] },
 
   /* ---- Rodeo entities ---- */
   RODEO_DUP_SLUG: { rootCause: 'Two entities in the SAME routing namespace resolve to one public URL. Entities in different namespaces, and editions sharing a year slug under different parent events, are not conflicts and are not reported.', impact: 'One URL can only render one entity, so the other is unreachable at its own address.', fix: 'MANUAL', actions: ['INSPECT_CONFLICTING_ENTITIES', 'INSPECT_URL'] },

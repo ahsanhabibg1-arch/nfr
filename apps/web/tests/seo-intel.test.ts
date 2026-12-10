@@ -165,8 +165,17 @@ suite('Batch 06 — SEO Intelligence integration', () => {
     expect((await codesFor(artIds.good)).has('RODEO_ARTICLE_EDITION_MISMATCH')).toBe(true);
     // rodeo duplicate slug (entity finding, not article-scoped)
     expect(await prisma.seoFinding.count({ where: { ruleCode: 'RODEO_DUP_SLUG' } })).toBeGreaterThan(0);
-    // orphan + opportunity exist somewhere among the test set
-    expect(await prisma.seoFinding.count({ where: { ruleCode: 'LINK_ORPHAN', articleId: { in: Object.values(artIds) } } })).toBeGreaterThan(0);
+    /**
+     * A page with no editorial inbound link is reported among the test set.
+     * SEO-INT-08 split that single code in two: LINK_ORPHAN now means literally
+     * unreachable, while a page reachable through a listing, navigation or a
+     * global block is reported as LINK_WEAK_CONTEXTUAL. These fixtures sit in a
+     * rendering category listing, so which of the two applies depends on the
+     * fixture's taxonomy, and the assertion is that one of them is raised.
+     */
+    expect(await prisma.seoFinding.count({
+      where: { ruleCode: { in: ['LINK_ORPHAN', 'LINK_WEAK_CONTEXTUAL'] }, articleId: { in: Object.values(artIds) } },
+    })).toBeGreaterThan(0);
   });
 
   // ---- Persistence, dedup, reopen, auto-resolve, history (17-20) ----

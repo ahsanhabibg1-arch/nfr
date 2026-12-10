@@ -49,6 +49,12 @@ export interface ArticleInv {
    * the analyzer treats an absent inventory as "no links found".
    */
   bodyLinks?: ArticleLink[]; linkCounts?: ArticleLinkCounts;
+  /**
+   * SEO-INT-08 — taxonomy signals the linking recommender reads. OPTIONAL so
+   * hand-built inventories (and existing tests) keep compiling; an absent
+   * value simply contributes no signal.
+   */
+  subcategoryId?: string | null; articleType?: string | null;
   disciplineSlugs: string[]; hubIds: string[]; eventIds: string[]; editions: { id: string; eventId: string }[];
   sourceCount: number; relatedIds: string[];
   /** Fixture slug hidden from public reads in production (Batch S6). */
@@ -60,6 +66,13 @@ export interface Inventory {
   /** Paths that render a public page (derived from `routes` when present). */
   validPaths: Set<string>;
   redirectSources: Map<string, string>;
+  /**
+   * SEO-INT-08 — internal paths reachable from NAVIGATION and enabled GLOBAL
+   * BLOCKS. Used to tell a true orphan from a page that is merely never linked
+   * in prose. OPTIONAL: an absent set means "no structural evidence loaded",
+   * and the orphan check then falls back to section listings and relations.
+   */
+  structuralTargets?: Set<string>;
   /** Batch S6: public route index (S4 evaluation + other valid routes). Optional for hand-built inventories. */
   routes?: RouteIndex;
   /** Batch S6: actual sitemap state from evaluateSitemap (S4 authority). */
@@ -254,6 +267,81 @@ export function analyzeStructuredData(inv: Inventory, siteUrl: string = SITE_URL
   return out;
 }
 
+// ---------------- Internal-link helpers (SEO-INT-08) ----------------
+
+/** More contextual links than this from ONE page to ONE target is guidance. */
+const REPEATED_CONTEXTUAL_LIMIT = 3;
+/** Matches `resolveRedirects` in `linkGraph.ts`; both read the stored table. */
+const MAX_REDIRECT_HOPS = 5;
+
+/**
+ * Walk the stored redirect table from `path`. No HTTP request is made: the
+ * table is the same one the middleware is built from.
+ *
+ * `problem` is 'loop' when a path repeats, 'chain' when more than one hop is
+ * needed, and null for the ordinary single-hop case.
+ */
+function followRedirects(
+  inv: Inventory,
+  path: string,
+): { finalPath: string; hops: number; problem: 'chain' | 'loop' | null; firstTarget: string | null } {
+  const seen = new Set<string>([path]);
+  let current = path;
+  let hops = 0;
+  let firstTarget: string | null = null;
+  while (hops < MAX_REDIRECT_HOPS) {
+    const r = routeFor(inv, current);
+    if (r.status !== 'redirect' || !r.redirectTo) break;
+    const next = norm(r.redirectTo);
+    hops += 1;
+    if (hops === 1) firstTarget = next;
+    if (seen.has(next)) return { finalPath: next, hops, problem: 'loop', firstTarget };
+    seen.add(next);
+    current = next;
+  }
+  return { finalPath: current, hops, problem: hops > 1 ? 'chain' : null, firstTarget };
+}
+
+/**
+ * Ways a published article is reachable WITHOUT any prose link: navigation, an
+ * enabled global block, or a landing page that lists the taxonomy it belongs
+ * to. Each landing path is confirmed against the route index, so a listing
+ * that does not render publicly is never counted as discovery.
+ *
+ * Membership is what the listing queries on, so an article assigned to a
+ * rendering listing is reachable from it (possibly on a later page of it).
+ */
+function structuralEvidence(inv: Inventory, a: ArticleInv, url: string): string[] {
+  const out: string[] = [];
+  if (inv.structuralTargets?.has(url)) out.push('site navigation or an enabled global block');
+  const listing = (path: string, label: string) => {
+    if (RENDERS_PUBLICLY.has(routeFor(inv, path).status)) out.push(label);
+  };
+  const category = a.categoryId ? inv.categories.find((c) => c.id === a.categoryId) : undefined;
+  if (category) listing(`/categories/${category.slug}/`, `the "${category.name}" category listing`);
+  for (const id of a.hubIds) {
+    const hub = inv.hubs.find((h) => h.id === id);
+    if (hub) listing(`/rodeo-events/${hub.slug}/`, `the "${hub.title}" hub listing`);
+  }
+  for (const id of a.eventIds) {
+    const event = inv.events.find((e) => e.id === id);
+    if (event) listing(`/rodeo-events/${event.slug}/`, `the "${event.name}" event page`);
+  }
+  const eventSlug = new Map(inv.events.map((e) => [e.id, e.slug]));
+  for (const ref of a.editions) {
+    const edition = inv.editions.find((e) => e.id === ref.id);
+    const parent = edition ? eventSlug.get(edition.eventId) : undefined;
+    if (edition && parent) {
+      listing(`/rodeo-events/${parent}/${edition.slug}/`, `the ${edition.eventName} ${edition.year ?? ''} edition page`.replace(/\s+/g, ' ').trim());
+    }
+  }
+  for (const slug of a.disciplineSlugs) {
+    const discipline = inv.disciplines.find((d) => d.slug === slug);
+    if (discipline) listing(`/disciplines/${discipline.slug}/`, `the "${discipline.name}" discipline listing`);
+  }
+  return out;
+}
+
 // ---------------- Internal links (§10) ----------------
 export function analyzeInternalLinks(inv: Inventory, siteUrl: string = SITE_URL): RawFinding[] {
   const out: RawFinding[] = [];
@@ -280,11 +368,30 @@ export function analyzeInternalLinks(inv: Inventory, siteUrl: string = SITE_URL)
       if (RENDERS_PUBLICLY.has(r.status)) {
         const m = /^\/articles\/([^/]+)\/$/.exec(p);
         if (m && slugToId.has(m[1])) bump(slugToId.get(m[1])!);
+        /**
+         * SEO-INT-08 — it renders, so it is NOT broken. But a canonical that
+         * points elsewhere means the link feeds a URL the site does not want
+         * indexed. Guidance, never a defect.
+         */
+        if (r.status === 'canonical-away') {
+          out.push(F('LINK_CANONICAL_CONFLICT', `Links to ${p}, whose canonical points at another page.`, p));
+        }
       } else if (r.status === 'redirect') {
-        out.push(F('LINK_REDIRECTED', `Links to redirect source ${p} → ${r.redirectTo}.`, p));
+        /**
+         * SEO-INT-08 — a chain or a loop is a defect; a single hop stays
+         * guidance. Resolved from the stored redirect table: no HTTP request.
+         */
+        const chain = followRedirects(inv, p);
+        if (chain.problem) {
+          out.push(F('LINK_REDIRECT_CHAIN', `Links to ${p}, which ${chain.problem === 'loop' ? 'enters a redirect loop' : `redirects ${chain.hops} times`} (final: ${chain.finalPath}).`, p));
+        } else {
+          out.push(F('LINK_REDIRECTED', `Links to redirect source ${p} → ${r.redirectTo}.`, p));
+        }
+      } else if (r.status === 'protected' || r.status === 'not-public') {
+        out.push(F('LINK_TO_PROTECTED', `Links to ${p}, which is ${r.status === 'protected' ? 'behind sign-in' : 'an admin or API route'} and is not a public destination.`, p));
       } else if (r.status === 'unpublished') {
         out.push(F('LINK_TO_UNPUBLISHED', `Internal link to a non-public page: ${p} (${r.detail}).`, p));
-      } else if (r.status !== 'protected') {
+      } else {
         out.push(F('LINK_BROKEN', `Internal link to ${p} does not resolve (${r.detail ?? r.status}).`, p));
       }
     }
@@ -349,8 +456,61 @@ export function analyzeInternalLinks(inv: Inventory, siteUrl: string = SITE_URL)
       }
     }
   }
-  // Orphans (published articles with no inbound links/relations).
-  for (const a of inv.articles) if (isPublished(a) && !(inbound.get(a.id))) out.push({ ruleCode: 'LINK_ORPHAN', entityType: 'article', entityId: a.id, articleId: a.id, affectedUrl: `/articles/${a.slug}/`, evidence: 'Published article has no inbound internal links or related-article relationships.' });
+  /**
+   * SEO-INT-08 §06 — ORPHAN vs WEAK CONTEXTUAL LINKING.
+   *
+   * `inbound` counts CONTEXTUAL prose links and curated relations. Structural
+   * discovery — a rendering section listing, navigation, or an enabled global
+   * block — makes a page reachable without any prose linking to it.
+   *
+   * Previously both cases were reported as LINK_ORPHAN, so a correctly listed
+   * article looked structurally broken. They are now separate: LINK_ORPHAN is
+   * literal (nothing links here at all) and LINK_WEAK_CONTEXTUAL is guidance.
+   */
+  for (const a of inv.articles) {
+    if (!isPublished(a)) continue;
+    const contextual = inbound.get(a.id) ?? 0;
+    if (contextual > 0) continue;
+    const url = a.publicPath ?? `/articles/${a.slug}/`;
+    const structural = structuralEvidence(inv, a, url);
+    if (structural.length === 0) {
+      out.push({
+        ruleCode: 'LINK_ORPHAN', entityType: 'article', entityId: a.id, articleId: a.id, affectedUrl: url,
+        evidence: 'Published article has no inbound internal link of any kind: no contextual link, no curated relation, no section listing, no navigation entry and no global block.',
+      });
+    } else {
+      out.push({
+        ruleCode: 'LINK_WEAK_CONTEXTUAL', entityType: 'article', entityId: a.id, articleId: a.id, affectedUrl: url,
+        evidence: `Reachable through ${structural.join(', ')}, but no editorial prose links to it.`,
+        detail: { structuralEvidence: structural },
+      });
+    }
+  }
+
+  /**
+   * Excessive repetition of ONE destination from one page, over contextual
+   * links only. Navigation and template links repeat by design.
+   */
+  for (const a of inv.articles) {
+    if (!isPublished(a)) continue;
+    const url = a.publicPath ?? `/articles/${a.slug}/`;
+    const perTarget = new Map<string, number>();
+    for (const l of a.bodyLinks ?? []) {
+      if (!l.renderable || l.role !== 'editorial') continue;
+      const cls = classifyLink(l.href, siteUrl);
+      if (cls.kind !== 'internal') continue;
+      perTarget.set(cls.path, (perTarget.get(cls.path) ?? 0) + 1);
+    }
+    for (const [target, count] of perTarget) {
+      if (count > REPEATED_CONTEXTUAL_LIMIT) {
+        out.push({
+          ruleCode: 'LINK_REPEATED_CONTEXTUAL', entityType: 'article', entityId: a.id, articleId: a.id, affectedUrl: url,
+          evidence: `${count} contextual links on this page point at ${target} (guidance limit ${REPEATED_CONTEXTUAL_LIMIT}).`,
+          discriminator: target, detail: { target, count },
+        });
+      }
+    }
+  }
   // Opportunities: one strongest candidate per published article (shared discipline, not already related).
   for (const a of inv.articles) {
     if (!isPublished(a) || a.disciplineSlugs.length === 0) continue;

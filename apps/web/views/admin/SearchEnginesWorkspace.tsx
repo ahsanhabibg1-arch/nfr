@@ -18,6 +18,8 @@ import {
   syncSearchEvidenceAction,
 } from "../../app/admin/search-engine-actions";
 import type { SubmissionProvider } from "../../lib/search-engines/submission";
+import { SEARCH_SETUP_ANCHOR } from "./SearchEngineSetupPanel";
+import { ROUTES } from "../../config/routes";
 
 const fmt = (value: string | null) =>
   value ? `${value.slice(0, 16).replace("T", " ")} UTC` : "Never";
@@ -39,6 +41,39 @@ export function SearchEnginesWorkspaceView({
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
+  // SEO-INT-07 — provider-dependent controls stay disabled until BOTH the
+  // server configuration and the connection are actually usable, so no button
+  // can issue a request that is certain to fail.
+  const setupHref = `${ROUTES.ADMIN_SEO}?tab=settings#${SEARCH_SETUP_ANCHOR}`;
+  const setupItem = (key: "encryption" | "oauthBaseUrl" | "google" | "bing" | "indexnow") =>
+    data.setup.items.find((item) => item.key === key);
+  const configReady = (p: SearchProvider) =>
+    Boolean(setupItem(p === "GOOGLE_SEARCH_CONSOLE" ? "google" : "bing")?.ready);
+  const connectionOf = (p: SearchProvider) =>
+    data.providers.find((item) => item.provider === p)?.connection;
+  /** Connected AND a verified property chosen — every read/sync needs both. */
+  const providerUsable = (p: SearchProvider) => {
+    const connection = connectionOf(p);
+    return Boolean(connection && connection.status !== "NOT_CONNECTED" && connection.propertyRef);
+  };
+  const blockedReason = (p: SearchProvider) => {
+    if (!configReady(p)) return "Server configuration is incomplete. Open Setup & configuration.";
+    const connection = connectionOf(p);
+    if (!connection || connection.status === "NOT_CONNECTED") return "Connect the provider first.";
+    if (!connection.propertyRef) return "Select a verified property first.";
+    return null;
+  };
+  /**
+   * IndexNow needs no OAuth connection — only a configured key, matching
+   * `planSubmission`, which resolves IndexNow against the site origin. Bing
+   * URL submission needs the connection and its verified property.
+   */
+  const submissionBlockedReason = (p: SubmissionProvider) =>
+    p === "INDEXNOW"
+      ? setupItem("indexnow")?.ready
+        ? null
+        : "INDEXNOW_KEY is not configured on the server."
+      : blockedReason("BING_WEBMASTER");
   const [notice, setNotice] = useState<string | null>(null);
   const [urls, setUrls] = useState("");
   const [provider, setProvider] = useState<SearchProvider>(
@@ -162,10 +197,16 @@ export function SearchEnginesWorkspaceView({
           {notice}
         </div>
       )}
-      {!data.credentialEncryptionReady && (
+      {!data.setup.allReady && (
         <div className="rounded border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
-          Credential encryption is not configured. Connections fail closed until
-          the server key ring is set.
+          <p>
+            {data.credentialEncryptionReady
+              ? "Some search engine configuration is missing on the server, so the actions it enables stay disabled."
+              : "Credential encryption is not configured. Connections fail closed until the server key ring is set."}
+          </p>
+          <Link href={setupHref} className="mt-1 inline-block font-semibold underline">
+            Setup &amp; configuration →
+          </Link>
         </div>
       )}
 
@@ -236,13 +277,26 @@ export function SearchEnginesWorkspaceView({
             <div className="flex flex-wrap gap-2 text-[10px] font-semibold">
               {item.connection.status === "NOT_CONNECTED" ? (
                 canConfig && (
-                  <button
-                    disabled={pending || !data.credentialEncryptionReady}
-                    onClick={() => connect(item.provider)}
-                    className="rounded bg-[#0F1115] px-2 py-1 text-[#D4A757] disabled:opacity-40"
-                  >
-                    Connect
-                  </button>
+                  <>
+                    <button
+                      disabled={pending || !configReady(item.provider)}
+                      onClick={() => connect(item.provider)}
+                      title={
+                        configReady(item.provider)
+                          ? undefined
+                          : "Server configuration is incomplete; see Setup & configuration."
+                      }
+                      className="rounded bg-[#0F1115] px-2 py-1 text-[#D4A757] disabled:opacity-40"
+                    >
+                      Connect
+                    </button>
+                    <Link
+                      href={setupHref}
+                      className="rounded border border-line px-2 py-1 underline"
+                    >
+                      Setup &amp; configuration
+                    </Link>
+                  </>
                 )
               ) : (
                 <>
@@ -280,6 +334,28 @@ export function SearchEnginesWorkspaceView({
                 Official dashboard ↗
               </Link>
             </div>
+            {blockedReason(item.provider) && (
+              <p className="rounded border border-amber-200 bg-amber-50 p-2 text-[10px] text-amber-900">
+                Provider actions are disabled: {blockedReason(item.provider)}
+                {!configReady(item.provider) && (
+                  <>
+                    {" Missing: "}
+                    {data.setup.items
+                      .filter(
+                        (entry) =>
+                          !entry.ready &&
+                          (entry.key === "encryption" ||
+                            entry.key === "oauthBaseUrl" ||
+                            entry.key ===
+                              (item.provider === "GOOGLE_SEARCH_CONSOLE" ? "google" : "bing")),
+                      )
+                      .flatMap((entry) => entry.variables.filter((v) => !v.present).map((v) => v.name))
+                      .join(", ") || "server configuration"}
+                    .
+                  </>
+                )}
+              </p>
+            )}
             <p className="text-[10px] text-ink-muted">{item.limitation}</p>
           </article>
         ))}
@@ -342,7 +418,8 @@ export function SearchEnginesWorkspaceView({
           />
           {canRun && (
             <button
-              disabled={pending}
+              disabled={pending || !providerUsable(provider)}
+              title={blockedReason(provider) ?? undefined}
               onClick={() =>
                 run(
                   inspectSearchUrlsAction(
@@ -359,6 +436,14 @@ export function SearchEnginesWorkspaceView({
             >
               Inspect selected URLs
             </button>
+          )}
+          {blockedReason(provider) && (
+            <p className="text-[10px] text-amber-900">
+              Unavailable: {blockedReason(provider)}{" "}
+              <Link href={setupHref} className="underline">
+                Setup &amp; configuration
+              </Link>
+            </p>
           )}
         </section>
         <section className="rounded-md border border-line bg-surface-raised p-4 space-y-3">
@@ -387,7 +472,8 @@ export function SearchEnginesWorkspaceView({
           </div>
           {canRun && (
             <button
-              disabled={pending}
+              disabled={pending || !providerUsable(provider)}
+              title={blockedReason(provider) ?? undefined}
               onClick={() =>
                 run(
                   syncSearchEvidenceAction(provider, {
@@ -405,6 +491,14 @@ export function SearchEnginesWorkspaceView({
             >
               Synchronize bounded range
             </button>
+          )}
+          {blockedReason(provider) && (
+            <p className="text-[10px] text-amber-900">
+              Unavailable: {blockedReason(provider)}{" "}
+              <Link href={setupHref} className="underline">
+                Setup &amp; configuration
+              </Link>
+            </p>
           )}
           <p className="text-[10px] text-ink-muted">
             Synchronization is manual and deduplicated. No dashboard load
@@ -547,12 +641,21 @@ export function SearchEnginesWorkspaceView({
           />
           {canManage && (
             <button
-              disabled={pending || !importFile}
+              disabled={pending || !importFile || !providerUsable(provider)}
+              title={blockedReason(provider) ?? undefined}
               onClick={importCsv}
               className="rounded bg-[#0F1115] px-3 py-1.5 text-xs font-semibold text-[#D4A757] disabled:opacity-40"
             >
               Validate and import
             </button>
+          )}
+          {blockedReason(provider) && (
+            <p className="text-[10px] text-amber-900">
+              Import needs a connected provider with a verified property: {blockedReason(provider)}{" "}
+              <Link href={setupHref} className="underline">
+                Setup &amp; configuration
+              </Link>
+            </p>
           )}
           <div className="space-y-1">
             {data.imports.map((i) => (
@@ -569,9 +672,17 @@ export function SearchEnginesWorkspaceView({
         <h2 className="text-sm font-bold text-content">Supported URL Submission</h2>
         <p className="text-[10px] text-ink-muted">Only current public, index-permitted, sitemap-listed, self-canonical URLs qualify. Provider acceptance is a receipt, never proof of indexing. Google ordinary article submission is not automated; use its official dashboard.</p>
         <select value={submissionProvider} onChange={(e) => { setSubmissionProvider(e.target.value as SubmissionProvider); setSubmissionPreview(null); setSubmissionConfirmed(false); }} className="rounded border border-line bg-surface p-2 text-xs"><option value="INDEXNOW">IndexNow</option><option value="BING_WEBMASTER">Bing URL Submission</option></select>
+        {submissionBlockedReason(submissionProvider) && (
+          <p className="text-[10px] text-amber-900">
+            Unavailable: {submissionBlockedReason(submissionProvider)}{" "}
+            <Link href={setupHref} className="underline">
+              Setup &amp; configuration
+            </Link>
+          </p>
+        )}
         <textarea value={submissionUrls} onChange={(e) => { setSubmissionUrls(e.target.value); setSubmissionPreview(null); setSubmissionConfirmed(false); }} rows={4} placeholder="One NFRGuide URL or path per line" className="w-full rounded border border-line bg-surface p-2 text-xs" />
-        {canRun && <button disabled={pending || !submissionList.length} onClick={previewSubmission} className="rounded border border-line px-3 py-1.5 text-xs font-semibold disabled:opacity-40">Preview eligibility</button>}
-        {submissionPreview && <div className="space-y-2 rounded border border-line p-3"><div className="space-y-1">{submissionPreview.rows.map((row) => <div key={row.url} className={`text-[10px] ${row.eligible ? "text-emerald-700" : "text-rose-700"}`}>{row.eligible ? "Eligible" : `Blocked: ${row.reason}`} - {row.url}</div>)}</div><label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={submissionConfirmed} onChange={(e) => setSubmissionConfirmed(e.target.checked)} />I explicitly confirm this external submission. Acceptance will not be shown as indexing.</label><button disabled={pending || !submissionConfirmed || submissionPreview.rows.some((row) => !row.eligible)} onClick={applySubmission} className="rounded bg-[#0F1115] px-3 py-1.5 text-xs font-semibold text-[#D4A757] disabled:opacity-40">Submit externally</button></div>}
+        {canRun && <button disabled={pending || !submissionList.length || Boolean(submissionBlockedReason(submissionProvider))} title={submissionBlockedReason(submissionProvider) ?? undefined} onClick={previewSubmission} className="rounded border border-line px-3 py-1.5 text-xs font-semibold disabled:opacity-40">Preview eligibility</button>}
+        {submissionPreview && <div className="space-y-2 rounded border border-line p-3"><div className="space-y-1">{submissionPreview.rows.map((row) => <div key={row.url} className={`text-[10px] ${row.eligible ? "text-emerald-700" : "text-rose-700"}`}>{row.eligible ? "Eligible" : `Blocked: ${row.reason}`} - {row.url}</div>)}</div><label className="flex items-start gap-2 text-xs"><input type="checkbox" checked={submissionConfirmed} onChange={(e) => setSubmissionConfirmed(e.target.checked)} />I explicitly confirm this external submission. Acceptance will not be shown as indexing.</label><button disabled={pending || !submissionConfirmed || submissionPreview.rows.some((row) => !row.eligible) || Boolean(submissionBlockedReason(submissionProvider))} title={submissionBlockedReason(submissionProvider) ?? undefined} onClick={applySubmission} className="rounded bg-[#0F1115] px-3 py-1.5 text-xs font-semibold text-[#D4A757] disabled:opacity-40">Submit externally</button></div>}
         <div className="space-y-2">{data.submissions.map((item) => <div key={item.id} className={`rounded border p-2 text-[10px] ${item.needsManualReview ? "border-amber-300 bg-amber-50 text-amber-900" : "border-line text-ink-muted"}`}><div>{item.provider} - {item.urlCount} URL(s) - {item.status} - {fmt(item.submittedAt)}. {item.responseDetail}</div>{item.needsManualReview && canRun && <div className="mt-2 flex flex-wrap gap-2"><input value={reviewNotes[item.id] ?? ""} onChange={(e) => setReviewNotes((current) => ({ ...current, [item.id]: e.target.value }))} placeholder="What did you verify in the provider dashboard?" className="min-w-64 flex-1 rounded border border-amber-300 bg-white p-1.5 text-xs" /><button disabled={pending || !(reviewNotes[item.id] ?? "").trim()} onClick={() => run(acknowledgeUncertainSubmissionAction(item.id, reviewNotes[item.id] ?? ""), "Manual review recorded; no retry was sent.")} className="rounded border border-amber-400 px-2 py-1 font-semibold">Record manual review</button></div>}</div>)}</div>
       </section>
 

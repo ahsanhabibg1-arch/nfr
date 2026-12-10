@@ -67,12 +67,17 @@ describe('SEO-INT-01A Task A — Landing SEO editor coverage', () => {
     for (const t of before) expect(LANDING_MANAGER_TYPES, `${t} regressed`).toContain(t);
   });
 
-  it('routes INFO_PAGE and AUTHOR to their authoritative editors rather than a second live-write path', async () => {
+  it('routes AUTHOR to its authoritative editor rather than a second live-write path', async () => {
     const { DELEGATED_SEO_EDITORS, LANDING_MANAGER_TYPES } = await import('../lib/cms/landingAdminService');
-    expect(LANDING_MANAGER_TYPES).not.toContain('INFO_PAGE');
     expect(LANDING_MANAGER_TYPES).not.toContain('AUTHOR');
-    expect(DELEGATED_SEO_EDITORS.INFO_PAGE?.path).toBe('/admin/info-pages/');
     expect(DELEGATED_SEO_EDITORS.AUTHOR?.path).toBe('/admin/editorial-organization/');
+    // SEO-INT-10A moved INFO_PAGE the other way: its SEO is managed here, under
+    // `seo.config`, with a notice saying the value goes public at the next
+    // publish, while its CONTENT and its draft -> approve -> publish workflow
+    // still answer to `system.config`. So it is no longer delegated away, and
+    // the Page Manager must list it.
+    expect(LANDING_MANAGER_TYPES).toContain('INFO_PAGE');
+    expect(DELEGATED_SEO_EDITORS.INFO_PAGE).toBeUndefined();
     // Every delegated type names a destination, or the notice has no link.
     for (const t of SEO_EDIT_DELEGATED_TYPES) {
       expect(DELEGATED_SEO_EDITORS[t]?.path, `${t} is delegated with no destination`).toBeTruthy();
@@ -144,11 +149,14 @@ describe('SEO-INT-01A Task C — SEO editing permissions', () => {
 
   it('does not let SEO editing reach a family with its own publication workflow', () => {
     const a = actor('seo_manager');
-    // INFO_PAGE SEO publishes through the snapshot under `system.config`, and
-    // AUTHOR through the author workspace. The SEO shortcut must not open them.
-    expect(canEditEntitySeo(a, 'INFO_PAGE')).toBe(false);
+    // AUTHOR is edited in the author workspace, where the identity it belongs
+    // to is edited; the SEO shortcut must not open a second path to it.
     expect(canEditEntitySeo(a, 'AUTHOR')).toBe(false);
-    // Their owning permissions still work.
+    // INFO_PAGE is the deliberate exception (SEO-INT-10A): its SEO opens to
+    // `seo.config`, and nothing else about the page does. The split is asserted
+    // in tests/seo-int-10a-info-page-seo.test.ts and the permission matrix in
+    // tests/seo-int-10-permissions.test.ts.
+    expect(canEditEntitySeo(a, 'INFO_PAGE')).toBe(true);
     expect(canEditEntitySeo(actor('super_admin'), 'INFO_PAGE')).toBe(true);
   });
 
@@ -403,8 +411,18 @@ describe('SEO-INT-01A Task F — one eligibility rule, every consumer', () => {
     expect(src('lib/cms/subcategoryContent.ts')).toMatch(/guide: row\.guide/);
     const sm = src('lib/seo/sitemapEntries.ts');
     expect(sm).toMatch(/guide: sub\.guide/);
-    // ...and selects the column, or it would always be undefined.
-    expect(sm).toMatch(/select: \{ id: true, slug: true, archivedAt: true, guide: true \}/);
+    /**
+     * ...and selects the column, or it would always be undefined.
+     *
+     * Asserted against the SUBCATEGORY query's own select list rather than one
+     * exact string: the previous form spelled the whole list out, so adding
+     * `name: true` to the query broke a test about `guide` without any change
+     * to the behaviour it guards. (Found failing on main during SEO-INT-10 §15.)
+     */
+    const subcategorySelect = /prisma\.subcategory\.findMany\([^)]*select:\s*\{([^}]*)\}/.exec(sm);
+    expect(subcategorySelect, 'the subcategory loader should still select explicit columns').not.toBeNull();
+    expect(subcategorySelect![1]).toContain('guide: true');
+    expect(subcategorySelect![1]).toContain('archivedAt: true');
   });
 
   it('keeps the route index and the audit downstream of the same loader', () => {

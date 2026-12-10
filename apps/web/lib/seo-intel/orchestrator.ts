@@ -53,10 +53,20 @@ export async function buildInventory(db: PrismaClient): Promise<Inventory> {
   // audit) is the authority for sitemap state and for most route outcomes.
   const sitemapEvalP = loadSitemapCandidates({ includeTimestamps: false }).then((c) => evaluateSitemap(c, SITE_URL));
   const competitorSlugsP = db.competitor.findMany({ select: { slug: true } });
+  /**
+   * SEO-INT-08 §06 — structural discovery, so a listed article is not reported
+   * as an orphan. Two narrow queries on small tables: visible navigation items
+   * and the links of enabled global blocks.
+   */
+  const structuralP = Promise.all([
+    db.navigationItem.findMany({ where: { visible: true, isExternal: false }, select: { url: true } }),
+    db.globalBlock.findMany({ where: { enabled: true }, select: { publishedBody: true, ctaUrl: true } }),
+  ]);
   const [articles, relations, hubs, events, editions, disciplines, venues, categories, redirects, media] = await Promise.all([
     db.article.findMany({
       select: {
         id: true, slug: true, title: true, excerpt: true, workflowStatus: true, categoryId: true, publishedAt: true,
+        subcategoryId: true, articleType: true,
         heroImageUrl: true, imageAltText: true, imageSeoTitle: true, createdById: true,
         subcategoryTaxon: { select: { slug: true } },
         category: { select: { name: true } }, author: { select: { name: true } },
@@ -112,7 +122,8 @@ export async function buildInventory(db: PrismaClient): Promise<Inventory> {
     hrefsById.set(a.id, hrefs);
     return {
       id: a.id, slug: a.slug, publicPath: articleUrl({ slug: a.slug, subcategoryRef: a.subcategoryTaxon }), title: a.title, excerpt: a.excerpt, status: a.workflowStatus,
-      categoryId: a.categoryId, categoryName: a.category?.name ?? null, authorName: a.author?.name ?? null, createdById: a.createdById,
+      categoryId: a.categoryId, subcategoryId: a.subcategoryId, articleType: a.articleType,
+      categoryName: a.category?.name ?? null, authorName: a.author?.name ?? null, createdById: a.createdById,
       heroImageUrl: a.heroImageUrl, publishedAt: a.publishedAt, robots: a.seo?.robots ?? 'index, follow',
       indexing: a.seo?.indexPolicy, following: a.seo?.followPolicy,
       seoTitle: a.seo?.seoTitle ?? null, metaDescription: a.seo?.metaDescription ?? null, canonicalUrl: a.seo?.canonicalUrl ?? null, ogImage: a.seo?.ogImage ?? null,
@@ -160,6 +171,20 @@ export async function buildInventory(db: PrismaClient): Promise<Inventory> {
     a.internalLinks = [...links];
     a.linkCounts = countArticleLinks(a.bodyLinks ?? [], (href) => classifyLink(href, SITE_URL));
   }
+  const [navItems, globalBlocks] = await structuralP;
+  const structuralTargets = new Set<string>();
+  const addStructural = (href: string | null | undefined) => {
+    if (!href) return;
+    const c = classifyLink(href, SITE_URL);
+    if (c.kind === 'internal') structuralTargets.add(c.path);
+  };
+  for (const item of navItems) addStructural(item.url);
+  for (const block of globalBlocks) {
+    addStructural(block.ctaUrl);
+    const body = Array.isArray(block.publishedBody) ? (block.publishedBody as unknown[]) : [];
+    for (const l of collectArticleLinks(body)) if (l.renderable) addStructural(l.href);
+  }
+
   const sitemap = {
     urls: new Set(sitemapEval.included.map((c) => c.subject.path)),
     duplicates: sitemapEval.excluded.filter((x) => x.reason === 'duplicate-url').map((x) => ({ path: x.candidate.subject.path, family: x.candidate.family })),
@@ -168,7 +193,7 @@ export async function buildInventory(db: PrismaClient): Promise<Inventory> {
   for (const m of media) mediaByUrl.set(m.url, { id: m.id, url: m.url, visibility: m.visibility, rightsConfirmed: m.rightsConfirmed, storageProvider: m.storageProvider, altText: m.altText, seoTitle: m.seoTitle, width: m.width, height: m.height });
 
   return {
-    articles: artInv, articleStatusBySlug, validPaths, redirectSources, routes, sitemap,
+    articles: artInv, articleStatusBySlug, validPaths, redirectSources, routes, sitemap, structuralTargets,
     hubs: hubs.map((h) => ({ id: h.id, slug: h.slug, title: h.title, articleCount: h._count.articles })),
     events: events.map((e) => ({ id: e.id, slug: e.slug, name: e.name, editionCount: e._count.editions })),
     editions: editions.map((e) => ({ id: e.id, slug: e.editionSlug, eventId: e.eventId, eventName: e.event.name, year: e.year, venueId: e.venueId, articleCount: e._count.articles })),
