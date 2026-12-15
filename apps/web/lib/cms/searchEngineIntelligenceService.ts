@@ -8,6 +8,7 @@ import { audit, type Actor } from './guard';
 import { ServiceError } from './articleService';
 import { getSeoUrlInventory } from './seoService';
 import { SEARCH_PROVIDER_CAPABILITIES, type SearchProvider } from '../search-engines/capabilities';
+import { oauthCallbackUri } from '../search-engines/oauthCallback';
 import { bingWebmasterAdapter, googleSearchConsoleAdapter, type InspectionEvidence, type SearchProviderAdapter, type SitemapDatum } from '../search-engines/adapters';
 import { credentialAad, credentialEncryptionReady, decryptSecret, encryptSecret } from '../search-engines/credentialCrypto';
 import { parseOfficialIndexingCsv } from '../search-engines/reportImport';
@@ -75,8 +76,11 @@ function oauthConfig(provider: SearchProvider) {
   const clientSecret = process.env[`${prefix}_CLIENT_SECRET`]?.trim();
   const base = process.env.SEARCH_OAUTH_BASE_URL?.trim();
   if (!clientId || !clientSecret || !base || !credentialEncryptionReady()) throw new ServiceError('validation', `${providerLabel(provider)} OAuth is not configured on the server.`);
-  const origin = new URL(base).origin;
-  const callback = `${origin}/api/admin/search-engines/oauth/${provider === 'GOOGLE_SEARCH_CONSOLE' ? 'google' : 'bing'}/callback`;
+  // One definition of the callback URI, shared with the route handler, so the
+  // URI registered with the provider, the URI hashed onto the attempt row and
+  // the URI presented at token exchange can never drift apart.
+  const callback = oauthCallbackUri(provider);
+  if (!callback) throw new ServiceError('validation', `${providerLabel(provider)} OAuth is not configured on the server.`);
   return { clientId, clientSecret, callback };
 }
 
