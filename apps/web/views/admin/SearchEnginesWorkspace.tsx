@@ -98,13 +98,46 @@ export function SearchEnginesWorkspaceView({
   const [submissionConfirmed, setSubmissionConfirmed] = useState(false);
   const [reviewNotes, setReviewNotes] = useState<Record<string, string>>({});
   const run = (
-    task: Promise<{ ok: boolean; error?: string }>,
+    // `rows` is deliberately NOT narrowed here: other actions passed through
+    // `run` return their own row shapes, and only `reused`/`partial` are read.
+    // `rows` is deliberately NOT narrowed here: other actions passed through
+    // `run` return their own row shapes, and only `outcome` is read.
+    task: Promise<{ ok: boolean; error?: string; outcome?: string }>,
     success: string,
   ) =>
     startTransition(async () => {
-      const result = await task;
-      setNotice(result.ok ? success : (result.error ?? "Request failed."));
-      if (result.ok) router.refresh();
+      // SEO-SYNC-FIX-01 — a TRANSPORT failure must stay in this screen.
+      //
+      // The awaited action was unguarded, so when the gateway timed out a long
+      // synchronization the browser received an HTML error page where the
+      // action's payload should have been. Next threw, nothing caught it, and
+      // the (dashboard) error boundary replaced the whole workspace with "This
+      // screen couldn't be loaded" — the operator lost the page instead of
+      // being told the request timed out. Server-side refusals already arrive
+      // as `{ ok: false }`; this covers the case where no reply arrives at all.
+      try {
+        const result = await task;
+        // SEO-SYNC-FIX-01-R — each outcome reads differently, because a
+        // bounded run and a run still in flight are not successes. Saying so is
+        // the difference between the operator knowing they hold part of the
+        // range and believing they hold all of it.
+        const message =
+          result.outcome === "partial"
+            ? `${success} This run was bounded and stored only PART of the range — run it again, or over a shorter window, to collect the rest.`
+            : result.outcome === "already-synchronized"
+              ? "This exact range was already synchronized in full. Nothing was re-requested."
+              : result.outcome === "in-progress"
+                ? "Another synchronization of this exact range is still running. Check Synchronization History before starting another."
+                : success;
+        setNotice(result.ok ? message : (result.error ?? "Request failed."));
+        // A run still in flight must not trigger a refresh loop that looks like
+        // progress; the operator refreshes when they choose to.
+        if (result.ok && result.outcome !== "in-progress") router.refresh();
+      } catch {
+        setNotice(
+          "The server did not reply in time. The synchronization may still be running — reload this page in a minute before retrying.",
+        );
+      }
     });
   const connect = (p: SearchProvider) =>
     startTransition(async () => {

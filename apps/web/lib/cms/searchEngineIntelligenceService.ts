@@ -1,6 +1,7 @@
 import 'server-only';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
-import type { AnalyticsProvider, Prisma } from '@prisma/client';
+import { Prisma } from '@prisma/client';
+import type { AnalyticsProvider } from '@prisma/client';
 import { prisma } from '../db';
 import { SITE_URL } from '../seo';
 import { roleHasPermission } from '../auth/rbac';
@@ -16,6 +17,7 @@ import { indexNowKeyLocation, submissionConfirmationToken, submissionIneligibili
 import { mergeFindingDetail } from '../seo-intel/issueCenter';
 import { conservativeQuotaPolicy, propertyQuotaScope, type QuotaOperation } from '../search-engines/quota';
 import { oauthAttemptMatches } from '../search-engines/oauthState';
+import { chunk, dedupePerformanceRows, runIsStale, startSyncBudget, SYNC_MAX_ROWS_PER_GRAIN, SYNC_MIN_PERSIST_MS, SYNC_MIN_PROVIDER_MS, type PerformanceRowInput, type SyncOutcome } from '../search-engines/syncBudget';
 import { searchEngineSetup, type SearchEngineSetup } from '../search-engines/setupReadiness';
 
 const SEARCH_PROVIDERS: SearchProvider[] = ['GOOGLE_SEARCH_CONSOLE', 'BING_WEBMASTER'];
@@ -263,26 +265,221 @@ export async function inspectSearchUrls(actor: Actor, provider: SearchProvider, 
   return results;
 }
 
-export async function syncSearchEvidence(actor: Actor, provider: SearchProvider, input: { from: string; to: string; grains: string[] }, options: { adapter?: SearchProviderAdapter } = {}) {
-  need(actor, 'seo.audit.run'); const auth = await accessToken(provider); const property = auth.connection.propertyRef;
+/**
+ * SEO-SYNC-FIX-01 — persist one chunk of performance rows in ONE statement.
+ *
+ * Replaces a per-row `prisma.searchPerformanceRow.upsert` loop. The semantics
+ * are deliberately identical — insert, or update the same five fields on the
+ * existing row — but 500 rows now cost one database round trip instead of 500.
+ *
+ * `ON CONFLICT` names the COLUMNS of the unique index rather than a constraint
+ * name: Prisma implements `@@unique` as a unique index, which has no constraint
+ * name to reference, and naming the columns keeps this independent of how the
+ * index is spelled. Every value is a bound parameter, so no provider string is
+ * ever interpolated into SQL.
+ */
+async function persistPerformanceChunk(
+  rows: readonly PerformanceRowInput[],
+  context: { connectionId: string; syncRunId: string; provider: SearchProvider; propertyRef: string; grain: string },
+): Promise<number> {
+  if (!rows.length) return 0;
+  const values = rows.map((row) => Prisma.sql`(
+    ${randomUUID()}, ${context.connectionId}, ${context.syncRunId},
+    ${context.provider}::"AnalyticsProvider", ${context.propertyRef},
+    ${`${row.day}T00:00:00Z`}::timestamptz::date, ${context.grain},
+    ${row.query ?? ''}, ${row.page ?? ''}, ${row.country ?? ''}, ${row.device ?? ''},
+    ${row.clicks}, ${row.impressions}, ${row.ctr ?? null}, ${row.position ?? null},
+    NOW(), NOW()
+  )`);
+  await prisma.$executeRaw`
+    INSERT INTO "SearchPerformanceRow" (
+      "id","connectionId","syncRunId","provider","propertyRef","day","grain",
+      "query","page","country","device","clicks","impressions","ctr","position",
+      "createdAt","updatedAt"
+    ) VALUES ${Prisma.join(values)}
+    ON CONFLICT ("provider","propertyRef","day","grain","query","page","country","device")
+    DO UPDATE SET
+      "syncRunId"   = EXCLUDED."syncRunId",
+      "clicks"      = EXCLUDED."clicks",
+      "impressions" = EXCLUDED."impressions",
+      "ctr"         = EXCLUDED."ctr",
+      "position"    = EXCLUDED."position",
+      "updatedAt"   = NOW()
+  `;
+  return rows.length;
+}
+
+/**
+ * Gate 01-D test seam: the batched writer, reachable without a provider.
+ *
+ * Exported solely so the identical-input benchmark can drive the SAME code the
+ * synchronization path runs, rather than a copy of it that could drift.
+ */
+export async function syncPerformanceRowsForBenchmark(
+  rows: readonly PerformanceRowInput[],
+  context: { connectionId: string; syncRunId: string; provider: SearchProvider; propertyRef: string; grain: string },
+): Promise<number> {
+  let count = 0;
+  for (const batch of chunk(rows)) count += await persistPerformanceChunk(batch, context);
+  return count;
+}
+
+/**
+ * SEO-SYNC-FIX-01-R — how a run reports itself to the caller.
+ *
+ * `reused` is kept for the monitoring runner, which already reads it. `outcome`
+ * is the field the workspace shows, because `reused: true` could not tell an
+ * already-complete range apart from one another run is still working on.
+ */
+export interface SyncEvidenceResult {
+  reused: boolean;
+  rows: number;
+  partial: boolean;
+  outcome: SyncOutcome;
+}
+
+const reuseResult = (prior: { rowsIngested: number; partial: boolean; status: string }): SyncEvidenceResult => ({
+  reused: true,
+  rows: prior.rowsIngested,
+  partial: prior.partial,
+  // An ACTIVE run is never reported as a synchronization that happened.
+  outcome: prior.status === 'running' ? 'in-progress' : prior.partial ? 'partial' : 'already-synchronized',
+});
+
+export async function syncSearchEvidence(actor: Actor, provider: SearchProvider, input: { from: string; to: string; grains: string[] }, options: {
+  adapter?: SearchProviderAdapter;
+  signal?: AbortSignal;
+  /** Test seam: shorten the budget so deadline behaviour is assertable. */
+  budgetMs?: number;
+} = {}): Promise<SyncEvidenceResult> {
+  need(actor, 'seo.audit.run');
+  // SEO-SYNC-FIX-01-R. The clock starts BEFORE the first await, so the access
+  // token refresh — a network call inside a transaction of its own — is inside
+  // the budget instead of preceding it.
+  const budget = startSyncBudget(Date.now(), options.budgetMs);
+  const auth = await accessToken(provider); const property = auth.connection.propertyRef;
   if (!property) throw new ServiceError('validation', 'Select a verified provider property first.');
   validateDateRange(input.from, input.to);
   const grains = [...new Set(input.grains)].filter((g) => ['DATE', 'QUERY', 'PAGE', 'COUNTRY', 'DEVICE'].includes(g) && (provider === 'GOOGLE_SEARCH_CONSOLE' || !['COUNTRY', 'DEVICE'].includes(g))).slice(0, 5);
   const dedupeKey = sha256(JSON.stringify([provider, property, input.from, input.to, grains]));
   const prior = await prisma.analyticsSyncRun.findUnique({ where: { dedupeKey } });
-  if (prior && prior.status !== 'failed') return { reused: true, rows: prior.rowsIngested };
-  if (prior?.status === 'failed') await prisma.analyticsSyncRun.updateMany({ where: { id: prior.id, status: 'failed', dedupeKey }, data: { dedupeKey: null } });
+
+  /*
+    WHEN A PRIOR RUN RELEASES ITS CLAIM ON THIS RANGE.
+
+    - `failed`                       always: a failure is meant to be retried.
+    - `running` past the stale window the process that owned it is gone.
+    - `completed` AND `partial`      SEO-SYNC-FIX-01-R. A bounded run held the
+                                     dedupe key as a COMPLETED run, so every
+                                     later attempt returned `reused: true` and
+                                     the missing grains could never be
+                                     collected. A partial run is by definition
+                                     unfinished, so it must not block its own
+                                     completion.
+
+    A `completed` run that is NOT partial still blocks, which is the whole point
+    of the dedupe key: an identical, exhaustive range is not re-requested.
+  */
+  const reclaimable = prior !== null && (
+    prior.status === 'failed'
+    || (prior.status === 'running' && runIsStale(prior.startedAt))
+    || (prior.status === 'completed' && prior.partial)
+  );
+  if (prior && !reclaimable) return reuseResult(prior);
+  if (prior && reclaimable) {
+    // SEO-SYNC-FIX-01-R — compare-and-swap, not read-then-write.
+    //
+    // `status` and `startedAt` are in the WHERE, so of two retries racing to
+    // reclaim the same abandoned run exactly one can succeed. The loser does
+    // not create a second run: it re-reads the key and defers to the winner.
+    const released = await prisma.analyticsSyncRun.updateMany({
+      where: { id: prior.id, dedupeKey, status: prior.status, startedAt: prior.startedAt, partial: prior.partial },
+      data: {
+        dedupeKey: null,
+        status: prior.status === 'running' ? 'failed' : prior.status,
+        errorCategory: prior.status === 'running' ? 'abandoned' : prior.errorCategory,
+        completedAt: prior.completedAt ?? new Date(),
+      },
+    });
+    if (released.count !== 1) {
+      const winner = await prisma.analyticsSyncRun.findUnique({ where: { dedupeKey } });
+      if (winner) return reuseResult(winner);
+    }
+  }
+
   let run;
   try { run = await prisma.analyticsSyncRun.create({ data: { connectionId: auth.connection.id, provider: provider as AnalyticsProvider, status: 'running', syncKind: 'search-intelligence', dedupeKey } }); }
-  catch (error) { const concurrent = await prisma.analyticsSyncRun.findUnique({ where: { dedupeKey } }); if (concurrent) return { reused: true, rows: concurrent.rowsIngested }; throw error; }
-  let count = 0; let requests = 0;
+  catch (error) { const concurrent = await prisma.analyticsSyncRun.findUnique({ where: { dedupeKey } }); if (concurrent) return reuseResult(concurrent); throw error; }
+
+  let count = 0; let requests = 0; let partial = false;
+  /** Tightened per request, so no provider call outlives the budget. */
+  const bounds = () => ({ signal: options.signal, timeoutMs: budget.providerTimeoutMs() });
   try {
-    for (const grain of grains) { await reserveProviderRequest(auth.connection.id, provider, property, 'synchronization'); const data = await providerAdapter(provider, options.adapter).fetchPerformance(auth.token, property, input.from, input.to, grain); requests++; for (const row of data) { await prisma.searchPerformanceRow.upsert({ where: { provider_propertyRef_day_grain_query_page_country_device: { provider: provider as AnalyticsProvider, propertyRef: property, day: new Date(`${row.day}T00:00:00Z`), grain, query: row.query ?? '', page: row.page ?? '', country: row.country ?? '', device: row.device ?? '' } }, create: { connectionId: auth.connection.id, syncRunId: run.id, provider: provider as AnalyticsProvider, propertyRef: property, day: new Date(`${row.day}T00:00:00Z`), grain, query: row.query ?? '', page: row.page ?? '', country: row.country ?? '', device: row.device ?? '', clicks: row.clicks, impressions: row.impressions, ctr: row.ctr, position: row.position }, update: { syncRunId: run.id, clicks: row.clicks, impressions: row.impressions, ctr: row.ctr, position: row.position } }); count++; } }
-    await reserveProviderRequest(auth.connection.id, provider, property, 'synchronization'); const sitemaps = await providerAdapter(provider, options.adapter).fetchSitemaps(auth.token, property); requests++;
-    for (const item of sitemaps) { const fingerprint = sha256(JSON.stringify(item)); const observedAt = new Date(); await prisma.searchSitemapSnapshot.upsert({ where: { provider_propertyRef_sitemapUrl_fingerprint: { provider: provider as AnalyticsProvider, propertyRef: property, sitemapUrl: item.url, fingerprint } }, create: { connectionId: auth.connection.id, provider: provider as AnalyticsProvider, propertyRef: property, sitemapUrl: item.url, status: item.status, lastSubmittedAt: item.lastSubmittedAt ? new Date(item.lastSubmittedAt) : null, lastProcessedAt: item.lastProcessedAt ? new Date(item.lastProcessedAt) : null, errors: item.errors, warnings: item.warnings, discoveredUrls: item.discoveredUrls, submittedUrls: item.submittedUrls, indexedUrls: item.indexedUrls, fingerprint, observedAt }, update: {} }); await reconcileSitemapFinding(actor, provider, property, item, observedAt); }
-    await prisma.$transaction([prisma.analyticsSyncRun.update({ where: { id: run.id }, data: { status: 'completed', completedAt: new Date(), rowsIngested: count, requestsMade: requests, summary: { sitemaps: sitemaps.length, grains } } }), prisma.analyticsProviderConnection.update({ where: { id: auth.connection.id }, data: { lastSyncAt: new Date(), lastSuccessAt: new Date(), status: 'CONNECTED' } })]);
-    return { reused: false, rows: count };
-  } catch (error) { await recordProviderError(auth.connection.id, provider, property, 'synchronization', error); await prisma.analyticsSyncRun.update({ where: { id: run.id }, data: { status: 'failed', completedAt: new Date(), rowsIngested: count, requestsMade: requests, partial: count > 0, errorCategory: typeof error === 'object' && error && 'status' in error ? `provider_${error.status}` : error instanceof Error ? error.name : 'provider_error' } }); throw error; }
+    for (const grain of grains) {
+      // Checked before EVERY provider request, not once per run.
+      if (!budget.allows(SYNC_MIN_PROVIDER_MS)) { partial = true; break; }
+      await reserveProviderRequest(auth.connection.id, provider, property, 'synchronization');
+      const data = await providerAdapter(provider, options.adapter).fetchPerformance(auth.token, property, input.from, input.to, grain, bounds()); requests++;
+      // Deduplicated because one INSERT cannot touch the same unique tuple
+      // twice, then capped.
+      const unique = dedupePerformanceRows(data);
+      const accepted = unique.slice(0, SYNC_MAX_ROWS_PER_GRAIN);
+      // SEO-SYNC-FIX-01-R. `>=`, not `>`. A response that exactly FILLS the
+      // limit it was given is evidence of nothing beyond it, so it is reported
+      // as possibly incomplete rather than presented as exhaustive.
+      if (unique.length >= SYNC_MAX_ROWS_PER_GRAIN) partial = true;
+      for (const batch of chunk(accepted)) {
+        // Checked before every batch, so a slow database stops cleanly.
+        if (!budget.allows(SYNC_MIN_PERSIST_MS)) { partial = true; break; }
+        count += await persistPerformanceChunk(batch, { connectionId: auth.connection.id, syncRunId: run.id, provider, propertyRef: property, grain });
+      }
+    }
+
+    // The sitemap pass is budgeted too: it is a provider request plus a
+    // reconciliation write per sitemap, and it used to run unconditionally
+    // after the grain loop however little time was left.
+    let sitemaps: SitemapDatum[] = [];
+    if (budget.allows(SYNC_MIN_PROVIDER_MS)) {
+      await reserveProviderRequest(auth.connection.id, provider, property, 'synchronization');
+      sitemaps = await providerAdapter(provider, options.adapter).fetchSitemaps(auth.token, property, bounds()); requests++;
+      for (const item of sitemaps) {
+        if (!budget.allows(SYNC_MIN_PERSIST_MS)) { partial = true; break; }
+        const fingerprint = sha256(JSON.stringify(item)); const observedAt = new Date();
+        await prisma.searchSitemapSnapshot.upsert({ where: { provider_propertyRef_sitemapUrl_fingerprint: { provider: provider as AnalyticsProvider, propertyRef: property, sitemapUrl: item.url, fingerprint } }, create: { connectionId: auth.connection.id, provider: provider as AnalyticsProvider, propertyRef: property, sitemapUrl: item.url, status: item.status, lastSubmittedAt: item.lastSubmittedAt ? new Date(item.lastSubmittedAt) : null, lastProcessedAt: item.lastProcessedAt ? new Date(item.lastProcessedAt) : null, errors: item.errors, warnings: item.warnings, discoveredUrls: item.discoveredUrls, submittedUrls: item.submittedUrls, indexedUrls: item.indexedUrls, fingerprint, observedAt }, update: {} });
+        await reconcileSitemapFinding(actor, provider, property, item, observedAt);
+      }
+    } else { partial = true; }
+
+    /*
+      FENCED FINALISATION (SEO-SYNC-FIX-01-R).
+
+      `status: 'running'` is in the WHERE. A worker that was declared abandoned
+      and had its run reclaimed cannot come back and stamp that run
+      `completed` — its own row is no longer `running`, so the update matches
+      nothing and it reports `in-progress` instead of a false success. Without
+      this fence the late worker overwrote the `abandoned` category with
+      `completed`, which is precisely the misreporting this work set out to end.
+      The connection's own timestamps are only touched by the worker that wins
+      the fence.
+    */
+    const finalOutcome: SyncOutcome = partial ? 'partial' : 'completed';
+    const won = await prisma.$transaction(async (tx) => {
+      const fenced = await tx.analyticsSyncRun.updateMany({
+        where: { id: run.id, status: 'running' },
+        data: { status: 'completed', completedAt: new Date(), rowsIngested: count, requestsMade: requests, partial, summary: { sitemaps: sitemaps.length, grains, grainsRequested: grains.length, grainsFetched: requests > 0 ? Math.min(requests, grains.length) : 0, partial, outcome: finalOutcome, budgetMsRemaining: budget.remainingMs() } },
+      });
+      if (fenced.count !== 1) return false;
+      await tx.analyticsProviderConnection.update({ where: { id: auth.connection.id }, data: { lastSyncAt: new Date(), lastSuccessAt: new Date(), status: 'CONNECTED' } });
+      return true;
+    });
+    if (!won) return { reused: true, rows: count, partial, outcome: 'in-progress' };
+    return { reused: false, rows: count, partial, outcome: finalOutcome };
+  } catch (error) {
+    await recordProviderError(auth.connection.id, provider, property, 'synchronization', error);
+    // Fenced for the same reason, so a reclaimed run is not re-stamped either.
+    await prisma.analyticsSyncRun.updateMany({ where: { id: run.id, status: 'running' }, data: { status: 'failed', completedAt: new Date(), rowsIngested: count, requestsMade: requests, partial: count > 0, errorCategory: typeof error === 'object' && error && 'status' in error ? `provider_${error.status}` : error instanceof Error ? error.name : 'provider_error' } });
+    throw error;
+  }
 }
 
 async function planSubmission(actor: Actor, provider: SubmissionProvider, rawUrls: string[]) {
