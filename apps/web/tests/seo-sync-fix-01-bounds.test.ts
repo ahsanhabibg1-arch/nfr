@@ -325,6 +325,19 @@ pg('SEO-SYNC-FIX-01 synchronization against the isolated database', () => {
   }, 120_000);
 });
 
+describe('SEO-SYNC-FIX-01-R token endpoint timeout', () => {
+  it('A: every outbound call in the synchronization path is time-boxed', async () => {
+    // The two OAuth token-endpoint calls bypass the adapter's `json()` helper,
+    // so they needed their own bound. The credential refresh in particular runs
+    // inside the synchronization budget's window.
+    const source = await (await import('node:fs/promises')).readFile(
+      new URL('../lib/cms/searchEngineIntelligenceService.ts', import.meta.url), 'utf8');
+    const fetches = source.match(/await fetch\([^;]*?\);/gs) ?? [];
+    expect(fetches.length).toBeGreaterThan(0);
+    for (const call of fetches) expect(call).toContain('AbortSignal.timeout');
+  });
+});
+
 describe('SEO-SYNC-FIX-01 provider request timeout', () => {
   it('time-boxes a provider that never responds', async () => {
     vi.useFakeTimers();

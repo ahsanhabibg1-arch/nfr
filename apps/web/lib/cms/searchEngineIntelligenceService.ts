@@ -17,7 +17,7 @@ import { indexNowKeyLocation, submissionConfirmationToken, submissionIneligibili
 import { mergeFindingDetail } from '../seo-intel/issueCenter';
 import { conservativeQuotaPolicy, propertyQuotaScope, type QuotaOperation } from '../search-engines/quota';
 import { oauthAttemptMatches } from '../search-engines/oauthState';
-import { chunk, dedupePerformanceRows, runIsStale, startSyncBudget, SYNC_MAX_ROWS_PER_GRAIN, SYNC_MIN_PERSIST_MS, SYNC_MIN_PROVIDER_MS, type PerformanceRowInput, type SyncOutcome } from '../search-engines/syncBudget';
+import { chunk, dedupePerformanceRows, runIsStale, startSyncBudget, PROVIDER_REQUEST_TIMEOUT_MS, SYNC_MAX_ROWS_PER_GRAIN, SYNC_MIN_PERSIST_MS, SYNC_MIN_PROVIDER_MS, type PerformanceRowInput, type SyncOutcome } from '../search-engines/syncBudget';
 import { searchEngineSetup, type SearchEngineSetup } from '../search-engines/setupReadiness';
 
 const SEARCH_PROVIDERS: SearchProvider[] = ['GOOGLE_SEARCH_CONSOLE', 'BING_WEBMASTER'];
@@ -113,7 +113,10 @@ async function exchangeCode(provider: SearchProvider, code: string, verifier: st
   if (config.callback !== callback) throw new ServiceError('validation', 'OAuth callback URI does not match the configured URI.');
   const body = new URLSearchParams({ code, client_id: config.clientId, client_secret: config.clientSecret, redirect_uri: callback, grant_type: 'authorization_code', code_verifier: verifier });
   const endpoint = provider === 'GOOGLE_SEARCH_CONSOLE' ? 'https://oauth2.googleapis.com/token' : 'https://www.bing.com/webmasters/oauth/token';
-  const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, cache: 'no-store' });
+  // SEO-SYNC-FIX-01-R. This call does not go through the adapter's `json()`
+  // helper, so it carried no timeout at all: an OAuth endpoint that accepted
+  // the connection and went quiet would hold the request open indefinitely.
+  const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, cache: 'no-store', signal: AbortSignal.timeout(PROVIDER_REQUEST_TIMEOUT_MS) });
   if (!response.ok) throw new ServiceError('validation', `OAuth token exchange failed (${response.status}).`);
   const token = await response.json() as { access_token?: string; refresh_token?: string; expires_in?: number };
   if (!token.access_token) throw new ServiceError('validation', 'OAuth provider returned no access token.');
@@ -164,7 +167,12 @@ async function accessToken(provider: SearchProvider): Promise<{ token: string; c
       const refreshToken = decryptSecret({ ciphertext: fresh.refreshCiphertext, nonce: fresh.refreshNonce, tag: fresh.refreshTag, keyVersion: fresh.keyVersion }, credentialAad(provider, connection.id, 'refresh'));
       const config = oauthConfig(provider); const body = new URLSearchParams({ client_id: config.clientId, client_secret: config.clientSecret, refresh_token: refreshToken, grant_type: 'refresh_token' });
       const endpoint = provider === 'GOOGLE_SEARCH_CONSOLE' ? 'https://oauth2.googleapis.com/token' : 'https://www.bing.com/webmasters/oauth/token';
-      const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, cache: 'no-store' });
+      // SEO-SYNC-FIX-01-R. The credential refresh runs INSIDE the
+      // synchronization budget's measurement window, so an unbounded fetch here
+      // was the one way the budget could be exceeded before any budget check
+      // ran. Prisma's own transaction timeout bounded the transaction, not the
+      // socket.
+      const response = await fetch(endpoint, { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body, cache: 'no-store', signal: AbortSignal.timeout(PROVIDER_REQUEST_TIMEOUT_MS) });
       if (!response.ok) { await tx.analyticsProviderConnection.update({ where: { id: connection.id }, data: { status: 'ERROR', authErrorCode: `refresh_${response.status}`, lastError: 'Credential refresh failed.' } }); throw new ServiceError('validation', `Credential refresh failed (${response.status}).`); }
       const next = await response.json() as { access_token?: string; refresh_token?: string; expires_in?: number };
       if (!next.access_token) throw new ServiceError('validation', 'Credential refresh returned no access token.');
