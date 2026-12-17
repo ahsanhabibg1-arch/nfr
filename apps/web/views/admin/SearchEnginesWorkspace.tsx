@@ -23,6 +23,29 @@ import { ROUTES } from "../../config/routes";
 
 const fmt = (value: string | null) =>
   value ? `${value.slice(0, 16).replace("T", " ")} UTC` : "Never";
+/**
+ * SEO-SYNC-FIX-02 — the chip reports the last ATTEMPT's outcome, which is not
+ * the same thing as the OAuth connection state. `partial` and `failed` are
+ * never coloured as success.
+ */
+const syncLabel = (outcome: string | null) =>
+  outcome === "completed"
+    ? "Completed"
+    : outcome === "partial"
+      ? "Partial"
+      : outcome === "failed"
+        ? "Failed"
+        : outcome === "running"
+          ? "Running"
+          : "Never run";
+const syncTone = (outcome: string | null) =>
+  outcome === "completed"
+    ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+    : outcome === "partial"
+      ? "border-amber-300 bg-amber-50 text-amber-900"
+      : outcome === "failed"
+        ? "border-rose-300 bg-rose-50 text-rose-800"
+        : "border-line text-ink-muted";
 const today = new Date().toISOString().slice(0, 10);
 const monthAgo = new Date(Date.now() - 28 * 86400000)
   .toISOString()
@@ -102,7 +125,15 @@ export function SearchEnginesWorkspaceView({
     // `run` return their own row shapes, and only `reused`/`partial` are read.
     // `rows` is deliberately NOT narrowed here: other actions passed through
     // `run` return their own row shapes, and only `outcome` is read.
-    task: Promise<{ ok: boolean; error?: string; outcome?: string }>,
+    task: Promise<{
+      ok: boolean;
+      error?: string;
+      outcome?: string;
+      window?: "range" | "provider";
+      /** `unknown` on purpose: other actions routed through `run` return their
+       *  own `rows` shapes (URL Inspection returns evidence objects). */
+      rows?: unknown;
+    }>,
     success: string,
   ) =>
     startTransition(async () => {
@@ -121,14 +152,25 @@ export function SearchEnginesWorkspaceView({
         // bounded run and a run still in flight are not successes. Saying so is
         // the difference between the operator knowing they hold part of the
         // range and believing they hold all of it.
+        // SEO-SYNC-FIX-02 — the wording follows the provider's window. Telling
+        // an operator that a Bing run "stored part of the range" would name a
+        // range Bing was never asked for.
+        const scope =
+          result.window === "provider"
+            ? "the provider's available data"
+            : "the selected range";
         const message =
           result.outcome === "partial"
-            ? `${success} This run was bounded and stored only PART of the range — run it again, or over a shorter window, to collect the rest.`
+            ? `${success} This run was bounded and stored only PART of ${scope} — run it again to collect the rest. Observed coverage per grain is shown on the provider's card.`
             : result.outcome === "already-synchronized"
-              ? "This exact range was already synchronized in full. Nothing was re-requested."
+              ? result.window === "provider"
+                ? "This provider was already synchronized recently. Nothing was re-requested; the card shows when the next refresh is available."
+                : "This exact range was already synchronized in full. Nothing was re-requested."
               : result.outcome === "in-progress"
-                ? "Another synchronization of this exact range is still running. Check Synchronization History before starting another."
-                : success;
+                ? "Another synchronization of this exact scope is still running. Check the provider's recent runs before starting another."
+                : result.outcome === "completed" && result.rows === 0 && typeof result.rows === "number"
+                  ? `${success} The provider returned no rows for this scope — nothing was stored.`
+                  : success;
         setNotice(result.ok ? message : (result.error ?? "Request failed."));
         // A run still in flight must not trigger a refresh loop that looks like
         // progress; the operator refreshes when they choose to.
@@ -479,66 +521,359 @@ export function SearchEnginesWorkspaceView({
             </p>
           )}
         </section>
-        <section className="rounded-md border border-line bg-surface-raised p-4 space-y-3">
-          <h2 className="text-sm font-bold text-content">
-            Search Performance &amp; Sitemap Sync
-          </h2>
-          <div className="grid grid-cols-2 gap-2">
-            <label className="text-[10px] text-ink-muted">
-              From
-              <input
-                type="date"
-                value={from}
-                onChange={(e) => setFrom(e.target.value)}
-                className="mt-1 block w-full rounded border border-line bg-surface p-2 text-xs"
-              />
-            </label>
-            <label className="text-[10px] text-ink-muted">
-              To
-              <input
-                type="date"
-                value={to}
-                onChange={(e) => setTo(e.target.value)}
-                className="mt-1 block w-full rounded border border-line bg-surface p-2 text-xs"
-              />
-            </label>
-          </div>
-          {canRun && (
-            <button
-              disabled={pending || !providerUsable(provider)}
-              title={blockedReason(provider) ?? undefined}
-              onClick={() =>
-                run(
-                  syncSearchEvidenceAction(provider, {
-                    from,
-                    to,
-                    grains:
-                      provider === "GOOGLE_SEARCH_CONSOLE"
-                        ? ["DATE", "QUERY", "PAGE", "COUNTRY", "DEVICE"]
-                        : ["DATE", "QUERY", "PAGE"],
-                  }),
-                  "Search performance and sitemap evidence synchronized.",
-                )
-              }
-              className="rounded bg-[#0F1115] px-3 py-1.5 text-xs font-semibold text-[#D4A757] disabled:opacity-40"
-            >
-              Synchronize bounded range
-            </button>
-          )}
-          {blockedReason(provider) && (
-            <p className="text-[10px] text-amber-900">
-              Unavailable: {blockedReason(provider)}{" "}
-              <Link href={setupHref} className="underline">
-                Setup &amp; configuration
-              </Link>
-            </p>
-          )}
-          <p className="text-[10px] text-ink-muted">
-            Synchronization is manual and deduplicated. No dashboard load
-            triggers provider requests.
-          </p>
-        </section>
       </div>
+
+      {/*
+        SEO-SYNC-FIX-02 — one synchronization control PER PROVIDER.
+
+        There used to be a single panel with one date range, driven by the same
+        `provider` select as URL Inspection. That was wrong twice over: it made
+        the two providers look like one workflow with shared state, and it
+        offered Bing a From/To it cannot honour — Bing's traffic operations take
+        a site URL and no dates at all, so any range shown beside a Bing button
+        was a promise the API could not keep.
+      */}
+      <section className="space-y-3">
+        <h2 className="text-sm font-bold text-content">
+          Performance &amp; sitemap synchronization
+        </h2>
+        <div className="grid gap-4 xl:grid-cols-2">
+          {data.providers.map((item) => {
+            const blocked = blockedReason(item.provider);
+            const refreshDue =
+              item.sync.refreshAvailableAt &&
+              new Date(item.sync.refreshAvailableAt).getTime() > Date.now()
+                ? item.sync.refreshAvailableAt
+                : null;
+            return (
+              <article
+                key={`sync-${item.provider}`}
+                className="rounded-md border border-line bg-surface-raised p-4 space-y-3"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <h3 className="text-sm font-bold text-content">
+                    {item.label}
+                  </h3>
+                  <span
+                    className={`rounded border px-2 py-0.5 text-[10px] font-semibold ${syncTone(item.sync.lastAttemptOutcome)}`}
+                  >
+                    {syncLabel(item.sync.lastAttemptOutcome)}
+                  </span>
+                </div>
+
+                {/* Connection health and DATA health, stated separately. */}
+                <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-[10px] text-ink-muted">
+                  <dt>Connection</dt>
+                  <dd className="text-content">
+                    {item.connection.status.replaceAll("_", " ")}
+                  </dd>
+                  <dt>Last attempt</dt>
+                  <dd className="text-content">
+                    {fmt(item.sync.lastAttemptAt)}
+                  </dd>
+                  {/*
+                    SEO-SYNC-FIX-02-R / RV-01 — ingestion and completion are two
+                    rows, because they are two facts. A partial run can store
+                    rows (so "Last stored data" is recent) while no
+                    synchronization has ever finished in full (so "Last complete
+                    sync" is still Never). Collapsing them is what let an
+                    incomplete run read as a success.
+                  */}
+                  <dt>Last stored data</dt>
+                  <dd
+                    className={
+                      item.sync.everStoredData
+                        ? "text-content"
+                        : "font-semibold text-rose-700"
+                    }
+                  >
+                    {item.sync.everStoredData
+                      ? `${fmt(item.sync.lastStoredAt)} · ${item.sync.lastStoredRows} rows`
+                      : "Never"}
+                  </dd>
+                  <dt>Last complete sync</dt>
+                  <dd
+                    className={
+                      item.sync.lastCompleteAt
+                        ? "text-content"
+                        : "font-semibold text-amber-800"
+                    }
+                  >
+                    {item.sync.lastCompleteAt
+                      ? `${fmt(item.sync.lastCompleteAt)}${item.sync.lastCompleteWasEmpty ? " · no data in window" : ""}`
+                      : "Never"}
+                  </dd>
+                </dl>
+
+                {!item.sync.everStoredData &&
+                  item.connection.status === "CONNECTED" && (
+                    <p className="rounded border border-amber-200 bg-amber-50 p-2 text-[10px] text-amber-900">
+                      This provider is authorized but has never stored
+                      performance data. A connected provider is not evidence
+                      that data collection works.
+                    </p>
+                  )}
+
+                {/*
+                  RV-01 — an empty result is reported as the complete, valid
+                  answer it is, not as a storage failure.
+                */}
+                {item.sync.lastCompleteWasEmpty && (
+                  <p className="rounded border border-line bg-surface p-2 text-[10px] text-ink-muted">
+                    The most recent complete synchronization finished
+                    successfully and the provider returned no rows for this
+                    window. That is an answer, not a failure.
+                  </p>
+                )}
+
+                {/*
+                  RV-01 — a partial outcome never stands alone as a row count.
+                */}
+                {item.sync.lastAttemptOutcome === "partial" && (
+                  <p className="rounded border border-amber-200 bg-amber-50 p-2 text-[10px] text-amber-900">
+                    The last attempt stored evidence but did not finish. Rows
+                    below are incomplete for this window; check the coverage
+                    table and run it again.
+                  </p>
+                )}
+
+                {item.sync.failureReason && (
+                  <p className="rounded border border-rose-200 bg-rose-50 p-2 text-[10px] text-rose-800">
+                    Last attempt failed: {item.sync.failureReason}
+                  </p>
+                )}
+
+                {/*
+                  The date range is rendered ONLY where the provider accepts one.
+                */}
+                {item.sync.window === "range" ? (
+                  <>
+                    <div className="grid grid-cols-2 gap-2">
+                      <label className="text-[10px] text-ink-muted">
+                        From
+                        <input
+                          type="date"
+                          value={from}
+                          onChange={(e) => setFrom(e.target.value)}
+                          className="mt-1 block w-full rounded border border-line bg-surface p-2 text-xs"
+                        />
+                      </label>
+                      <label className="text-[10px] text-ink-muted">
+                        To
+                        <input
+                          type="date"
+                          value={to}
+                          onChange={(e) => setTo(e.target.value)}
+                          className="mt-1 block w-full rounded border border-line bg-surface p-2 text-xs"
+                        />
+                      </label>
+                    </div>
+                    {canRun && (
+                      <button
+                        disabled={pending || !providerUsable(item.provider)}
+                        title={blocked ?? undefined}
+                        onClick={() =>
+                          run(
+                            syncSearchEvidenceAction(item.provider, {
+                              from,
+                              to,
+                              grains: [...item.grains],
+                            }),
+                            `${item.label}: performance and sitemap evidence synchronized.`,
+                          )
+                        }
+                        className="w-full rounded bg-[#0F1115] px-3 py-1.5 text-xs font-semibold text-[#D4A757] disabled:opacity-40"
+                      >
+                        Synchronize selected range
+                      </button>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <p className="rounded border border-line bg-surface p-2 text-[10px] text-ink-muted">
+                      {item.label} defines its own reporting window. Its traffic
+                      operations accept a site and no date range, so no range is
+                      offered here; the window actually returned is reported
+                      below.
+                    </p>
+                    {canRun && (
+                      <button
+                        disabled={
+                          pending ||
+                          !providerUsable(item.provider) ||
+                          Boolean(refreshDue)
+                        }
+                        title={
+                          blocked ??
+                          (refreshDue
+                            ? `Already refreshed. Next refresh available ${fmt(refreshDue)}.`
+                            : undefined)
+                        }
+                        onClick={() =>
+                          run(
+                            syncSearchEvidenceAction(item.provider, {
+                              from: today,
+                              to: today,
+                              grains: [...item.grains],
+                            }),
+                            `${item.label}: available data synchronized.`,
+                          )
+                        }
+                        className="w-full rounded bg-[#0F1115] px-3 py-1.5 text-xs font-semibold text-[#D4A757] disabled:opacity-40"
+                      >
+                        Sync available data
+                      </button>
+                    )}
+                    {refreshDue && (
+                      <p className="text-[10px] text-ink-muted">
+                        Recently refreshed. Next refresh available{" "}
+                        {fmt(refreshDue)}.
+                      </p>
+                    )}
+                  </>
+                )}
+
+                {/* Observed coverage, per grain, never the requested range. */}
+                {item.sync.coverage.length > 0 ? (
+                  <div className="overflow-x-auto">
+                    <table className="w-full min-w-[20rem] text-left text-[10px]">
+                      <thead className="text-ink-muted">
+                        <tr>
+                          <th className="py-1 pr-2 font-semibold">Grain</th>
+                          <th className="py-1 pr-2 font-semibold">Rows</th>
+                          <th className="py-1 pr-2 font-semibold">
+                            Observed days
+                          </th>
+                          <th className="py-1 font-semibold">Complete</th>
+                        </tr>
+                      </thead>
+                      <tbody className="text-content">
+                        {item.sync.coverage.map((grain) => (
+                          <tr
+                            key={`${item.provider}-${grain.grain}`}
+                            className="border-t border-line"
+                          >
+                            <td className="py-1 pr-2">{grain.grain}</td>
+                            <td className="py-1 pr-2">
+                              {grain.rows}
+                              {/*
+                                RV-02 — deduplication is disclosed, never
+                                silent. A non-zero count means the provider's
+                                own rows collided on a key this schema treats
+                                as unique.
+                              */}
+                              {grain.duplicates > 0 && (
+                                <span className="text-amber-800">
+                                  {" "}
+                                  (+{grain.duplicates} dup)
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-1 pr-2 whitespace-nowrap">
+                              {grain.firstDay && grain.lastDay
+                                ? grain.firstDay === grain.lastDay
+                                  ? grain.firstDay
+                                  : `${grain.firstDay} → ${grain.lastDay}`
+                                : "none"}
+                            </td>
+                            <td className="py-1">
+                              {grain.truncated ? (
+                                <span className="font-semibold text-amber-800">
+                                  truncated
+                                </span>
+                              ) : grain.rows > 0 ? (
+                                "yes"
+                              ) : (
+                                "no data"
+                              )}
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                    {item.sync.requested && (
+                      <p className="mt-1 text-[10px] text-ink-muted">
+                        Requested {item.sync.requested.from} →{" "}
+                        {item.sync.requested.to}. Observed days above are what
+                        the provider actually returned.
+                      </p>
+                    )}
+                    {/*
+                      SEO-SYNC-FIX-02-R / RV-04 — these are DAY LABELS, not
+                      instants. Everything else on this card is a UTC timestamp
+                      ("… UTC" via `fmt`); a reporting day has no time and no
+                      zone, and is never localised, so the calendar day Google
+                      reported is the calendar day shown.
+                    */}
+                    {item.sync.window === "range" && (
+                      <p className="mt-1 text-[10px] text-ink-muted">
+                        Days are Search Console reporting days (the provider
+                        attributes them in Pacific Time) shown as date-only
+                        labels, not UTC timestamps.
+                      </p>
+                    )}
+                  </div>
+                ) : (
+                  <p className="text-[10px] text-ink-muted">
+                    No observed coverage recorded yet.
+                  </p>
+                )}
+
+                {blocked && (
+                  <p className="text-[10px] text-amber-900">
+                    Unavailable: {blocked}{" "}
+                    <Link href={setupHref} className="underline">
+                      Setup &amp; configuration
+                    </Link>
+                  </p>
+                )}
+
+                {/* Independent per-provider history and retry. */}
+                {item.sync.runs.length > 0 && (
+                  <details className="text-[10px]">
+                    <summary className="cursor-pointer text-ink-muted">
+                      Recent runs ({item.sync.runs.length})
+                    </summary>
+                    <ul className="mt-1 space-y-1">
+                      {item.sync.runs.map((entry) => (
+                        <li
+                          key={entry.id}
+                          className="flex flex-wrap items-baseline gap-x-2 border-t border-line pt-1"
+                        >
+                          <span className="font-semibold text-content">
+                            {entry.status === "completed" && entry.partial
+                              ? "partial"
+                              : entry.status}
+                          </span>
+                          <span className="text-ink-muted">
+                            {fmt(entry.startedAt)}
+                          </span>
+                          <span className="text-ink-muted">
+                            {entry.rowsIngested} rows · {entry.requestsMade}{" "}
+                            requests
+                          </span>
+                          {entry.failureReason && (
+                            <span className="basis-full text-rose-700">
+                              {entry.failureReason}
+                            </span>
+                          )}
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
+
+                <p className="text-[10px] text-ink-muted">{item.limitation}</p>
+              </article>
+            );
+          })}
+        </div>
+        <p className="text-[10px] text-ink-muted">
+          Synchronization is manual and deduplicated per provider. No dashboard
+          load triggers provider requests, and one provider&rsquo;s failure never
+          stops the other.
+        </p>
+      </section>
 
       <section className="rounded-md border border-line bg-surface-raised p-4">
         <h2 className="text-sm font-bold text-content">Search Performance</h2>

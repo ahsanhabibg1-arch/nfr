@@ -168,3 +168,76 @@ export interface PerformanceRowInput {
   query?: string; page?: string; country?: string; device?: string;
   clicks: number; impressions: number; ctr?: number; position?: number;
 }
+
+/* ===========================================================================
+   SEO-SYNC-FIX-02 — provider-window synchronization
+   =========================================================================== */
+
+/**
+ * How long a COMPLETE provider-window snapshot keeps its claim on the dedupe key.
+ *
+ * WHY THIS EXISTS. The dedupe key for a range-mode run encodes the range, so an
+ * exhaustive run legitimately blocks forever: the same range cannot produce new
+ * data. A provider-window run has no range to encode — Bing decides the window
+ * — so the same key would be generated on every future attempt and a single
+ * completed snapshot would have blocked Bing synchronization permanently, which
+ * is exactly the "reported success that re-requested nothing" failure this
+ * programme exists to end.
+ *
+ * Six hours is well beyond Bing's own refresh cadence (its query and page sets
+ * are rebuilt periodically, not continuously), so a refresh inside the window is
+ * genuinely redundant rather than merely inconvenient.
+ */
+export const SYNC_SNAPSHOT_REFRESH_MS = 6 * 60 * 60_000;
+
+/** `true` once a completed provider-window snapshot may be refreshed again. */
+export const snapshotRefreshDue = (completedAt: Date | null, now = new Date()) =>
+  completedAt === null || now.getTime() - completedAt.getTime() >= SYNC_SNAPSHOT_REFRESH_MS;
+
+/**
+ * Which window a provider's performance request uses.
+ *
+ * `range`    the caller's `from`/`to` are sent to the provider (Google).
+ * `provider` the provider defines the window and the caller reports what it got
+ *            (Bing: the traffic operations take `siteUrl` and no dates).
+ */
+export type SyncWindowMode = 'range' | 'provider';
+
+/**
+ * What one grain actually yielded, as opposed to what was asked for.
+ *
+ * DEC — observed coverage is reported per grain, separately from the request,
+ * so "90 days requested" can never be read as "90 days collected". `truncated`
+ * is PROVEN for Google (one row past the cap was returned) rather than inferred
+ * from a full page.
+ */
+export interface GrainCoverage {
+  grain: string;
+  /** Rows accepted and persisted for this grain. */
+  rows: number;
+  /** Earliest and latest day actually present, `null` when the grain is empty. */
+  firstDay: string | null;
+  lastDay: string | null;
+  /** The provider provably holds more rows for this grain than were accepted. */
+  truncated: boolean;
+  /**
+   * Rows collapsed by deduplication before persistence.
+   *
+   * One INSERT cannot touch the same unique tuple twice, so duplicates must be
+   * removed rather than sent. A provider should not return any; a non-zero
+   * count here is reported rather than hidden, because it means the provider's
+   * own rows disagreed about a key this schema treats as unique.
+   */
+  duplicates: number;
+}
+
+/** Earliest/latest `day` across a set of provider rows. */
+export function observedDayRange(data: readonly { day: string }[]): { firstDay: string | null; lastDay: string | null } {
+  let firstDay: string | null = null;
+  let lastDay: string | null = null;
+  for (const row of data) {
+    if (firstDay === null || row.day < firstDay) firstDay = row.day;
+    if (lastDay === null || row.day > lastDay) lastDay = row.day;
+  }
+  return { firstDay, lastDay };
+}

@@ -359,9 +359,16 @@ describe('SEO-SYNC-FIX-01 provider request timeout', () => {
 pg('SEO-SYNC-FIX-01-R hardening', () => {
   it('B: a PARTIAL completed run does not block collecting the rest of the range', async () => {
     await seed();
-    // First pass: the provider fills the cap, so the run is bounded and
-    // recorded as completed-but-partial while holding the dedupe key.
-    const capped = mockAdapter(SYNC_MAX_ROWS_PER_GRAIN);
+    /*
+      First pass: the provider holds MORE than the cap, so the run is bounded
+      and recorded as completed-but-partial while holding the dedupe key.
+
+      SEO-SYNC-FIX-02 updated this fixture from exactly `SYNC_MAX_ROWS_PER_GRAIN`
+      to one more. Truncation is no longer inferred from a response that merely
+      filled its limit: the Google adapter now asks for `maxRows + 1`, so the
+      extra row is the proof. See the superseded case below.
+    */
+    const capped = mockAdapter(SYNC_MAX_ROWS_PER_GRAIN + 1);
     const first = await service.syncSearchEvidence(admin, GOOGLE, { from: '2026-11-17', to: '2026-12-15', grains: ['QUERY'] }, { adapter: capped.adapter });
     expect(first).toMatchObject({ reused: false, partial: true, outcome: 'partial' });
 
@@ -389,14 +396,46 @@ pg('SEO-SYNC-FIX-01-R hardening', () => {
     await wipe();
   }, 120_000);
 
-  it('B: a provider response that exactly fills the limit is reported as possibly incomplete', async () => {
+  /*
+    SUPERSEDED BY SEO-SYNC-FIX-02.
+
+    SEO-SYNC-FIX-01-R reported a response that exactly FILLED the row cap as
+    `partial`, on the reasoning that "a provider that fills the limit gives no
+    evidence that nothing was left over". That was the honest answer available
+    at the time, and it was a guess: it could not tell a property with exactly
+    5,000 rows from one with 50,000, and it marked the first one incomplete
+    forever.
+
+    Google documents `startRow`, so the guess is no longer necessary. The
+    adapter now requests `maxRows + 1` and the service tests `>`, not `>=`: the
+    extra row is PROOF of truncation, and its absence is proof of completeness.
+
+    HONEST SCOPE OF THE NEW RULE. The proof lives in the ADAPTER. A test double
+    or a future adapter that ignores `bounds.maxRows` and returns exactly the
+    cap will now be reported `completed`, where before it was reported
+    `partial`. That is why `tests/seo-sync-fix-02-provider-contract.test.ts`
+    asserts `rowLimit === maxRows + 1` at the wire — if that request shape ever
+    regresses, truncation detection regresses silently with it.
+  */
+  it('B: a response that exactly fills the cap is now PROVEN complete, not guessed partial', async () => {
     await seed();
     const { adapter } = mockAdapter(SYNC_MAX_ROWS_PER_GRAIN);
     const result = await service.syncSearchEvidence(admin, GOOGLE, { from: '2026-11-17', to: '2026-12-15', grains: ['QUERY'] }, { adapter });
     expect(result.rows).toBe(SYNC_MAX_ROWS_PER_GRAIN);
-    // Nothing was dropped, yet completeness cannot be established.
+    expect(result.partial).toBe(false);
+    expect(result.outcome).toBe('completed');
+    await wipe();
+  }, 240_000);
+
+  it('B: one row past the cap is still reported as truncated and partial', async () => {
+    await seed();
+    const { adapter } = mockAdapter(SYNC_MAX_ROWS_PER_GRAIN + 1);
+    const result = await service.syncSearchEvidence(admin, GOOGLE, { from: '2026-11-17', to: '2026-12-15', grains: ['QUERY'] }, { adapter });
+    // The cap is still enforced: the extra row proves truncation, it is not stored.
+    expect(result.rows).toBe(SYNC_MAX_ROWS_PER_GRAIN);
     expect(result.partial).toBe(true);
     expect(result.outcome).toBe('partial');
+    expect(result.coverage[0]).toMatchObject({ grain: 'QUERY', truncated: true });
     await wipe();
   }, 240_000);
 

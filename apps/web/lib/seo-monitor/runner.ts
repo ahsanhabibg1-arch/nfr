@@ -300,10 +300,23 @@ const performanceSync = (grains: string[]): JobBody =>
     await beat();
     const lane = await reconcileProviderLane(db, provider, property, lease, now);
 
+    /*
+      SEO-SYNC-FIX-02 — the summary reports the window the DATA came from.
+
+      `from`/`to` were recorded unconditionally, so a Bing job logged a date
+      range it had never been able to request: Bing's traffic operations accept
+      a site and no dates, and the service now calls them in provider-window
+      mode. Recording the requested range there would have left a monitoring
+      history that looked like range coverage and was not.
+    */
     return {
       status: 'COMPLETED',
       summary: {
-        provider, property, from: iso(from), to: iso(to), grains,
+        provider, property, grains,
+        window: result.window,
+        ...(result.window === 'range' ? { from: iso(from), to: iso(to) } : { providerDefinedWindow: true }),
+        coverage: result.coverage as unknown as Prisma.InputJsonValue,
+        outcome: result.outcome, partial: result.partial,
         rowsIngested: result.rows, reusedPriorRun: result.reused,
         snapshot: lane.snapshot, ...lane.alerts,
       },
