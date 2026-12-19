@@ -8,6 +8,8 @@ import { ServiceError } from './articleService';
 import { validateCommercialUrl } from '../monetization/url';
 import {
   getMonetizationSettings,
+  AD_DELIVERY_IMPLEMENTED,
+  AD_DELIVERY_STATUS_NOTE,
   DEFAULT_MONETIZATION_SETTINGS,
   MONETIZATION_CONFIG_KEY,
   type MonetizationSettings,
@@ -504,7 +506,18 @@ export interface MonetizationDashboard {
   sponsored: { total: number; active: number };
   disclosures: { total: number };
   clicks: { trackingEnabled: boolean; last30d: number | null };
-  readiness: { label: string; ok: boolean }[];
+  /**
+   * NFR-FINAL-01.02 / Workstream C — the operational truth about ad delivery,
+   * separate from the owner's stored planning settings above.
+   */
+  adDelivery: {
+    implemented: boolean;
+    note: string;
+    publisherIdStored: boolean;
+    plannedEnabled: boolean;
+    adsTxt: { present: boolean; note: string };
+  };
+  readiness: { label: string; ok: boolean; detail?: string }[];
 }
 
 export async function getMonetizationDashboard(actor: Actor): Promise<MonetizationDashboard> {
@@ -542,11 +555,35 @@ export async function getMonetizationDashboard(actor: Actor): Promise<Monetizati
     sponsored: { total: spTotal, active: spActive },
     disclosures: { total: dTotal },
     clicks: { trackingEnabled: settings.clickTrackingEnabled, last30d },
+    /**
+     * NFR-FINAL-01.02 / Workstream C — readiness that does not overstate itself.
+     *
+     * "AdSense publisher id set" ticked green the moment a string was stored,
+     * and "External ad serving" ticked green on `adsenseEnabled`. Together they
+     * read as a working integration, so the panel reported AdSense ready while
+     * no ad code existed at all. Storing an id and enabling a flag are PLANNING
+     * steps; each is now labelled as such, and the one line that speaks to
+     * whether an advertisement can actually be served is driven by
+     * `AD_DELIVERY_IMPLEMENTED`, never by a setting.
+     */
+    adDelivery: {
+      implemented: AD_DELIVERY_IMPLEMENTED,
+      note: AD_DELIVERY_STATUS_NOTE,
+      publisherIdStored: !!settings.adsensePublisherId,
+      /** Owner intent, recorded for planning. Not an operational state. */
+      plannedEnabled: settings.adsenseEnabled,
+      /** W-C: honest, and explicitly not presented as a universal AdSense prerequisite. */
+      adsTxt: {
+        present: false,
+        note: 'No ads.txt is published. It is a pending requirement of the deferred AdSense integration, to be authored from the real publisher id when delivery is implemented. It is not required for this site as it stands, and no placeholder authorization record has been invented.',
+      },
+    },
     readiness: [
       { label: 'Affiliate disclosure configured', ok: dTotal > 0 },
       { label: 'At least one verified active partner', ok: pActive > 0 },
-      { label: 'AdSense publisher id set (when enabling ads)', ok: !!settings.adsensePublisherId },
-      { label: 'External ad serving', ok: settings.adsenseEnabled },
+      { label: 'Advertisement delivery implemented', ok: AD_DELIVERY_IMPLEMENTED, detail: AD_DELIVERY_STATUS_NOTE },
+      { label: 'AdSense publisher id stored (planning only — does not serve ads)', ok: !!settings.adsensePublisherId },
+      { label: 'External ad serving requested by owner (planning only — does not serve ads)', ok: settings.adsenseEnabled },
       { label: 'Outbound click tracking', ok: settings.clickTrackingEnabled },
     ],
   };

@@ -88,13 +88,65 @@ function IndexingDonut({ total, statuses }: { total?: number; statuses?: SeoInde
   );
 }
 
+/**
+ * NFR-FINAL-01.02 / A1, A2 — the dashboard donut reads from the shared
+ * accounting, so its three arcs are the same partition the Search Engines panel
+ * shows. For a provider that cannot return a verdict the verdict arcs would
+ * both be zero and the ring would render as a flat "all unknown" circle; that
+ * is now exactly what it means, and the caption says so rather than implying
+ * the provider looked and found nothing.
+ */
 function ProviderDonut({ row }: { row: SeoDashboard['searchProviders'][number] }) {
-  const values = [row.indexed, row.notIndexed, row.unknown]; const colors = ['stroke-emerald-600', 'stroke-rose-600', 'stroke-stone-400']; let offset = 0;
-  return <svg viewBox="0 0 84 84" className="size-20 shrink-0 sm:size-24" aria-label={`${row.label}: ${row.indexed} indexed, ${row.notIndexed} not indexed, ${row.unknown} unknown`}>
+  const values = [row.indexing.indexed, row.indexing.notIndexed, row.indexing.unknown]; const colors = ['stroke-emerald-600', 'stroke-rose-600', 'stroke-stone-400']; let offset = 0;
+  return <svg viewBox="0 0 84 84" className="size-20 shrink-0 sm:size-24" aria-label={row.indexing.verdictSupported ? `${row.label}: ${row.indexing.indexed} indexed, ${row.indexing.notIndexed} not indexed, ${row.indexing.unknown} unknown of ${row.indexing.total}` : `${row.label}: indexing verdict unavailable from this provider; ${row.indexing.inspected} of ${row.indexing.total} URLs inspected for crawl evidence only`}>
     <circle cx="42" cy="42" r="34" fill="none" stroke="var(--color-line)" strokeWidth="8" />
     {row.denominator > 0 && values.map((value, index) => { const percent = value * 100 / row.denominator; const start = offset; offset += percent; return percent > 0 && <circle key={index} className={colors[index]} cx="42" cy="42" r="34" fill="none" strokeWidth="8" pathLength="100" strokeDasharray={`${percent} ${100 - percent}`} strokeDashoffset={-start} transform="rotate(-90 42 42)" />; })}
     <text x="42" y="42" textAnchor="middle" dominantBaseline="central" fill="currentColor" className="text-content text-xl font-bold">{row.denominator}</text>
   </svg>;
+}
+
+/**
+ * NFR-FINAL-01.02 / A5 — an inspection timestamp, or nothing at all.
+ *
+ * Returns `undefined` rather than a placeholder when there is no evidence, so
+ * the field list omits the row entirely instead of printing a date-shaped
+ * absence next to a provider that was never asked.
+ */
+function fmtEvidenceDate(value: string | null | undefined): string | undefined {
+  if (!value) return undefined;
+  return `${value.slice(0, 16).replace('T', ' ')} UTC`;
+}
+
+/** A4 — whether what is shown above is the current state or the last known one. */
+function evidenceFreshness(evidence: { stale: boolean; verdictSupported: boolean }): string {
+  if (!evidence.verdictSupported) return 'Crawl evidence only — this provider reports no indexing verdict';
+  return evidence.stale ? 'Stale — outside the freshness window, counted as unknown in summaries' : 'Current';
+}
+
+/**
+ * A5 — one provider's stored inspection, as detail rows.
+ *
+ * With no evidence this is a SINGLE row saying so. The alternative — emitting
+ * every field and letting the renderer print "Unknown" for each — filled the
+ * panel with a dozen identical absences and buried the fields that did carry
+ * evidence. `Not reported by provider` and `Not reported` are kept distinct:
+ * the first is a documented provider limitation, the second a field the
+ * provider may supply but did not on this occasion.
+ */
+type UrlEvidence = NonNullable<SeoUrlInventory['rows'][number]['providerEvidence']['google']>;
+function evidenceFields(label: string, evidence: UrlEvidence | null): [string, string | null | undefined][] {
+  if (!evidence) return [[`${label} indexing evidence`, 'Unknown / not inspected']];
+  const absent = evidence.verdictSupported ? 'Not reported' : 'Not reported by provider';
+  return [
+    [`${label} indexing evidence`, evidence.verdictLabel],
+    [`${label} status detail`, evidence.coverageState],
+    [`${label} selected canonical`, evidence.providerCanonical ?? absent],
+    [`${label} robots state`, evidence.robotsState ?? absent],
+    [`${label} page fetch state`, evidence.pageFetchState ?? absent],
+    [`${label} inspected at`, fmtEvidenceDate(evidence.inspectedAt) ?? absent],
+    [`${label} last crawl`, fmtEvidenceDate(evidence.lastCrawlAt) ?? absent],
+    [`${label} evidence freshness`, evidenceFreshness(evidence)],
+  ];
 }
 
 function inventoryHref(filters: InventoryFilters = {}) {
@@ -151,8 +203,10 @@ function Overview({ overview, dashboard, findings }: {
           </div>
           {dashboard.searchProviders.map((engine) => <div key={engine.provider} className="flex items-center gap-3 rounded-md border border-line bg-surface-raised p-3">
             <ProviderDonut row={engine} /><div><h3 className="text-sm font-semibold text-content">{engine.label} indexing evidence</h3>
-              <p className="text-xs text-content"><strong>{engine.indexed}</strong> indexed · <strong>{engine.notIndexed}</strong> not indexed · <strong>{engine.unknown}</strong> unknown</p>
-              <p className="text-[10px] text-ink-muted">{engine.connected && engine.propertyRef ? `${Math.round(engine.coverage * 100)}% coverage of ${engine.denominator}; ${engine.stale} stale` : (
+              {engine.indexing.verdictSupported
+                ? <p className="text-xs text-content"><strong>{engine.indexing.indexed}</strong> indexed · <strong>{engine.indexing.notIndexed}</strong> not indexed · <strong>{engine.indexing.unknown}</strong> unknown</p>
+                : <p className="text-xs text-content"><strong>Indexing verdict unavailable</strong> from this provider · <strong>{engine.indexing.inspected}</strong> inspected · <strong>{engine.indexing.notInspected}</strong> not inspected</p>}
+              <p className="text-[10px] text-ink-muted">{engine.connected && engine.propertyRef ? `${engine.indexing.coverage.inspection} inspection coverage (${engine.indexing.inspected} / ${engine.indexing.total}); ${engine.stale} stale` : (
                 <>
                   {/* SEO-INT-07 — the dead-end status now routes to the place the connection is made. */}
                   <Link href={`${ROUTES.ADMIN_SEO}?tab=engines`} className="font-semibold text-[#8B5E3C] hover:underline">
@@ -296,11 +350,17 @@ function UrlDetails({ row, onClose }: { row: SeoUrlInventory['rows'][number]; on
     ['Canonical status', CANONICAL_LABELS[row.canonical]],
     ['Canonical target', row.canonicalTarget],
     ['Sitemap', row.sitemap === 'included' ? 'Included' : 'Excluded'],
-    ['Google indexing evidence', row.providerEvidence.google?.verdict ?? 'Unknown / not inspected'],
-    ['Google coverage reason', row.providerEvidence.google?.coverageState],
-    ['Google selected canonical', row.providerEvidence.google?.providerCanonical],
-    ['Bing indexing evidence', row.providerEvidence.bing?.verdict ?? 'Unknown / not inspected'],
-    ['Bing status detail', row.providerEvidence.bing?.coverageState],
+    /*
+      NFR-FINAL-01.02 / A5 — the evidence the service already retrieved.
+      `inspectedAt`, `lastCrawlAt` and `pageFetchState` were selected from the
+      database, passed to this component and then dropped on the floor, so the
+      operator could see a verdict but not when it was gathered or whether the
+      provider's own fetch had failed. `evidenceFields` expands the detail rows
+      only where there IS evidence, so an uninspected URL shows one honest line
+      per provider instead of six rows reading "Unknown".
+    */
+    ...evidenceFields('Google', row.providerEvidence.google),
+    ...evidenceFields('Bing', row.providerEvidence.bing),
   ];
   return (
     <AdminModal isOpen onClose={onClose} title={row.title ?? 'URL details'} subtitle={row.path} maxWidth="md" className="ml-auto h-[85dvh]">

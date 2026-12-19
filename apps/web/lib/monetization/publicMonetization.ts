@@ -3,7 +3,7 @@ import type { AffiliateRelAttribute } from '@prisma/client';
 import { prisma } from '../db';
 import { relString } from './rel';
 import { validateCommercialUrl } from './url';
-import { getMonetizationSettings } from './config';
+import { AD_DELIVERY_IMPLEMENTED, getMonetizationSettings } from './config';
 
 /**
  * Public (read-only) monetization helpers (Batch 08 §8/§11/§23). Only ACTIVE,
@@ -138,10 +138,26 @@ export async function getEntityCommercialAssociations(entityType: string, entity
   return rows.map((r) => ({ partnerName: r.partner.name, relationshipType: r.relationshipType, note: r.note }));
 }
 
-/** Active ad placements for a page scope. Returns [] unless the owner has enabled
- * AdSense in config — and even when enabled, the renderer shows a reserved, clearly
- * labeled container with NO ad script injected in this batch (§9/§10/§25). */
+/**
+ * Active ad placements for a page scope.
+ *
+ * NFR-FINAL-01.02 / Workstream C — returns [] while delivery is unimplemented.
+ *
+ * This used to return rows as soon as an owner set `adsenseEnabled`, and the
+ * renderer then drew a dashed "Ad space reserved · <name>" box on the public
+ * page. No ad script existed to fill it, so a visitor saw an empty labelled
+ * container and the owner earned nothing from it. A placeholder advertisement
+ * is worse than no advertisement: it occupies editorial space, invites a click
+ * that cannot happen, and tells the reader this site is running ads when it is
+ * not.
+ *
+ * The owner's stored configuration is NOT changed or deleted — placements stay
+ * exactly as configured, ready for the day delivery is implemented. The public
+ * surface simply refuses to render something it cannot fill.
+ */
 export async function getActiveAdPlacements(pageScope: string): Promise<PublicAdPlacement[]> {
+  // Checked FIRST, so no settings read can override it.
+  if (!AD_DELIVERY_IMPLEMENTED) return [];
   const settings = await getMonetizationSettings();
   if (!settings.adsenseEnabled) return [];
   const rows = await prisma.adPlacement.findMany({

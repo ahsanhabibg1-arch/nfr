@@ -57,14 +57,24 @@ export const AdminMonetizationPage: React.FC<AdminMonetizationPageProps> = (prop
 
       {/* Honest external status */}
       <div className="p-4 bg-stone-900 text-stone-300 border border-stone-800 rounded-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        {/*
+          NFR-FINAL-01.02 / Workstream C — the banner used to report "External
+          ad serving is ENABLED" with a green dot whenever the owner set the
+          flag, and the badge read "AdSense: Configured" on a stored publisher
+          id alone. Both described settings, not capability, and together they
+          asserted a working integration that does not exist. The dot now
+          tracks DELIVERY, which is unimplemented, and the settings are
+          described as the planning values they are.
+        */}
         <div className="flex items-center gap-3">
-          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dashboard.settings.adsenseEnabled ? 'bg-emerald-400' : 'bg-amber-400'}`} />
+          <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${dashboard.adDelivery.implemented ? 'bg-emerald-400' : 'bg-amber-400'}`} />
           <p className="text-xs text-ink-inverse-muted">
-            External ad serving is <strong className="text-white">{dashboard.settings.adsenseEnabled ? 'ENABLED' : 'DISABLED'}</strong> and outbound click tracking is <strong className="text-white">{dashboard.settings.clickTrackingEnabled ? 'ENABLED' : 'DISABLED'}</strong>. No AdSense script is injected in this build; revenue/earnings are never shown.
+            Advertisement delivery is <strong className="text-white">NOT IMPLEMENTED</strong>. {dashboard.adDelivery.note} Stored planning values: external ad serving requested <strong className="text-white">{dashboard.settings.adsenseEnabled ? 'YES' : 'NO'}</strong>, outbound click tracking <strong className="text-white">{dashboard.settings.clickTrackingEnabled ? 'ENABLED' : 'DISABLED'}</strong>. Revenue and earnings are never shown.
           </p>
         </div>
         <div className="flex items-center gap-2 shrink-0">
-          <span className="px-2 py-1 text-[10px] font-mono rounded-xs bg-white/10 border border-white/10">AdSense: {dashboard.settings.adsensePublisherId ? 'Configured' : 'Not configured'}</span>
+          <span className="px-2 py-1 text-[10px] font-mono rounded-xs bg-white/10 border border-white/10">AdSense: Not implemented</span>
+          <span className="px-2 py-1 text-[10px] font-mono rounded-xs bg-white/10 border border-white/10">Publisher id: {dashboard.adDelivery.publisherIdStored ? 'Stored (planning)' : 'Not set'}</span>
         </div>
       </div>
 
@@ -96,12 +106,23 @@ export const AdminMonetizationPage: React.FC<AdminMonetizationPageProps> = (prop
           <h2 className="font-sans font-bold text-sm text-stone-900">Monetization Readiness</h2>
           <ul className="space-y-1.5">
             {dashboard.readiness.map((r) => (
-              <li key={r.label} className="flex items-center gap-2 text-xs font-sans">
-                <span className={`w-2 h-2 rounded-full ${r.ok ? 'bg-emerald-500' : 'bg-stone-300'}`} />
-                <span className={r.ok ? 'text-stone-800' : 'text-ink-muted'}>{r.label}</span>
+              <li key={r.label} className="flex items-start gap-2 text-xs font-sans">
+                <span className={`mt-1 w-2 h-2 shrink-0 rounded-full ${r.ok ? 'bg-emerald-500' : 'bg-stone-300'}`} />
+                <span className={r.ok ? 'text-stone-800' : 'text-ink-muted'}>
+                  {r.label}
+                  {r.detail && <span className="block text-[11px] text-ink-muted">{r.detail}</span>}
+                </span>
               </li>
             ))}
           </ul>
+          {/*
+            Workstream C — ads.txt stated as what it is: a pending requirement of
+            the deferred integration. Deliberately not described as a universal
+            precondition of AdSense approval, and no placeholder record invented.
+          */}
+          <p className="text-[11px] text-ink-muted pt-2 border-t border-stone-100">
+            <strong className="text-stone-700">ads.txt:</strong> {dashboard.adDelivery.adsTxt.note}
+          </p>
           <p className="text-[11px] text-ink-muted pt-2 border-t border-stone-100">No revenue, earnings, RPM, CPC, conversion or commission figures are shown — those require authorized provider connections that are not configured.</p>
         </div>
       )}
@@ -380,8 +401,8 @@ function ConfigForm({ settings, canConfig, onDone, onRefresh }: { settings: Mone
       <h2 className="font-sans font-bold text-sm text-stone-900">Monetization Configuration</h2>
       {!canConfig ? <p className="text-xs text-ink-muted">Only an Administrator can change these settings.</p> : (
         <div className="space-y-3 text-xs">
-          <label className="flex items-center gap-2"><input type="checkbox" className="accent-[#0F1115]" checked={f.adsenseEnabled} onChange={(e) => setF({ ...f, adsenseEnabled: e.target.checked })} /><span>Enable AdSense placements (reserves labeled space; still no script injected this batch)</span></label>
-          <label className="flex items-center gap-2"><span className="w-40 text-stone-600">AdSense publisher id</span><input className={`${inputCls} w-64`} value={f.adsensePublisherId ?? ''} onChange={(e) => setF({ ...f, adsensePublisherId: e.target.value || null })} placeholder="ca-pub-… (only if authorized)" /></label>
+          <label className="flex items-center gap-2"><input type="checkbox" className="accent-[#0F1115]" checked={f.adsenseEnabled} onChange={(e) => setF({ ...f, adsenseEnabled: e.target.checked })} /><span>Record intent to enable AdSense placements<span className="mt-0.5 block max-w-md text-[11px] text-ink-muted">Planning flag only. Advertisement delivery is not implemented, so this serves nothing to visitors and reserves no space on the public site. Placement configuration is preserved for when delivery is built.</span></span></label>
+          <label className="flex items-start gap-2"><span className="w-40 shrink-0 text-stone-600 pt-1.5">AdSense publisher id</span><span><input className={`${inputCls} w-64`} value={f.adsensePublisherId ?? ''} onChange={(e) => setF({ ...f, adsensePublisherId: e.target.value || null })} placeholder="ca-pub-… (only if authorized)" /><span className="mt-1 block max-w-md text-[11px] text-ink-muted">Stored for planning only. Nothing in this build renders it: setting it does not load an ad script, serve an advertisement or earn revenue.</span></span></label>
           <label className="flex items-center gap-2"><input type="checkbox" className="accent-[#0F1115]" checked={f.clickTrackingEnabled} onChange={(e) => setF({ ...f, clickTrackingEnabled: e.target.checked })} /><span>Enable outbound click tracking (also requires analytics collection on)</span></label>
           <label className="flex items-center gap-2"><input type="checkbox" className="accent-[#0F1115]" checked={f.siteDisclosureEnabled} onChange={(e) => setF({ ...f, siteDisclosureEnabled: e.target.checked })} /><span>Show site-wide affiliate disclosure</span></label>
           <button onClick={() => start(async () => { const r = await actions.updateMonetizationConfigAction(f); onDone(r.ok ? 'Settings saved' : `Failed: ${r.error}`); if (r.ok) onRefresh(); })} disabled={pending} className="px-4 py-2 bg-[#0F1115] text-[#D4A757] rounded-xs font-mono font-semibold disabled:opacity-50">Save Settings</button>

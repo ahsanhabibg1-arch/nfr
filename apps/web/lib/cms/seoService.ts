@@ -10,6 +10,7 @@ import type { LandingEntityType } from '@prisma/client';
 import { z } from 'zod';
 import type { Prisma, SeoSeverity, SeoFindingStatus } from '@prisma/client';
 import { prisma } from '../db';
+import { log } from '../logger';
 import { Actor, audit } from './guard';
 import { roleHasPermission } from '../auth/rbac';
 import { ServiceError, setPublishedArticleSeoPolicy } from './articleService';
@@ -18,6 +19,8 @@ import { FOLLOWING_PREFERENCES, INDEXING_PREFERENCES, resolveSeoPolicy } from '.
 import { robotsToString } from '../seo/robots';
 import { productionCanonicalUrl } from '../seo/canonical';
 import { runAudit } from '../seo-intel/orchestrator';
+import { accountIndexing, partitionError } from '../search-engines/indexingAccounting';
+import { SEARCH_PROVIDER_CAPABILITIES } from '../search-engines/capabilities';
 import { AuditScope } from '../seo-intel/types';
 import { RULES, RULE_BY_CODE, DEFAULT_THRESHOLDS } from '../seo-intel/rules';
 import {
@@ -67,7 +70,6 @@ export async function getSeoDashboard(actor: Actor) {
     loadPolicyInventory(),
     prisma.analyticsProviderConnection.findMany({ where: { provider: { in: ['GOOGLE_SEARCH_CONSOLE', 'BING_WEBMASTER'] } }, select: { provider: true, status: true, propertyRef: true, lastSuccessAt: true } }),
   ]);
-  const population = indexingRows(policyInventory.routes, policyInventory.listed, SITE_URL, policyInventory.duplicates).length;
   const selected = connections.filter((row) => row.propertyRef);
   const inspections = selected.length ? await prisma.searchUrlInspection.findMany({
     where: { OR: selected.map((row) => ({ provider: row.provider, propertyRef: row.propertyRef! })) },
@@ -76,14 +78,29 @@ export async function getSeoDashboard(actor: Actor) {
   }) : [];
   const staleDays = Math.max(1, Math.min(365, Number(process.env.SEARCH_EVIDENCE_STALE_DAYS) || 30));
   const freshAfter = Date.now() - staleDays * 86400000;
+  /**
+   * NFR-FINAL-01.02 / A1 — the dashboard carried a SECOND copy of the broken
+   * accounting (`unknown = population - inspected.size` beside row-counted
+   * verdicts), so fixing only the Search Engines workspace would have left the
+   * same wrong trio on the SEO landing page. Both now call one module.
+   */
+  const inventoryPaths = new Set(indexingRows(policyInventory.routes, policyInventory.listed, SITE_URL, policyInventory.duplicates).map((row) => row.path));
+  const toPath = (inspectedUrl: string): string | null => {
+    try { return new URL(inspectedUrl, SITE_URL).pathname; } catch { return null; }
+  };
   const searchProviders = (['GOOGLE_SEARCH_CONSOLE', 'BING_WEBMASTER'] as const).map((provider) => {
     const connection = connections.find((row) => row.provider === provider); const propertyRef = connection?.propertyRef ?? null;
     const latest = inspections.filter((row) => row.provider === provider && row.propertyRef === propertyRef);
-    const fresh = latest.filter((row) => row.inspectedAt.getTime() >= freshAfter); const inspected = new Set(fresh.map((row) => row.inspectedUrl));
+    const accounting = accountIndexing({
+      inventoryPaths, evidence: latest, freshAfter,
+      verdictSupported: SEARCH_PROVIDER_CAPABILITIES[provider].indexVerdict, toPath,
+    });
+    // NFR-FINAL-01.03 — logged, never thrown: see `partitionError`.
+    const partitionFault = partitionError(accounting);
+    if (partitionFault) log.error('SEO dashboard indexing accounting invariant failed', { provider, detail: partitionFault });
     return { provider, label: provider === 'GOOGLE_SEARCH_CONSOLE' ? 'Google' : 'Bing', connected: connection?.status === 'CONNECTED', propertyRef,
-      indexed: fresh.filter((row) => row.verdict === 'INDEXED').length, notIndexed: fresh.filter((row) => row.verdict === 'NOT_INDEXED').length,
-      unknown: Math.max(0, population - inspected.size), stale: latest.length - fresh.length, coverage: population ? inspected.size / population : 0,
-      denominator: population, dataSource: propertyRef ? 'Stored URL inspection evidence' : 'No selected provider property',
+      indexing: accounting, stale: accounting.stale, coverage: accounting.inspectionCoverage,
+      denominator: accounting.total, dataSource: propertyRef ? 'Stored URL inspection evidence' : 'No selected provider property',
       lastEvidenceAt: latest[0]?.inspectedAt.toISOString() ?? null, lastSuccessAt: connection?.lastSuccessAt?.toISOString() ?? null, staleAfterDays: staleDays };
   });
   return {
@@ -154,6 +171,39 @@ export async function getSeoIndexingOverview(actor: Actor) {
   };
 }
 
+/**
+ * NFR-FINAL-01.02 / A4, A5 — one stored inspection row, presented honestly.
+ *
+ * Carries the fields the detail panel needs and two judgements the panel must
+ * not make for itself: whether this evidence is still current under the shared
+ * freshness window, and whether the provider that produced it can express an
+ * indexing verdict at all. A row from a provider that cannot is NOT given a
+ * verdict to display, however the verdict column happens to be filled.
+ */
+function providerEvidenceView(
+  row: { verdict: string; coverageState: string | null; inspectedAt: Date; lastCrawlAt: Date | null; declaredCanonical: string | null; providerCanonical: string | null; robotsState: string | null; indexingState: string | null; pageFetchState: string | null; source: string } | undefined,
+  freshAfter: number,
+  verdictSupported: boolean,
+) {
+  if (!row) return null;
+  const stale = row.inspectedAt.getTime() < freshAfter;
+  return {
+    ...row,
+    inspectedAt: row.inspectedAt.toISOString(),
+    lastCrawlAt: row.lastCrawlAt?.toISOString() ?? null,
+    stale,
+    verdictSupported,
+    /**
+     * What the panel should actually print for the verdict. A provider with no
+     * verdict capability reports unavailability; stale evidence is labelled as
+     * last-known rather than presented as the current state.
+     */
+    verdictLabel: !verdictSupported
+      ? 'Not supported by this provider'
+      : stale ? `${row.verdict} (stale — last known)` : row.verdict,
+  };
+}
+
 export async function getSeoUrlInventory(actor: Actor, filters: InventoryFilters) {
   need(actor, 'seo.audit.view');
   const [{ routes, listed, duplicates }, providerConnections] = await Promise.all([
@@ -170,6 +220,9 @@ export async function getSeoUrlInventory(actor: Actor, filters: InventoryFilters
     let path: string; try { path = new URL(evidence.inspectedUrl, SITE_URL).pathname; } catch { continue; }
     const current = evidenceByPath.get(path) ?? {}; current[evidence.provider] = evidence; evidenceByPath.set(path, current);
   }
+  /** A4 — the SAME window as the summary, read from the same environment value. */
+  const staleDays = Math.max(1, Math.min(365, Number(process.env.SEARCH_EVIDENCE_STALE_DAYS) || 30));
+  const freshAfter = Date.now() - staleDays * 86400000;
   const query = filters.q?.toLowerCase();
   const rows = indexingRows(routes, listed, SITE_URL, duplicates).filter((row) =>
     (!filters.family || row.family === filters.family) &&
@@ -197,9 +250,20 @@ export async function getSeoUrlInventory(actor: Actor, filters: InventoryFilters
           : familyEditor(actor, row.family);
       return {
         ...row, publicHref, editor, editable: Boolean(editableSeoSubject(actor, route)) && !duplicates.has(row.path),
+        /**
+         * NFR-FINAL-01.02 / A4, A5 — the SAME freshness rule the summary uses.
+         *
+         * This query deliberately keeps HISTORICAL evidence (no `freshAfter`
+         * filter, so nothing is deleted or hidden), but the summary counted
+         * anything past the window as unknown while this panel presented it as
+         * a plain verdict. The two then disagreed about the same URL. Each row
+         * now carries `stale` and `verdictSupported`, so the view can say
+         * "last known, now stale" instead of asserting a current verdict, and
+         * can decline to present a verdict for a provider that has none.
+         */
         providerEvidence: {
-          google: evidenceByPath.get(row.path)?.GOOGLE_SEARCH_CONSOLE ? { ...evidenceByPath.get(row.path)!.GOOGLE_SEARCH_CONSOLE, inspectedAt: evidenceByPath.get(row.path)!.GOOGLE_SEARCH_CONSOLE.inspectedAt.toISOString(), lastCrawlAt: evidenceByPath.get(row.path)!.GOOGLE_SEARCH_CONSOLE.lastCrawlAt?.toISOString() ?? null } : null,
-          bing: evidenceByPath.get(row.path)?.BING_WEBMASTER ? { ...evidenceByPath.get(row.path)!.BING_WEBMASTER, inspectedAt: evidenceByPath.get(row.path)!.BING_WEBMASTER.inspectedAt.toISOString(), lastCrawlAt: evidenceByPath.get(row.path)!.BING_WEBMASTER.lastCrawlAt?.toISOString() ?? null } : null,
+          google: providerEvidenceView(evidenceByPath.get(row.path)?.GOOGLE_SEARCH_CONSOLE, freshAfter, SEARCH_PROVIDER_CAPABILITIES.GOOGLE_SEARCH_CONSOLE.indexVerdict),
+          bing: providerEvidenceView(evidenceByPath.get(row.path)?.BING_WEBMASTER, freshAfter, SEARCH_PROVIDER_CAPABILITIES.BING_WEBMASTER.indexVerdict),
         },
         policy: policy && {
           indexing: policy.indexingPreference, following: policy.followingPreference,
@@ -211,6 +275,16 @@ export async function getSeoUrlInventory(actor: Actor, filters: InventoryFilters
       };
     }),
     total: rows.length, page, totalPages, pageSize,
+    /**
+     * NFR-FINAL-01.02 / A1 — every path in the inventory, not just this page.
+     *
+     * The provider summary has to count its evidence against the WHOLE
+     * population, and it already pays for this inventory. Returning the paths
+     * it has computed anyway is what lets `accountIndexing` intersect evidence
+     * with the inventory instead of trusting a raw row count, and is far
+     * cheaper than resolving the route index a second time.
+     */
+    paths: rows.map((row) => row.path),
   };
 }
 

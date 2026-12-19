@@ -3,6 +3,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Prisma } from '@prisma/client';
 import type { AnalyticsProvider } from '@prisma/client';
 import { prisma } from '../db';
+import { log } from '../logger';
 import { SITE_URL } from '../seo';
 import { roleHasPermission } from '../auth/rbac';
 import { audit, type Actor } from './guard';
@@ -19,6 +20,7 @@ import { conservativeQuotaPolicy, propertyQuotaScope, type QuotaOperation } from
 import { oauthAttemptMatches } from '../search-engines/oauthState';
 import { chunk, dedupePerformanceRows, observedDayRange, runIsStale, snapshotRefreshDue, startSyncBudget, PROVIDER_REQUEST_TIMEOUT_MS, SYNC_MAX_ROWS_PER_GRAIN, SYNC_MIN_PERSIST_MS, SYNC_MIN_PROVIDER_MS, SYNC_SNAPSHOT_REFRESH_MS, type GrainCoverage, type PerformanceRowInput, type SyncBudget, type SyncOutcome, type SyncWindowMode } from '../search-engines/syncBudget';
 import { searchEngineSetup, type SearchEngineSetup } from '../search-engines/setupReadiness';
+import { accountIndexing, partitionError } from '../search-engines/indexingAccounting';
 
 const SEARCH_PROVIDERS: SearchProvider[] = ['GOOGLE_SEARCH_CONSOLE', 'BING_WEBMASTER'];
 const SUBMISSION_PENDING_REVIEW_MS = 10 * 60_000;
@@ -37,6 +39,8 @@ const need = (actor: Actor, permission: Parameters<typeof roleHasPermission>[1])
 const providerAdapter = (provider: SearchProvider, override?: SearchProviderAdapter): SearchProviderAdapter =>
   override ?? (provider === 'GOOGLE_SEARCH_CONSOLE' ? googleSearchConsoleAdapter() : bingWebmasterAdapter());
 const providerLabel = (provider: SearchProvider) => SEARCH_PROVIDER_CAPABILITIES[provider].label;
+/** A2 — the provider's declared capabilities, including whether it can answer with a verdict at all. */
+const capabilityFor = (provider: SearchProvider) => SEARCH_PROVIDER_CAPABILITIES[provider];
 
 function retryAt(value: unknown): Date {
   const text = typeof value === 'string' ? value : '';
@@ -45,16 +49,48 @@ function retryAt(value: unknown): Date {
   return new Date(Number.isFinite(parsed) ? parsed : Date.now() + 60_000);
 }
 
+/**
+ * NFR-FINAL-01.02 / Workstream B — why a request was refused, as a token.
+ *
+ * THE DEFECT THIS REPLACES. Both refusals below were raised as a bare
+ * `ServiceError`, and the failure path recorded `error.name` as the run's
+ * `errorCategory`. `ServiceError` never sets `name`, so it inherited
+ * `Error.prototype.name` and every budget refusal was filed as the category
+ * `"Error"`. `syncFailureReason` had no branch for that and fell through to
+ * "The run failed. See Synchronization History for the recorded category" —
+ * which named a category of `Error`, said nothing about which budget had been
+ * reached, and discarded the reset instant the application had just computed.
+ *
+ * The operator's reasonable reading was that Google had rejected them. These
+ * two causes are now distinct, and each carries the instant it clears.
+ *
+ *  - `internal_budget`  — THIS APPLICATION's conservative self-imposed cap.
+ *                         Nothing was sent to the provider.
+ *  - `provider_backoff` — a real provider 429 recorded earlier; the provider
+ *                         itself asked us to wait.
+ */
+export type BudgetRefusal = { category: 'internal_budget' | 'provider_backoff'; resetAt: string };
+
+const budgetRefusal = (category: BudgetRefusal['category'], resetAt: Date, message: string) =>
+  new ServiceError('validation', message, { budget: { category, resetAt: resetAt.toISOString() } satisfies BudgetRefusal });
+
+/** Reads the refusal token back off a thrown error, if it carries one. */
+export function budgetRefusalOf(error: unknown): BudgetRefusal | null {
+  if (!(error instanceof ServiceError)) return null;
+  const details = error.details as { budget?: BudgetRefusal } | undefined;
+  return details?.budget ?? null;
+}
+
 export async function reserveProviderRequest(connectionId: string, provider: SearchProvider, propertyRef: string, operation: QuotaOperation) {
   const scope = propertyQuotaScope(provider, propertyRef, operation); const policy = conservativeQuotaPolicy(provider, operation); const now = new Date();
   await prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`nfrguide:search-quota:${connectionId}:${scope}`}))`;
     const state = await tx.searchProviderQuotaState.findUnique({ where: { connectionId_scope: { connectionId, scope } } });
-    if (state?.retryAfter && state.retryAfter > now) throw new ServiceError('validation', `Provider backoff is active until ${state.retryAfter.toISOString()}.`);
+    if (state?.retryAfter && state.retryAfter > now) throw budgetRefusal('provider_backoff', state.retryAfter, `The provider asked us to wait until ${state.retryAfter.toISOString()} after rate-limiting an earlier request.`);
     if (!state || !state.resetAt || state.resetAt <= now) {
       await tx.searchProviderQuotaState.upsert({ where: { connectionId_scope: { connectionId, scope } }, create: { connectionId, provider: provider as AnalyticsProvider, scope, used: 1, limit: policy.limit, resetAt: new Date(now.getTime() + policy.windowMs) }, update: { used: 1, limit: policy.limit, resetAt: new Date(now.getTime() + policy.windowMs), retryAfter: null } }); return;
     }
-    if (state.used >= policy.limit) throw new ServiceError('validation', `Conservative provider request budget is exhausted until ${state.resetAt.toISOString()}.`);
+    if (state.used >= policy.limit) throw budgetRefusal('internal_budget', state.resetAt, `This application's own conservative request budget for ${operation} (${policy.limit} per ${Math.round(policy.windowMs / 60_000)} minutes) is used up. It is not the provider's quota, and no request was sent. The budget resets at ${state.resetAt.toISOString()}.`);
     await tx.searchProviderQuotaState.update({ where: { connectionId_scope: { connectionId, scope } }, data: { used: { increment: 1 }, limit: policy.limit } });
   });
 }
@@ -813,7 +849,18 @@ export async function syncSearchEvidence(actor: Actor, provider: SearchProvider,
     // Fenced for the same reason, so a reclaimed run is not re-stamped either.
     // `lastSyncAt` records the attempt so a failing provider is visibly being
     // tried, while `lastSuccessAt` is left untouched.
-    await prisma.analyticsSyncRun.updateMany({ where: { id: run.id, status: 'running' }, data: { status: 'failed', completedAt: new Date(), rowsIngested: count, requestsMade: requests, partial: count > 0, errorCategory: typeof error === 'object' && error && 'status' in error ? `provider_${error.status}` : error instanceof Error ? error.name : 'provider_error', summary: { window, grains, coverage, partial: count > 0 } as unknown as Prisma.InputJsonValue } });
+    /**
+     * Workstream B — the category now identifies the CAUSE, and the reset
+     * instant travels with it in the run summary so the panel can tell the
+     * operator when to try again instead of only that something refused.
+     */
+    const refusal = budgetRefusalOf(error);
+    const errorCategory = typeof error === 'object' && error && 'status' in error
+      ? `provider_${error.status}`
+      : refusal ? refusal.category
+      : error instanceof Error ? (error.name === 'Error' ? 'application_error' : error.name)
+      : 'provider_error';
+    await prisma.analyticsSyncRun.updateMany({ where: { id: run.id, status: 'running' }, data: { status: 'failed', completedAt: new Date(), rowsIngested: count, requestsMade: requests, partial: count > 0, errorCategory, summary: { window, grains, coverage, partial: count > 0, ...(refusal ? { budgetResetAt: refusal.resetAt } : {}) } as unknown as Prisma.InputJsonValue } });
     await prisma.analyticsProviderConnection.updateMany({ where: { id: auth.connection.id }, data: { lastSyncAt: new Date() } });
     throw error;
   }
@@ -901,9 +948,29 @@ export async function importOfficialSearchReport(actor: Actor, input: { provider
  * Nothing provider-supplied is interpolated: the token is matched, never echoed
  * raw, so a provider cannot put text of its choosing into the admin screen.
  */
-export function syncFailureReason(errorCategory: string | null): string | null {
+/** Workstream B — the reset instant a refused run recorded, if it recorded one. */
+function budgetResetOf(summary: unknown): string | null {
+  if (!summary || typeof summary !== 'object' || Array.isArray(summary)) return null;
+  const value = (summary as { budgetResetAt?: unknown }).budgetResetAt;
+  return typeof value === 'string' ? value : null;
+}
+
+export function syncFailureReason(errorCategory: string | null, budgetResetAt?: string | null): string | null {
   if (!errorCategory) return null;
   if (errorCategory === 'abandoned') return 'A previous run stopped without finishing and was reclaimed. Retry it.';
+  /**
+   * Workstream B — the two budget causes, stated as what they are.
+   *
+   * The distinction matters operationally: an internal budget is this
+   * application's own choice and tells the operator nothing is wrong with the
+   * connection or the provider account, whereas a provider backoff is the
+   * provider's instruction. Neither is "the provider refused the request", the
+   * conclusion the old generic text invited.
+   */
+  const resetSuffix = budgetResetAt ? ` Retry after ${budgetResetAt.slice(0, 16).replace('T', ' ')} UTC.` : '';
+  if (errorCategory === 'internal_budget') return `This application's own conservative request budget is used up — not the provider's quota, and no request reached the provider.${resetSuffix || ' The budget resets on a rolling window; see Quota.'}`;
+  if (errorCategory === 'provider_backoff') return `The provider rate-limited an earlier request and asked us to wait.${resetSuffix || ' See Quota for the backoff.'}`;
+  if (errorCategory === 'application_error') return 'The run stopped on an internal application error, before or between provider requests. This is a defect in this application, not a configuration or quota problem — report it.';
   const status = /^provider_(\d{3})$/.exec(errorCategory);
   if (status) {
     const code = Number(status[1]);
@@ -936,9 +1003,33 @@ export async function getSearchEnginesWorkspace(actor: Actor) {
   const selectedProperty = new Map(connections.map((row) => [row.provider, row.propertyRef]));
   const selectedInspections = inspections.filter((row) => row.propertyRef === selectedProperty.get(row.provider));
   const staleDays = Math.max(1, Math.min(365, Number(process.env.SEARCH_EVIDENCE_STALE_DAYS) || 30)); const freshAfter = Date.now() - staleDays * 86400000;
+  /**
+   * NFR-FINAL-01.02 / A1 — the ONE population every provider figure is counted
+   * against. Evidence naming a URL that is not in it is out of scope for the
+   * summary (counted as `outOfInventory`) rather than silently inflating a
+   * figure shown against the inventory total.
+   */
+  const inventoryPaths = new Set(inventory.paths);
+  const evidencePath = (inspectedUrl: string): string | null => {
+    try { return new URL(inspectedUrl, SITE_URL).pathname; } catch { return null; }
+  };
   const byProvider = SEARCH_PROVIDERS.map((provider) => {
     const connection = connections.find((c) => c.provider === provider); const allEvidence = selectedInspections.filter((i) => i.provider === provider); const evidence = allEvidence.filter((i) => i.inspectedAt.getTime() >= freshAfter);
-    const inspectedUrls = new Set(evidence.map((i) => i.inspectedUrl));
+    /**
+     * A1/A2 — counted over inventory URLs, with the provider's own verdict
+     * capability respected.
+     *
+     * NFR-FINAL-01.03 — the partition is checked but NOT asserted here. This
+     * whole workspace renders inside the admin error boundary, so throwing on a
+     * numeric invariant would hide the entire SEO tool rather than show figures
+     * that fail to add up. Logged loudly and rendered instead.
+     */
+    const accounting = accountIndexing({
+      inventoryPaths, evidence: allEvidence, freshAfter,
+      verdictSupported: capabilityFor(provider).indexVerdict, toPath: evidencePath,
+    });
+    const partitionFault = partitionError(accounting);
+    if (partitionFault) log.error('Search engines workspace indexing accounting invariant failed', { provider, detail: partitionFault });
     /*
       SEO-SYNC-FIX-02 — CONNECTION health and DATA health are different things.
 
@@ -992,7 +1083,7 @@ export async function getSearchEnginesWorkspace(actor: Actor) {
       lastCompleteAt: lastComplete?.completedAt?.toISOString() ?? null,
       /** RV-01 — that run found nothing, and that is a valid, complete answer. */
       lastCompleteWasEmpty: Boolean(lastComplete && lastComplete.rowsIngested === 0),
-      failureReason: latestRun && latestRun.status === 'failed' ? syncFailureReason(latestRun.errorCategory) : null,
+      failureReason: latestRun && latestRun.status === 'failed' ? syncFailureReason(latestRun.errorCategory, budgetResetOf(latestRun.summary)) : null,
       /** Per-grain observed coverage of the most recent run that stored rows. */
       coverage: Array.isArray(latestSummary.coverage) ? latestSummary.coverage as unknown as GrainCoverage[] : [],
       requested: latestSummary.requested && typeof latestSummary.requested === 'object' && !Array.isArray(latestSummary.requested)
@@ -1005,10 +1096,10 @@ export async function getSearchEnginesWorkspace(actor: Actor) {
         id: r.id, syncKind: r.syncKind, status: r.status, partial: r.partial,
         startedAt: r.startedAt.toISOString(), completedAt: r.completedAt?.toISOString() ?? null,
         rowsIngested: r.rowsIngested, requestsMade: r.requestsMade,
-        failureReason: r.status === 'failed' ? syncFailureReason(r.errorCategory) : null,
+        failureReason: r.status === 'failed' ? syncFailureReason(r.errorCategory, budgetResetOf(r.summary)) : null,
       })),
     };
-    return { provider, ...capability, sync, connection: connection ? { status: connection.status, propertyRef: connection.propertyRef, lastSyncAt: connection.lastSyncAt?.toISOString() ?? null, lastSuccessAt: connection.lastSuccessAt?.toISOString() ?? null, lastHealthAt: connection.lastHealthAt?.toISOString() ?? null, authExpiresAt: connection.authExpiresAt?.toISOString() ?? null, error: connection.lastError, authErrorCode: connection.authErrorCode, inspectionCount: inspectedUrls.size } : { status: 'NOT_CONNECTED', propertyRef: null, lastSyncAt: null, lastSuccessAt: null, lastHealthAt: null, authExpiresAt: null, error: null, authErrorCode: null, inspectionCount: 0 }, indexed: evidence.filter((i) => i.verdict === 'INDEXED').length, notIndexed: evidence.filter((i) => i.verdict === 'NOT_INDEXED').length, staleEvidence: allEvidence.length - evidence.length, unknown: Math.max(0, inventory.total - inspectedUrls.size), denominator: inventory.total };
+    return { provider, ...capability, sync, connection: connection ? { status: connection.status, propertyRef: connection.propertyRef, lastSyncAt: connection.lastSyncAt?.toISOString() ?? null, lastSuccessAt: connection.lastSuccessAt?.toISOString() ?? null, lastHealthAt: connection.lastHealthAt?.toISOString() ?? null, authExpiresAt: connection.authExpiresAt?.toISOString() ?? null, error: connection.lastError, authErrorCode: connection.authErrorCode, inspectionCount: accounting.inspected } : { status: 'NOT_CONNECTED', propertyRef: null, lastSyncAt: null, lastSuccessAt: null, lastHealthAt: null, authExpiresAt: null, error: null, authErrorCode: null, inspectionCount: 0 }, indexing: accounting, staleEvidence: accounting.stale, denominator: accounting.total };
   });
   const breakdownMap = new Map<string, { provider: AnalyticsProvider; day: string; grain: string; label: string; clicks: number; impressions: number; weightedPosition: number; positionWeight: number }>();
   for (const row of breakdowns.filter((item) => item.propertyRef === selectedProperty.get(item.provider))) {

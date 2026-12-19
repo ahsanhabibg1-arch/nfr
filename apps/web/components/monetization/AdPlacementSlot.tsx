@@ -1,14 +1,23 @@
 import React from 'react';
+import { AD_DELIVERY_IMPLEMENTED } from '@/lib/monetization/config';
 import { getActiveAdPlacements } from '@/lib/monetization/publicMonetization';
 
 /**
- * Public ad placement container (Batch 08 §9/§10/§25). Renders a reserved, clearly
- * labeled "Advertisement" container for each enabled placement in scope — but injects
- * NO ad script in this batch (owner-gated, §30). Returns nothing unless the owner has
- * enabled AdSense in config, so by default the public site shows no ad boxes. Space is
- * reserved to avoid layout shift when ads are eventually enabled.
+ * Public ad placement container (Batch 08 §9/§10/§25).
+ *
+ * NFR-FINAL-01.02 / Workstream C — renders NOTHING while advertisement
+ * delivery is unimplemented. The container below reserves space against layout
+ * shift, which is the right thing to do for an ad that is about to load and the
+ * wrong thing to do for an ad that does not exist: with no script to fill it,
+ * the markup published a dashed, empty "Ad space reserved" panel into the
+ * article body on the live site.
+ *
+ * The guard is repeated here as well as in `getActiveAdPlacements` so that no
+ * future caller can reach this markup by supplying placements another way. The
+ * JSX is kept rather than deleted: it is the layout real units will use.
  */
 export async function AdPlacementSlot({ pageScope }: { pageScope: string }) {
+  if (!AD_DELIVERY_IMPLEMENTED) return null;
   const placements = await getActiveAdPlacements(pageScope);
   if (placements.length === 0) return null;
   return (

@@ -308,42 +308,112 @@ export function SearchEnginesWorkspaceView({
                 {item.connection.status.replaceAll("_", " ")}
               </span>
             </div>
-            <div className="grid grid-cols-4 gap-2 text-center">
-              <div>
-                <b className="block text-lg text-emerald-700">{item.indexed}</b>
-                <span className="text-[9px] text-ink-muted">Known indexed</span>
+            {/*
+              A2 — a provider that cannot return an indexing verdict is not a
+              provider with a verdict of zero. Bing's GetUrlInfo exposes crawl
+              and discovery facts only, so printing "Known indexed 0" beside
+              Google's real count asserted a false equivalence: it read as "Bing
+              has indexed none of your pages" when the truth is "Bing's API
+              never answers that question". The verdict tiles are therefore
+              rendered only where `indexVerdict` is true, and the crawl evidence
+              Bing DOES supply takes their place.
+            */}
+            {item.indexVerdict ? (
+              <div className="grid grid-cols-4 gap-2 text-center">
+                <div>
+                  <b className="block text-lg text-emerald-700">{item.indexing.indexed}</b>
+                  <span className="text-[9px] text-ink-muted">Known indexed</span>
+                </div>
+                <div>
+                  <b className="block text-lg text-rose-700">{item.indexing.notIndexed}</b>
+                  <span className="text-[9px] text-ink-muted">
+                    Known not indexed
+                  </span>
+                </div>
+                <div>
+                  <b className="block text-lg text-stone-600">{item.indexing.unknown}</b>
+                  <span className="text-[9px] text-ink-muted">Unknown</span>
+                </div>
+                <div>
+                  <b className="block text-lg text-content">
+                    {item.indexing.coverage.verdict}
+                  </b>
+                  <span className="text-[9px] text-ink-muted">
+                    Verdict coverage
+                  </span>
+                </div>
               </div>
+            ) : (
+              <div className="grid grid-cols-3 gap-2 text-center">
+                <div>
+                  <b className="block text-sm text-stone-600">Unavailable</b>
+                  <span className="text-[9px] text-ink-muted">Indexing verdict</span>
+                </div>
+                <div>
+                  <b className="block text-lg text-content">{item.indexing.inspected}</b>
+                  <span className="text-[9px] text-ink-muted">Inspected URLs</span>
+                </div>
+                <div>
+                  <b className="block text-lg text-stone-600">{item.indexing.notInspected}</b>
+                  <span className="text-[9px] text-ink-muted">Not inspected</span>
+                </div>
+              </div>
+            )}
+            {/*
+              A1/A3 — inspection is reported separately from any verdict, and as
+              a ratio beside the percentage. One inspection of 258 URLs is
+              0.39%: the old integer rounding printed "0%", which an operator
+              could not tell apart from never having inspected anything.
+            */}
+            <div className="grid grid-cols-2 gap-2 rounded border border-line bg-white/50 p-2 text-center">
               <div>
-                <b className="block text-lg text-rose-700">{item.notIndexed}</b>
+                <b className="block text-sm text-content">
+                  {item.indexing.coverage.inspection}
+                </b>
                 <span className="text-[9px] text-ink-muted">
-                  Known not indexed
+                  Inspection coverage ({item.indexing.inspected} / {item.indexing.total})
                 </span>
               </div>
               <div>
-                <b className="block text-lg text-stone-600">{item.unknown}</b>
-                <span className="text-[9px] text-ink-muted">Unknown</span>
-              </div>
-              <div>
-                <b className="block text-lg text-content">
-                  {item.denominator
-                    ? Math.round(
-                        (item.connection.inspectionCount / item.denominator) *
-                          100,
-                      )
-                    : 0}
-                  %
+                <b className="block text-sm text-content">
+                  {item.indexVerdict
+                    ? `${item.indexing.indexed + item.indexing.notIndexed} / ${item.indexing.total}`
+                    : "Not supported"}
                 </b>
                 <span className="text-[9px] text-ink-muted">
-                  Inspection coverage
+                  URLs with a known verdict
                 </span>
               </div>
             </div>
             <p className="text-[10px] text-ink-muted">
-              Population: {data.population.label}, {item.denominator} URLs. URL
-              inspection is evidence for inspected URLs only. {item.staleEvidence} result(s)
-              older than {data.population.evidenceStaleAfterDays} days are stale and counted as unknown.
+              Population: {data.population.label}, {item.indexing.total} URLs. URL
+              inspection is evidence for inspected URLs only, and completing an
+              inspection is not the same as obtaining an indexing verdict.{" "}
+              {item.indexing.inspectedUnknown} inspected URL(s) returned no usable
+              verdict. {item.staleEvidence} result(s) older than{" "}
+              {data.population.evidenceStaleAfterDays} days are stale and counted as
+              unknown.{" "}
+              {item.indexing.outOfInventory > 0 && (
+                <>{item.indexing.outOfInventory} stored result(s) name a URL outside the
+                current inventory and are excluded. </>
+              )}
               Last successful sync: {fmt(item.connection.lastSuccessAt)}.
             </p>
+            {/*
+              A2 — the provider's own documented limitation, shown where the
+              numbers are, not buried in a help panel.
+            */}
+            {!item.indexVerdict && (
+              <p className="rounded bg-stone-100 p-2 text-[10px] text-stone-700">
+                <strong>No indexing verdict from this provider.</strong> The
+                current GetUrlInfo integration returns crawl and discovery facts
+                only — last crawl date, fetch status, discovery counts — and none
+                of them establish whether a URL is in the index. An indexed
+                verdict is not inferred from an HTTP status, a crawl date or
+                IsPage. Use the per-URL evidence view for the crawl facts that
+                are actually supplied.
+              </p>
+            )}
             {item.connection.error && (
               <p className="rounded bg-rose-50 p-2 text-[10px] text-rose-800">
                 {item.connection.error}
